@@ -1,6 +1,6 @@
 {
   "project": "Inklet for Windows",
-  "version": "0.11.16",
+  "version": "0.11.18",
   "license": "MIT",
   "files": [
     {
@@ -26,7 +26,12 @@
     {
       "path": "app/package.json",
       "bytes": 1527,
-      "sha256": "ea1aba8850b8a7d7117182c9bf786fdb3da4a1aacd5fa8817e81594486a75a53"
+      "sha256": "bd2fa5ae44a1035da532c6ce001e050bdbbc94cd37e86bd4fb0ba620f43d7373"
+    },
+    {
+      "path": "app/public/appreciate.png",
+      "bytes": 183081,
+      "sha256": "7746b18ee36450a87272312e748a1570318a3dce06ab8ff3cc33f1a0929c607f"
     },
     {
       "path": "app/public/favicon.svg",
@@ -100,8 +105,8 @@
     },
     {
       "path": "app/src/export-document.js",
-      "bytes": 31049,
-      "sha256": "466e300567faa49183a7f9f16fca7f21043ffd65e4fcf63e3928095cb4b8ef4b"
+      "bytes": 32043,
+      "sha256": "cbaf3a9a365f7f66dff4c12be923ed6508b0a95b0ca3283fdafc31190537ca9a"
     },
     {
       "path": "app/src/html-blocks.js",
@@ -120,13 +125,13 @@
     },
     {
       "path": "app/src/inklet.css",
-      "bytes": 65147,
-      "sha256": "a3d798fbbfcacf79ab7bc1266f4a15aea7e51238251d7ea0bb569f9b24c7eda8"
+      "bytes": 76913,
+      "sha256": "7b26323efd3152d48cc82c1c879ae195c9c585a7e655718d821103680d7a6ea6"
     },
     {
       "path": "app/src/inklet.js",
-      "bytes": 155821,
-      "sha256": "c8679ea5eab457796f62fdc2ed877f61ded8ba768c7a90457fa7952e6dfcaefe"
+      "bytes": 177498,
+      "sha256": "6d0f6926bb7991082821aea1b9c90f4a0d6905028adf692b214999e4a430a42e"
     },
     {
       "path": "app/src/main.js",
@@ -155,8 +160,8 @@
     },
     {
       "path": "app/src/rich-editor.js",
-      "bytes": 26018,
-      "sha256": "4599868276d8e02a614b0848466723e4ff7d632321b41fffc226a5a2abd0e8b2"
+      "bytes": 26305,
+      "sha256": "a1dfa2ef794f9e0ed32833f50fdea942eeea3b799a29913664f91563dd0b958e"
     },
     {
       "path": "app/src/sample.js",
@@ -1546,7 +1551,7 @@
     {
       "path": "native/InkletApp.cs",
       "bytes": 49841,
-      "sha256": "8c70db6f1a72770c55c293b0f6d6544c23d22d3eb2a3bc0d4949d8499eefba75"
+      "sha256": "523382e1d4833026162e7dfbbd3427f782ed3b4d8d57c0bdb483dfed3f6f6091"
     },
     {
       "path": "native/OpenHistory.cs",
@@ -1581,12 +1586,12 @@
     {
       "path": "QUICKSTART.md",
       "bytes": 3243,
-      "sha256": "592ac59fb41a792bdf0eb2a2abe9e3d5f4e9996bb2f646e9045fa3f713ab567e"
+      "sha256": "67b7b7fcbc6a0f5a80ec561a58337e4db47d8fab1368e53f268383b54373663c"
     },
     {
       "path": "README.md",
-      "bytes": 21795,
-      "sha256": "06a2eb55fc22593dc47d4e5f8e5865fee6a955d0b26522ddb4d54c8b00c7b014"
+      "bytes": 22911,
+      "sha256": "a326f13fe2163124bba3ad3726ad214dd74c70f7a044df01a2aee8daeebeeb60"
     },
     {
       "path": "tools/bootstrap.ps1",
@@ -1609,5 +1614,5 @@
       "sha256": "2b8d5e930179db7766b6f65bf4fd17740058cb2f8725bede6832305e322fcb43"
     }
   ],
-  "totalBytes": 3715646
+  "totalBytes": 3934567
 }

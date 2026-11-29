@@ -6,7 +6,7 @@ import '@fontsource/literata/600.css';
 import 'prosemirror-view/style/prosemirror.css';
 import 'prosemirror-tables/style/tables.css';
 import './inklet.css';
-import { createIcons, FilePlus2, FolderOpen, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading2, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward } from 'lucide';
+import { createIcons, FilePlus2, FolderOpen, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading2, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus } from 'lucide';
 import { DocumentSession, highlightColors, minimalChange, serializeHighlights, restoreHighlights } from '../../core/document.mjs';
 import { RecoveryWriter } from '../../core/recovery.mjs';
 import { DocumentWorkspace, createDocumentState } from '../../core/workspace.mjs';
@@ -26,7 +26,7 @@ import { interfaceFamilies, interfaceThemes, paperFamilies, paperThemes as theme
 import { isImagePlaceholder } from './image-references.js';
 import { SpeechController, speechVoices, speechPitches, speechStopModes, renderSpeechVoiceOptions, defaultSpeechVoice, defaultSpeechRate, defaultSpeechPitch, normalizeSpeechVoice, normalizeSpeechRate, normalizeSpeechPitch } from './speech-reader.js';
 
-const iconSet = { FilePlus2, FolderOpen, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading2, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward };
+const iconSet = { FilePlus2, FolderOpen, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading2, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus };
 const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 const button = (name, label, action, extra = '') => `<button type="button" class="icon-button" title="${label}" aria-label="${label}" data-action="${action}" ${extra}>${icon(name)}</button>`;
 const swatchNames = { yellow: '淡黄', green: '浅绿', blue: '天蓝', pink: '浅粉', orange: '淡橙' };
@@ -36,14 +36,42 @@ const readingFonts = {
   book: "'Literata', 'Noto Serif SC', 'Source Han Serif SC', 'STZhongsong', 'Songti SC', 'SimSun', serif",
   sans: "'Manrope', 'Noto Sans SC', 'Microsoft YaHei', sans-serif",
   kai: "'LXGW WenKai', 'KaiTi', 'STKaiti', 'Noto Serif SC', 'SimSun', serif",
+  fangsong: "'FangSong', 'STFangsong', 'Noto Serif SC', 'SimSun', serif",
+  display: "'STZhongsong', 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'SimSun', serif",
+  rounded: "'HarmonyOS Sans SC', 'MiSans', 'Manrope', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif",
+  mono: "'Cascadia Code', Consolas, 'Courier New', 'Microsoft YaHei', monospace",
+  jetbrains: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, 'Microsoft YaHei', monospace",
+  consolas: "Consolas, 'Liberation Mono', 'Courier New', 'Microsoft YaHei', monospace",
+  sansMono: "'Cascadia Mono', Consolas, 'Microsoft YaHei UI', 'Noto Sans SC', monospace",
+};
+const fontCategoryLabels = {
+  book: '书卷宋体',
+  sans: '清晰黑体',
+  kai: '楷书风格',
+  fangsong: '古典仿宋',
+  display: '人文标宋',
+  rounded: '现代圆黑',
+  mono: 'Cascadia 等宽',
+  jetbrains: 'JetBrains 编程体',
+  consolas: 'Consolas 经典等宽',
+  sansMono: '雅黑混排等宽',
+  inherit: '跟随正文字体',
+};
+const fontPresets = {
+  classic: { label: '经典书刊', readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono' },
+  modern: { label: '现代清晰', readingFont: 'sans', headingFont: 'sans', tableFont: 'sans', quoteFont: 'sans', codeFont: 'jetbrains' },
+  editorial: { label: '人文古籍', readingFont: 'book', headingFont: 'display', tableFont: 'book', quoteFont: 'kai', codeFont: 'consolas' },
+  manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
-  ['0.11.16', '阅读宽度扩展至1920px并支持自适应铺满窗口，消除宽表两侧留白', '2026-11-19'],
-  ['0.11.15', '阅读设置新增目录换行开关，跨章节表格预加载防提前释放', '2026-11-19'],
+  ['0.11.18', '升级三段视图胶囊、目录筛选折叠、悬浮查找与排版阶梯', '2026-11-29'],
+  ['0.11.17', '设置升级折叠面板，新增五类内容独立字体与四套预设', '2026-11-20'],
+  ['0.11.16', '阅读宽度扩至1920px并支持自适应铺满窗口', '2026-11-19'],
+  ['0.11.15', '阅读设置新增目录换行开关，跨章表格预加载防提前释放', '2026-11-19'],
   ['0.11.14', '拖动目录分隔线或缩放分栏宽度时锁定当前章节定位', '2026-11-19'],
-  ['0.11.13', '修复大文档表格偶发停留占位需多次点击问题，加固即时渲染', '2026-11-12'],
-  ['0.11.12', '鼠标点击放置光标与划词复制时锁定当前视口，不再跳中或连滚多行', '2026-11-10'],
-  ['0.11.11', '搜索定位后修改正文保持当前匹配序号，继续点击下一个顺延跳转', '2026-11-10'],
+  ['0.11.13', '修复大文档表格偶发停留占位，加固即时渲染与挂载', '2026-11-12'],
+  ['0.11.12', '点击放置光标与划词复制时锁定视口，不再跳中连滚', '2026-11-10'],
+  ['0.11.11', '搜索定位后修改正文保持匹配序号，继续顺延跳转', '2026-11-10'],
   ['0.11.10', '修复多行Setext标题后搜索失准，醒目标记当前命中', '2026-11-09'],
   ['0.11.9', '优化朗读防拆词韵律，扩充16款音色与选段试听', '2026-11-07'],
   ['0.11.8', '新增专业书籍神经网络朗读，收窄设置背景色块', '2026-11-07'],
@@ -86,7 +114,7 @@ const startupDocument = startupSession ? { ...startupSession.info, id: startupSe
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, fontSize: 18, readingFont: 'book', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 let documentInfo = { name: startupDocument.name, path: startupDocument.path || null, hash: startupDocument.hash || null };
 let savedRevision = startupSession ? startupSession.savedRevision : startupDocument.restored ? -1 : 0;
 let activePane = 'rich';
@@ -183,7 +211,8 @@ document.querySelector('#app').innerHTML = `
     <aside class="sidebar" id="document-sidebar" aria-label="文档导航">
       <div class="sidebar-heading workspace-tabs"><div class="nav-tabs" role="tablist" aria-label="文档导航视图"><button type="button" role="tab" data-tab="workspace">工作空间 <span id="workspace-count">0</span></button><button type="button" role="tab" data-tab="outline">目录</button><button type="button" role="tab" data-tab="marks">标记 <span id="mark-count">0</span></button></div>${button('panel-left-close', '收起文档导航', 'sidebar')}</div>
       <div id="workspace-panel"><div class="workspace-commands">${button('folder-open', '打开多个文件', 'open')}${button('save-all', '保存全部文件', 'save-workspace')}${button('arrow-up-right', '在独立窗口中打开当前文件', 'detach-file', 'id="detach-file-button"')}${button('x', '关闭全部文件', 'close-workspace')}</div><div id="workspace-files" role="list" aria-label="已打开文件"></div></div>
-      <button class="current-file" id="active-file-label" data-action="document"><span>${icon('file-text')}</span><span id="sidebar-file"></span></button>
+      <button class="current-file" id="active-file-label" data-action="document" hidden><span>${icon('file-text')}</span><span id="sidebar-file"></span></button>
+      <div class="outline-filter-bar" id="outline-filter-bar" hidden><input type="search" id="outline-filter-input" class="outline-filter-input" placeholder="筛选章节..." aria-label="筛选章节" autocomplete="off"></div>
       <nav id="outline" aria-label="文档目录" hidden></nav><div id="marks-list" hidden></div>
       <div class="sidebar-footer"><span class="local-indicator"></span><span>本地文档</span><small>${releaseNotes[0][0]}</small></div>
       <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-label="调整文档导航宽度" aria-controls="document-sidebar" aria-orientation="vertical" tabindex="0" title="拖动调整导航宽度，双击恢复默认"></div>
@@ -192,11 +221,11 @@ document.querySelector('#app').innerHTML = `
       <div class="toolbar" role="toolbar" aria-label="编辑工具">
         <div class="toolbar-tools">
           ${button('panel-left-open', '显示或关闭目录', 'sidebar')}${button('undo-2', '撤销', 'undo')}${button('redo-2', '重做', 'redo')}
-          <span class="tool-separator"></span>${button('heading-2', '标题', 'heading')}${button('bold', '加粗', 'bold')}${button('italic', '斜体', 'italic')}${button('strikethrough', '删除线', 'strike')}
+          <span class="tool-separator"></span><div class="toolbar-dropdown-group" id="heading-dropdown-group">${button('heading-2', '标题', 'heading')}<button type="button" class="icon-button combo-arrow-button" title="选择标题层级" aria-label="选择标题层级" data-action="heading-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('chevron-down')}</button><div class="toolbar-menu" id="heading-menu" role="menu" aria-label="标题层级" hidden><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-1"><strong>H1</strong><span>一级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-2"><strong>H2</strong><span>二级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-3"><strong>H3</strong><span>三级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-4"><strong>H4</strong><span>四级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="paragraph"><strong>P</strong><span>普通段落</span></button></div></div>${button('bold', '加粗', 'bold')}${button('italic', '斜体', 'italic')}${button('strikethrough', '删除线', 'strike')}
           <span class="tool-separator"></span>${button('list', '无序列表', 'bullet')}${button('list-ordered', '有序列表', 'ordered')}${button('quote', '引用', 'quote')}${button('link', '插入链接', 'link')}
-          <span class="tool-separator"></span>${button('image-plus', '插入图片', 'image')}${button('table-2', '插入表格', 'table')}${button('code-2', '代码块', 'code-block')}${button('sigma', '数学公式', 'math')}${button('workflow', 'Mermaid 图表', 'diagram')}
+          <span class="tool-separator"></span>${button('image-plus', '插入图片', 'image')}${button('table-2', '插入表格', 'table')}<div class="toolbar-dropdown-group" id="insert-dropdown-group"><button type="button" class="icon-button toolbar-insert-trigger" title="插入代码块、公式或图表" aria-label="插入扩展块" data-action="insert-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('plus')}<span class="insert-trigger-label">插入</span>${icon('chevron-down')}</button><div class="toolbar-menu" id="insert-menu" role="menu" aria-label="插入扩展内容" hidden><button type="button" class="toolbar-menu-item" role="menuitem" title="代码块" aria-label="代码块" data-action="code-block">${icon('code-2')}<span>代码块</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="数学公式" aria-label="数学公式" data-action="math">${icon('sigma')}<span>数学公式</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="Mermaid 图表" aria-label="Mermaid 图表" data-action="diagram">${icon('workflow')}<span>Mermaid 图表</span></button></div></div>
         </div>
-        <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span>${button('code-2', '源码视图', 'source')}${button('book-open', '阅读编辑视图', 'rich')}</div>
+        <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span><div class="view-segment-group" role="group" aria-label="视图模式切换"><button type="button" class="icon-button segment-button" title="源码视图" aria-label="源码视图" data-action="source" aria-pressed="true">${icon('code-2')}<span class="segment-label">源码</span></button><button type="button" class="icon-button segment-button" title="双栏视图" aria-label="双栏视图" data-action="view-split" aria-pressed="true">${icon('columns-2')}<span class="segment-label">双栏</span></button><button type="button" class="icon-button segment-button" title="阅读编辑视图" aria-label="阅读编辑视图" data-action="rich" aria-pressed="true">${icon('book-open')}<span class="segment-label">阅读</span></button></div></div>
       </div>
       <section class="speech-panel" id="speech-panel" hidden aria-label="书籍朗读">
         <div class="speech-status-group">${icon('volume-2')}<span id="speech-status" role="status">正在朗读</span><span id="speech-preview"></span></div>
@@ -209,8 +238,8 @@ document.querySelector('#app').innerHTML = `
         </div>
       </section>
       <section class="search-panel" id="search-panel" hidden aria-label="查找与替换">
-        <div class="search-line">${icon('search')}<input id="search-input" aria-label="查找内容" placeholder="查找" autocomplete="off"><button id="case-toggle" class="text-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button><span id="search-count">0 处</span>${button('chevron-up', '上一个匹配', 'previous')}${button('chevron-down', '下一个匹配', 'next')}${button('x', '关闭查找', 'search-close')}</div>
-        <div class="search-line"><input id="replace-input" aria-label="替换内容" placeholder="替换为"><button class="small-command" data-action="replace">替换</button><button class="small-command" data-action="replace-all">全部替换</button><small id="search-time"></small></div>
+        <div class="search-line"><button type="button" class="icon-button search-replace-toggle" data-action="toggle-replace" title="展开或收起替换" aria-label="展开或收起替换" aria-expanded="true">${icon('chevron-down')}</button>${icon('search')}<input id="search-input" aria-label="查找内容" placeholder="查找" autocomplete="off"><button id="case-toggle" class="text-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button><span id="search-count">0 处</span>${button('chevron-up', '上一个匹配', 'previous')}${button('chevron-down', '下一个匹配', 'next')}${button('x', '关闭查找', 'search-close')}</div>
+        <div class="search-line search-replace-line" id="search-replace-line"><input id="replace-input" aria-label="替换内容" placeholder="替换为"><button class="small-command" data-action="replace">替换</button><button class="small-command" data-action="replace-all">全部替换</button><small id="search-time"></small></div>
       </section>
       <div id="external-change" class="external-change" role="status" hidden><span id="external-change-message"></span><div><button type="button" class="small-command" data-action="external-view">查看磁盘版本</button><button type="button" class="small-command" data-action="external-save-as">另存当前版本</button></div></div>
       <div id="image-access" class="external-change" role="status" hidden><span>部分图片无法读取，请确认文件路径及格式。</span><div><button type="button" class="small-command" data-action="retry-images">重新加载</button>${button('x', '关闭图片提示', 'dismiss-images')}</div></div>
@@ -223,56 +252,88 @@ document.querySelector('#app').innerHTML = `
       </div>
       <aside id="search-results-panel" class="search-results-panel" aria-label="搜索结果" hidden><div class="search-results-heading"><h2>搜索结果</h2>${button('x', '关闭搜索结果', 'search-results-close')}</div><div id="search-results-summary" class="search-results-summary" role="status"></div><div id="search-results-list" class="search-results-list"></div></aside>
       </div>
-      <footer class="status-bar"><span id="save-state"></span><div><span id="word-count"></span><span id="selection-count"></span><span>UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><span id="font-size">17</span><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
+      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div><div class="status-right"><span id="word-count"></span><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
     </main>
   </div>
-  <footer class="copyright-notice"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button></footer>
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史记录</h2><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
   <dialog id="history-error-dialog" class="history-error-dialog" aria-labelledby="history-error-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-error-title">无法打开文件</h2><button class="icon-button" aria-label="关闭文件提示">${icon('x')}</button></div><div class="history-error-content"><p id="history-error-message"></p><p id="history-error-path"></p></div><div class="dialog-footer"><button class="primary-command">确定</button></div></form></dialog>
   <div class="selection-tools" id="selection-tools" role="toolbar" aria-label="阅读高亮" hidden>${icon('highlighter')}${Object.entries(highlightColors).map(([name, color]) => `<button class="color-swatch" style="--swatch:${color}" data-color="${name}" title="${swatchNames[name]}高亮" aria-label="${swatchNames[name]}高亮"></button>`).join('')}<span class="tool-separator"></span>${button('eraser', '清除高亮', 'clear-highlight')}${button('volume-2', '朗读选中文字', 'speak-selection')}</div>
-  <dialog id="settings-dialog" class="settings-dialog"><form method="dialog"><div class="dialog-heading"><h2>阅读设置</h2><button class="icon-button" aria-label="关闭设置">${icon('x')}</button></div><div class="settings-content">
-    <fieldset><legend>客户端主题</legend><label class="select-setting family-setting" for="interface-family-input">色系<select id="interface-family-input">${familyOptions(interfaceFamilies)}</select></label><div class="interface-themes">${Object.entries(interfaceThemes).map(([key, theme]) => `<button type="button" class="interface-theme" data-interface-theme="${key}" aria-pressed="false"><span style="background:linear-gradient(135deg,${theme.base},${theme.secondary})"></span>${theme.name}</button>`).join('')}</div></fieldset>
-    <label class="select-setting" for="outline-side-input">大纲位置<select id="outline-side-input"><option value="left">左侧</option><option value="right">右侧</option></select></label>
-    <label class="checkbox-setting"><input id="outline-wrap-input" type="checkbox">目录换行</label>
-    <button type="button" class="small-command shortcut-settings-button" data-action="shortcuts">自定义快捷键</button>
-    <fieldset><legend>源码背景</legend><label class="select-setting family-setting" for="source-family-input">色系<select id="source-family-input" data-paper-family="leftTheme">${familyOptions(paperFamilies)}</select></label><div class="theme-options">${backgroundOptions('leftTheme')}</div></fieldset>
-    <fieldset><legend>阅读背景</legend><label class="select-setting family-setting" for="reader-family-input">色系<select id="reader-family-input" data-paper-family="rightTheme">${familyOptions(paperFamilies)}</select></label><div class="theme-options">${backgroundOptions('rightTheme')}</div></fieldset>
-    <button type="button" class="small-command" data-action="unify-theme">统一两栏背景</button>
-    <label class="checkbox-setting"><input id="paper-input" type="checkbox">纸张纹理</label>
-    <label class="select-setting" for="reading-font-input">正文字体<select id="reading-font-input"><option value="book">书卷宋体</option><option value="sans">清晰黑体</option><option value="kai">楷书风格</option></select></label>
-    <label class="range-setting">正文字号 <output id="font-output">17 px</output><input id="font-input" type="range" min="14" max="24" step="1"></label>
-    <label class="range-setting">行距 <output id="line-height-output">2.05 倍</output><input id="line-height-input" type="range" min="1.6" max="2.6" step="0.05"></label>
-    <label class="range-setting">段间距 <output id="paragraph-gap-output">1.0 倍</output><input id="paragraph-gap-input" type="range" min="0.5" max="1.6" step="0.1"></label>
-    <label class="range-setting">阅读宽度 <output id="reading-width-output">720 px</output><input id="reading-width-input" type="range" min="520" max="1920" step="40"></label>
-    <label class="checkbox-setting"><input id="reading-full-width-input" type="checkbox">阅读区自适应铺满窗口（消除两侧留白）</label>
-    <label class="range-setting">高亮不透明度 <output id="opacity-output">30%</output><input id="opacity-input" type="range" min="15" max="50" step="5"></label>
-    <label class="checkbox-setting"><input id="sync-input" type="checkbox">两栏同步滚动</label>
-    <label class="checkbox-setting"><input id="restore-reading-input" type="checkbox">打开时恢复阅读位置</label>
-    <label class="checkbox-setting"><input id="search-results-input" type="checkbox">显示搜索结果侧栏</label>
-    <label class="checkbox-setting"><input id="ctrl-wheel-input" type="checkbox">Ctrl + 滚轮调整字号</label>
-    <label class="checkbox-setting" id="separate-windows-setting"><input id="separate-windows-input" type="checkbox">打开 MD 时使用独立窗口</label>
-    <label class="checkbox-setting"><input id="compress-input" type="checkbox">插入图片时压缩至最长边 1920 px</label>
-    <label class="checkbox-setting"><input id="embed-images-input" type="checkbox">保存时内嵌图片到 MD</label>
-    <fieldset class="speech-settings">
-      <legend>书籍朗读</legend>
-      <label class="select-setting" for="speech-provider-input">语音引擎<select id="speech-provider-input"><option value="edge">内置神经网络有声书（免配置）</option><option value="openai">外接开源 TTS 接口（OpenAI 兼容）</option></select></label>
-      <label class="select-setting" for="speech-voice-input">朗读音色<select id="speech-voice-input">${renderSpeechVoiceOptions()}</select></label>
-      <label class="select-setting" for="speech-pitch-input">声线语调<select id="speech-pitch-input">${speechPitches.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-      <label class="range-setting">朗读语速 <output id="speech-rate-output">1.00 倍</output><input id="speech-rate-input" type="range" min="0.75" max="2" step="0.05"></label>
-      <label class="select-setting" for="speech-stop-mode-input">停止方式<select id="speech-stop-mode-input">${speechStopModes.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-      <label class="checkbox-setting"><input id="speech-skip-code-input" type="checkbox">朗读时略过行内英文代码与字段名（防拆词打断）</label>
-      <div id="speech-custom-fields" class="speech-custom-fields" hidden>
-        <label class="text-setting" for="speech-endpoint-input">接口地址（CosyVoice / GPT-SoVITS / Fish-Speech / Kokoro）<input id="speech-endpoint-input" type="url" placeholder="http://127.0.0.1:8000/v1/audio/speech" autocomplete="off"></label>
-        <div class="speech-custom-row">
-          <label class="text-setting" for="speech-model-input">模型名<input id="speech-model-input" type="text" placeholder="cosyvoice-v2" autocomplete="off"></label>
-          <label class="text-setting" for="speech-custom-voice-input">音色名<input id="speech-custom-voice-input" type="text" placeholder="中文女 / alloy" autocomplete="off"></label>
-        </div>
-        <label class="text-setting" for="speech-api-key-input">接口密钥（可选）<input id="speech-api-key-input" type="password" placeholder="本地免密可留空" autocomplete="off"></label>
+  <dialog id="settings-dialog" class="settings-dialog"><form method="dialog"><div class="dialog-heading"><h2>阅读设置</h2><div class="dialog-heading-actions"><button type="button" class="small-command settings-expand-toggle" data-action="settings-accordion-all" aria-pressed="false">展开全部</button><button class="icon-button" aria-label="关闭设置">${icon('x')}</button></div></div><div class="settings-content">
+    <details class="settings-accordion" data-accordion="appearance" open>
+      <summary class="settings-accordion-summary"><span class="settings-accordion-title">外观与背景</span><span class="settings-accordion-meta" data-accordion-meta="appearance"></span>${icon('chevron-down')}</summary>
+      <div class="settings-accordion-body">
+        <fieldset><legend>客户端主题</legend><label class="select-setting family-setting" for="interface-family-input">色系<select id="interface-family-input">${familyOptions(interfaceFamilies)}</select></label><div class="interface-themes">${Object.entries(interfaceThemes).map(([key, theme]) => `<button type="button" class="interface-theme" data-interface-theme="${key}" aria-pressed="false"><span style="background:linear-gradient(135deg,${theme.base},${theme.secondary})"></span>${theme.name}</button>`).join('')}</div></fieldset>
+        <fieldset><legend>源码背景</legend><label class="select-setting family-setting" for="source-family-input">色系<select id="source-family-input" data-paper-family="leftTheme">${familyOptions(paperFamilies)}</select></label><div class="theme-options">${backgroundOptions('leftTheme')}</div></fieldset>
+        <fieldset><legend>阅读背景</legend><label class="select-setting family-setting" for="reader-family-input">色系<select id="reader-family-input" data-paper-family="rightTheme">${familyOptions(paperFamilies)}</select></label><div class="theme-options">${backgroundOptions('rightTheme')}</div></fieldset>
+        <div class="settings-inline-row"><button type="button" class="small-command" data-action="unify-theme">统一两栏背景</button><label class="checkbox-setting"><input id="paper-input" type="checkbox">纸张纹理</label></div>
       </div>
-      <div class="speech-settings-actions"><button type="button" class="small-command" data-action="speech-preview">${icon('volume-2')} 试听当前音色</button></div>
-    </fieldset>
-    <fieldset class="code-colors-settings"><legend>代码配色</legend><label class="select-setting" for="code-color-language">编程语言<select id="code-color-language"><option value="default">所有语言</option>${codeLanguages.filter(([value]) => value !== 'plaintext').map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label><div class="code-colors-grid">${Object.entries(codeColorLabels).map(([key, label]) => `<label>${label}<input type="color" data-code-color="${key}" aria-label="${label}颜色" value="${codeColorDefaults[key]}"></label>`).join('')}</div><button type="button" class="small-command" data-action="code-colors-reset">恢复代码默认配色</button></fieldset>
-    <div class="system-settings" ${desktop ? '' : 'hidden'}><button type="button" class="small-command" data-action="default-app">${icon('arrow-up-right')} Markdown 默认打开方式</button></div>
+    </details>
+    <details class="settings-accordion" data-accordion="typography">
+      <summary class="settings-accordion-summary"><span class="settings-accordion-title">字体与排版</span><span class="settings-accordion-meta" data-accordion-meta="typography"></span>${icon('chevron-down')}</summary>
+      <div class="settings-accordion-body">
+        <fieldset class="font-category-settings">
+          <legend>内容分类字体</legend>
+          <div class="font-preset-bar" role="group" aria-label="字体搭配预设">${Object.entries(fontPresets).map(([key, preset]) => `<button type="button" class="small-command font-preset-button" data-font-preset="${key}" aria-pressed="false">${preset.label}</button>`).join('')}</div>
+          <div class="font-category-grid">
+            <label class="select-setting" for="reading-font-input">正文字体<select id="reading-font-input"><option value="book">书卷宋体</option><option value="sans">清晰黑体</option><option value="kai">楷书风格</option><option value="fangsong">古典仿宋</option><option value="rounded">现代圆黑</option></select></label>
+            <label class="select-setting" for="heading-font-input">标题字体<select id="heading-font-input"><option value="inherit">跟随正文字体</option><option value="display">人文标宋</option><option value="sans">清晰黑体</option><option value="book">书卷宋体</option><option value="kai">楷书风格</option><option value="rounded">现代圆黑</option></select></label>
+            <label class="select-setting" for="table-font-input">表格字体<select id="table-font-input"><option value="sans">清晰黑体</option><option value="inherit">跟随正文字体</option><option value="book">书卷宋体</option><option value="kai">楷书风格</option><option value="mono">Cascadia 等宽</option></select></label>
+            <label class="select-setting" for="quote-font-input">引用与备注字体<select id="quote-font-input"><option value="sans">清晰黑体</option><option value="kai">楷书风格</option><option value="fangsong">古典仿宋</option><option value="book">书卷宋体</option><option value="inherit">跟随正文字体</option></select></label>
+            <label class="select-setting" for="code-font-input">代码与公式字体<select id="code-font-input"><option value="mono">Cascadia 等宽</option><option value="jetbrains">JetBrains 编程体</option><option value="consolas">Consolas 经典等宽</option><option value="sansMono">雅黑混排等宽</option></select></label>
+          </div>
+        </fieldset>
+        <label class="range-setting">正文字号 <output id="font-output">17 px</output><input id="font-input" type="range" min="14" max="24" step="1"></label>
+        <label class="range-setting">行距 <output id="line-height-output">2.05 倍</output><input id="line-height-input" type="range" min="1.6" max="2.6" step="0.05"></label>
+        <label class="range-setting">段间距 <output id="paragraph-gap-output">1.0 倍</output><input id="paragraph-gap-input" type="range" min="0.5" max="1.6" step="0.1"></label>
+        <label class="range-setting">阅读宽度 <output id="reading-width-output">720 px</output><input id="reading-width-input" type="range" min="520" max="1920" step="40"></label>
+        <label class="checkbox-setting"><input id="reading-full-width-input" type="checkbox">阅读区自适应铺满窗口（消除两侧留白）</label>
+        <label class="range-setting">高亮不透明度 <output id="opacity-output">30%</output><input id="opacity-input" type="range" min="15" max="50" step="5"></label>
+      </div>
+    </details>
+    <details class="settings-accordion" data-accordion="behavior">
+      <summary class="settings-accordion-summary"><span class="settings-accordion-title">目录、窗口与习惯</span><span class="settings-accordion-meta" data-accordion-meta="behavior"></span>${icon('chevron-down')}</summary>
+      <div class="settings-accordion-body">
+        <label class="select-setting" for="outline-side-input">大纲位置<select id="outline-side-input"><option value="left">左侧</option><option value="right">右侧</option></select></label>
+        <label class="checkbox-setting"><input id="outline-wrap-input" type="checkbox">目录换行</label>
+        <label class="checkbox-setting"><input id="sync-input" type="checkbox">两栏同步滚动</label>
+        <label class="checkbox-setting"><input id="restore-reading-input" type="checkbox">打开时恢复阅读位置</label>
+        <label class="checkbox-setting"><input id="search-results-input" type="checkbox">显示搜索结果侧栏</label>
+        <label class="checkbox-setting"><input id="ctrl-wheel-input" type="checkbox">Ctrl + 滚轮调整字号</label>
+        <label class="checkbox-setting" id="separate-windows-setting"><input id="separate-windows-input" type="checkbox">打开 MD 时使用独立窗口</label>
+        <label class="checkbox-setting"><input id="compress-input" type="checkbox">插入图片时压缩至最长边 1920 px</label>
+        <label class="checkbox-setting"><input id="embed-images-input" type="checkbox">保存时内嵌图片到 MD</label>
+        <div class="settings-inline-row"><button type="button" class="small-command shortcut-settings-button" data-action="shortcuts">自定义快捷键</button><div class="system-settings" ${desktop ? '' : 'hidden'}><button type="button" class="small-command" data-action="default-app">${icon('arrow-up-right')} Markdown 默认打开方式</button></div></div>
+      </div>
+    </details>
+    <details class="settings-accordion" data-accordion="speech">
+      <summary class="settings-accordion-summary"><span class="settings-accordion-title">书籍朗读</span><span class="settings-accordion-meta" data-accordion-meta="speech"></span>${icon('chevron-down')}</summary>
+      <div class="settings-accordion-body">
+        <fieldset class="speech-settings">
+          <legend>书籍朗读</legend>
+          <label class="select-setting" for="speech-provider-input">语音引擎<select id="speech-provider-input"><option value="edge">内置神经网络有声书（免配置）</option><option value="openai">外接开源 TTS 接口（OpenAI 兼容）</option></select></label>
+          <label class="select-setting" for="speech-voice-input">朗读音色<select id="speech-voice-input">${renderSpeechVoiceOptions()}</select></label>
+          <label class="select-setting" for="speech-pitch-input">声线语调<select id="speech-pitch-input">${speechPitches.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+          <label class="range-setting">朗读语速 <output id="speech-rate-output">1.00 倍</output><input id="speech-rate-input" type="range" min="0.75" max="2" step="0.05"></label>
+          <label class="select-setting" for="speech-stop-mode-input">停止方式<select id="speech-stop-mode-input">${speechStopModes.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+          <label class="checkbox-setting"><input id="speech-skip-code-input" type="checkbox">朗读时略过行内英文代码与字段名（防拆词打断）</label>
+          <div id="speech-custom-fields" class="speech-custom-fields" hidden>
+            <label class="text-setting" for="speech-endpoint-input">接口地址（CosyVoice / GPT-SoVITS / Fish-Speech / Kokoro）<input id="speech-endpoint-input" type="url" placeholder="http://127.0.0.1:8000/v1/audio/speech" autocomplete="off"></label>
+            <div class="speech-custom-row">
+              <label class="text-setting" for="speech-model-input">模型名<input id="speech-model-input" type="text" placeholder="cosyvoice-v2" autocomplete="off"></label>
+              <label class="text-setting" for="speech-custom-voice-input">音色名<input id="speech-custom-voice-input" type="text" placeholder="中文女 / alloy" autocomplete="off"></label>
+            </div>
+            <label class="text-setting" for="speech-api-key-input">接口密钥（可选）<input id="speech-api-key-input" type="password" placeholder="本地免密可留空" autocomplete="off"></label>
+          </div>
+          <div class="speech-settings-actions"><button type="button" class="small-command" data-action="speech-preview">${icon('volume-2')} 试听当前音色</button></div>
+        </fieldset>
+      </div>
+    </details>
+    <details class="settings-accordion" data-accordion="code-colors">
+      <summary class="settings-accordion-summary"><span class="settings-accordion-title">代码配色</span><span class="settings-accordion-meta" data-accordion-meta="code-colors"></span>${icon('chevron-down')}</summary>
+      <div class="settings-accordion-body">
+        <fieldset class="code-colors-settings"><legend>代码配色</legend><label class="select-setting" for="code-color-language">编程语言<select id="code-color-language"><option value="default">所有语言</option>${codeLanguages.filter(([value]) => value !== 'plaintext').map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label><div class="code-colors-grid">${Object.entries(codeColorLabels).map(([key, label]) => `<label>${label}<input type="color" data-code-color="${key}" aria-label="${label}颜色" value="${codeColorDefaults[key]}"></label>`).join('')}</div><button type="button" class="small-command" data-action="code-colors-reset">恢复代码默认配色</button></fieldset>
+      </div>
+    </details>
   </div><div class="dialog-footer"><button class="primary-command">完成</button></div></form></dialog>
   <dialog id="embed-warning-dialog" class="history-error-dialog" aria-labelledby="embed-warning-title"><form method="dialog"><div class="dialog-heading"><h2 id="embed-warning-title">开启图片内嵌保存</h2><button class="icon-button" value="cancel" aria-label="取消开启">${icon('x')}</button></div><div class="history-error-content"><p>开启后，保存或另存为会把本地图片写进 MD。建议先另存副本，保留原始引用。</p><p>Base64数据通常比原图片增加约三分之一体积，源码更长，部分Markdown软件和GitHub页面可能不显示。SVG及BMP会转成PNG，SVG不再保留矢量缩放特性。</p><p>明确占位引用会保留原文。缺图、无法转换或图片内嵌超限时，会提示并由你选择保留引用后保存；文档本身超限或写入失败仍会停止。关闭开关不会还原已内嵌的图片；含图片的段落可能规范化Markdown写法。</p></div><div class="dialog-footer"><button class="small-command" value="cancel">取消</button><button class="primary-command" value="enable">了解并开启</button></div></form></dialog>
   <dialog id="save-images-dialog" class="history-error-dialog" aria-labelledby="save-images-title"><form method="dialog"><div class="dialog-heading"><h2 id="save-images-title">部分图片未能内嵌</h2><button class="icon-button" value="cancel" aria-label="取消保存">${icon('x')}</button></div><div class="history-error-content"><p>继续保存会保留以下图片的原引用，正文不会丢弃；其他可读取的图片仍会内嵌。移走原图片后，这些引用可能无法显示。</p><ul id="save-image-issues"></ul></div><div class="dialog-footer"><button class="small-command" value="cancel">返回检查</button><button class="primary-command" value="save">保留原引用并保存</button></div></form></dialog>
@@ -281,11 +342,18 @@ document.querySelector('#app').innerHTML = `
   <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title"><form method="dialog">
     <div class="dialog-heading"><h2 id="about-title">软件说明</h2><button class="icon-button" aria-label="关闭软件说明">${icon('x')}</button></div>
     <div class="about-content">
-      <div class="about-product"><img src="/inklet.png?v=transparent-20261009" width="64" height="64" alt=""><div><strong>Inklet 墨点</strong><span>${releaseNotes[0][0]}</span></div></div>
-      <dl class="about-details">
-        <div><dt>软件编写作者</dt><dd>达芬奇Vincent</dd></div>
-        <div><dt>联系方式</dt><dd><span>微信号</span> <code class="contact-id">seveniear_7</code></dd></div>
-      </dl>
+      <div class="about-overview">
+        <div class="about-meta">
+          <div class="about-product"><img src="/inklet.png?v=transparent-20261009" width="64" height="64" alt=""><div><strong>Inklet 墨点</strong><span>${releaseNotes[0][0]}</span></div></div>
+          <dl class="about-details">
+            <div><dt>软件编写作者</dt><dd>达芬奇Vincent</dd></div>
+            <div><dt>联系方式</dt><dd><span>微信号</span> <code class="contact-id">seveniear_7</code></dd></div>
+          </dl>
+        </div>
+        <figure class="about-support" aria-label="赞赏支持">
+          <img class="about-support-qr" src="/appreciate.png" width="128" height="113" alt="微信赞赏码">
+        </figure>
+      </div>
       <section class="about-updates" aria-labelledby="about-updates-title"><h3 id="about-updates-title">版本更新</h3><div class="release-notes" tabindex="0" role="region" aria-label="版本更新记录"><table class="release-table"><thead><tr><th scope="col">版本</th><th scope="col">更新内容</th><th scope="col">日期</th></tr></thead><tbody>${releaseNotes.map(([version, summary, date]) => `<tr><td class="release-version">${version}</td><td class="release-summary">${summary}</td><td class="release-date">${date ? `<time datetime="${date}">${date}</time>` : '未记录'}</td></tr>`).join('')}</tbody></table></div></section>
     </div>
     <div class="dialog-footer"><button class="primary-command">关闭</button></div>
@@ -526,7 +594,8 @@ function setNavigationTab(tab) {
   navigationTab = tab;
   for (const button of document.querySelectorAll('[data-tab]')) { const selected = button.dataset.tab === tab; button.classList.toggle('active', selected); button.setAttribute('aria-selected', String(selected)); }
   find('#workspace-panel').hidden = tab !== 'workspace';
-  find('#active-file-label').hidden = tab === 'workspace';
+  find('#active-file-label').hidden = true;
+  find('#outline-filter-bar').hidden = tab !== 'outline';
   find('#outline').hidden = tab !== 'outline';
   find('#marks-list').hidden = tab !== 'marks';
   if (tab === 'workspace') renderWorkspace(); else updateNavigation();
@@ -864,6 +933,27 @@ function paint(color) {
   sourceEditor.refresh(); richEditor.refresh(); changed();
   find('#selection-tools').hidden = true;
 }
+let collapsedOutlineFroms = new Set();
+let outlineFilterQuery = '';
+function applyOutlineVisibility() {
+  const query = outlineFilterQuery.trim().toLowerCase();
+  let hiddenBelowLevel = Infinity;
+  for (const [index, heading] of outlineEntries.entries()) {
+    const item = outlineItems[index];
+    if (!item) continue;
+    if (heading.level <= hiddenBelowLevel) hiddenBelowLevel = Infinity;
+    const collapsedByParent = !query && heading.level > hiddenBelowLevel;
+    const isCollapsed = collapsedOutlineFroms.has(heading.from);
+    if (!query && isCollapsed && hiddenBelowLevel === Infinity) hiddenBelowLevel = heading.level;
+    const toggle = item.querySelector('.outline-fold-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(!isCollapsed));
+      toggle.classList.toggle('collapsed', isCollapsed);
+    }
+    const matchesFilter = !query || (heading.text || '').toLowerCase().includes(query);
+    item.hidden = collapsedByParent || !matchesFilter;
+  }
+}
 function updateNavigation() {
   const outline = find('#outline');
   outline.replaceChildren();
@@ -872,23 +962,48 @@ function updateNavigation() {
   outlineItems = [];
   outlineModel = richEditor.parsed;
   activeOutlineItem = null;
+  let hasFoldToggles = false;
   for (const [index, heading] of headings.entries()) {
     const item = document.createElement('button');
+    item.type = 'button';
     item.textContent = heading.text || '未命名标题';
     item.className = 'outline-item';
     item.dataset.outlineFrom = String(heading.from);
+    item.dataset.level = String(Math.min(heading.level, 4));
     item.style.paddingLeft = 15 + Math.min(heading.level - 1, 3) * 13 + 'px';
     item.title = heading.text;
+    const hasChildren = heading.level <= 2 && index + 1 < headings.length && headings[index + 1].level > heading.level;
+    if (hasChildren) {
+      hasFoldToggles = true;
+      item.classList.add('has-children');
+      const fold = document.createElement('span');
+      fold.className = 'outline-fold-toggle';
+      fold.dataset.outlineToggle = String(heading.from);
+      fold.setAttribute('role', 'button');
+      fold.setAttribute('aria-label', '展开或收起子章节');
+      fold.setAttribute('aria-expanded', String(!collapsedOutlineFroms.has(heading.from)));
+      fold.innerHTML = icon('chevron-down');
+      fold.addEventListener('pointerdown', event => { event.stopPropagation(); event.preventDefault(); });
+      fold.addEventListener('click', event => {
+        event.stopPropagation(); event.preventDefault();
+        if (collapsedOutlineFroms.has(heading.from)) collapsedOutlineFroms.delete(heading.from);
+        else collapsedOutlineFroms.add(heading.from);
+        applyOutlineVisibility();
+      });
+      item.prepend(fold);
+    }
     const intent = headingIntent(headings, index);
     item.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || event.target.closest('.outline-fold-toggle')) return;
       event.preventDefault();
       richEditor.navigateHeading(intent);
     });
-    item.addEventListener('click', event => { if (event.detail === 0) richEditor.navigateHeading(intent); });
+    item.addEventListener('click', event => { if (event.detail === 0 && !event.target.closest('.outline-fold-toggle')) richEditor.navigateHeading(intent); });
     outline.appendChild(item);
     outlineItems.push(item);
   }
+  if (hasFoldToggles) createIcons({ icons: iconSet, attrs: { 'stroke-width': 1.7 } });
+  applyOutlineVisibility();
   const marks = find('#marks-list');
   marks.replaceChildren();
   find('#mark-count').textContent = documentSession.highlights.length;
@@ -1063,7 +1178,19 @@ function applySettings(persist = true) {
   document.documentElement.style.setProperty('--source-bg', sourceBackground.value);
   document.documentElement.style.setProperty('--reader-bg', readingBackground.value);
   document.documentElement.style.setProperty('--reading-size', Math.max(14, Math.min(24, settings.fontSize)) + 'px');
-  document.documentElement.style.setProperty('--reading-font', readingFonts[settings.readingFont] || readingFonts.book);
+  settings.readingFont = readingFonts[settings.readingFont] ? settings.readingFont : 'book';
+  settings.headingFont = settings.headingFont === 'inherit' || readingFonts[settings.headingFont] ? settings.headingFont : 'inherit';
+  settings.tableFont = settings.tableFont === 'inherit' || readingFonts[settings.tableFont] ? settings.tableFont : 'sans';
+  settings.quoteFont = settings.quoteFont === 'inherit' || readingFonts[settings.quoteFont] ? settings.quoteFont : 'sans';
+  settings.codeFont = readingFonts[settings.codeFont] ? settings.codeFont : 'mono';
+  const resolvedReadingFont = readingFonts[settings.readingFont];
+  document.documentElement.style.setProperty('--reading-font', resolvedReadingFont);
+  if (settings.headingFont === 'inherit') document.documentElement.style.removeProperty('--heading-font');
+  else document.documentElement.style.setProperty('--heading-font', readingFonts[settings.headingFont]);
+  if (settings.tableFont === 'inherit') document.documentElement.style.removeProperty('--table-font');
+  else document.documentElement.style.setProperty('--table-font', readingFonts[settings.tableFont]);
+  document.documentElement.style.setProperty('--quote-font', settings.quoteFont === 'inherit' ? resolvedReadingFont : readingFonts[settings.quoteFont]);
+  document.documentElement.style.setProperty('--code-font', readingFonts[settings.codeFont]);
   document.documentElement.style.setProperty('--reading-line-height', Math.max(1.6, Math.min(2.6, Number(settings.lineHeight) || 2.05)));
   document.documentElement.style.setProperty('--reading-paragraph-gap', Math.max(0.5, Math.min(1.6, Number(settings.paragraphGap) || 1)) + 'em');
   const clampedReadingWidth = Math.max(520, Math.min(1920, Number(settings.readingWidth) || 720));
@@ -1090,6 +1217,16 @@ function applySettings(persist = true) {
     target.classList.toggle('active', settings[action]);
     target.setAttribute('aria-pressed', String(settings[action]));
   }
+  const splitTarget = find('.view-tools [data-action="view-split"]');
+  if (splitTarget) {
+    const isSplit = Boolean(settings.source && settings.rich);
+    splitTarget.classList.toggle('active', isSplit);
+    splitTarget.setAttribute('aria-pressed', String(isSplit));
+  }
+  const segmentGroup = find('.view-segment-group');
+  if (segmentGroup) {
+    segmentGroup.dataset.viewMode = settings.source && settings.rich ? 'split' : settings.source ? 'source' : settings.rich ? 'rich' : 'empty';
+  }
   for (const target of document.querySelectorAll('[data-theme]')) {
     const active = settings[target.dataset.themeSide] === target.dataset.theme;
     const selectedTheme = themes[settings[target.dataset.themeSide]] || themes.white;
@@ -1101,6 +1238,16 @@ function applySettings(persist = true) {
   find('#font-output').textContent = settings.fontSize + ' px';
   find('#font-size').textContent = settings.fontSize;
   find('#reading-font-input').value = settings.readingFont;
+  find('#heading-font-input').value = settings.headingFont;
+  find('#table-font-input').value = settings.tableFont;
+  find('#quote-font-input').value = settings.quoteFont;
+  find('#code-font-input').value = settings.codeFont;
+  for (const presetBtn of document.querySelectorAll('[data-font-preset]')) {
+    const preset = fontPresets[presetBtn.dataset.fontPreset];
+    const matched = !!preset && ['readingFont', 'headingFont', 'tableFont', 'quoteFont', 'codeFont'].every(key => settings[key] === preset[key]);
+    presetBtn.classList.toggle('active', matched);
+    presetBtn.setAttribute('aria-pressed', String(matched));
+  }
   find('#line-height-input').value = settings.lineHeight;
   find('#line-height-output').textContent = Number(settings.lineHeight).toFixed(2) + ' 倍';
   find('#paragraph-gap-input').value = settings.paragraphGap;
@@ -1132,6 +1279,12 @@ function applySettings(persist = true) {
   find('#speech-model-input').value = settings.speechModel || 'tts-1';
   find('#speech-custom-voice-input').value = settings.speechCustomVoice || 'alloy';
   find('#speech-api-key-input').value = settings.speechApiKey || '';
+  const setMeta = (key, text) => { const el = find(`[data-accordion-meta="${key}"]`); if (el) el.textContent = text; };
+  setMeta('appearance', `${shell.name} · ${readingBackground.name}`);
+  setMeta('typography', `${fontCategoryLabels[settings.readingFont] || '书卷宋体'} · ${settings.fontSize}px`);
+  setMeta('behavior', `${settings.outlineSide === 'right' ? '右侧目录' : '左侧目录'} · ${settings.syncScroll ? '同步滚动' : '独立滚动'}`);
+  setMeta('speech', `${settings.speechProvider === 'openai' ? '外接 TTS' : '神经语音'} · ${Number(settings.speechRate).toFixed(2).replace(/\.?0+$/, '')}x`);
+  setMeta('code-colors', Object.keys(settings.codeColors || {}).length ? '已自定义配色' : '默认配色');
   find('#speech-voice-input').value = settings.speechVoice;
   find('#speech-bar-voice').value = settings.speechVoice;
   find('#speech-pitch-input').value = settings.speechPitch;
@@ -1513,7 +1666,16 @@ function format(action) {
   const selected = documentSession.source.slice(selection.from, selection.to);
   const wrappers = { bold: '**', italic: '*', strike: '~~', code: '`' };
   if (wrappers[action]) { insert(wrappers[action] + (selected || '文字') + wrappers[action]); return; }
-  const prefixes = { heading: '## ', bullet: '- ', ordered: '1. ', quote: '> ' };
+  const headingPrefixes = { heading: '## ', 'heading-1': '# ', 'heading-2': '## ', 'heading-3': '### ', 'heading-4': '#### ' };
+  if (headingPrefixes[action] || action === 'paragraph') {
+    const start = documentSession.source.lastIndexOf('\n', selection.from - 1) + 1;
+    const endIndex = documentSession.source.indexOf('\n', selection.to);
+    const end = endIndex < 0 ? documentSession.source.length : endIndex;
+    const prefix = headingPrefixes[action] || '';
+    changeDocument({ from: start, to: end, insert: documentSession.source.slice(start, end).split('\n').map(line => prefix + line.replace(/^#{1,6}\s+/, '')).join('\n') }, 'command');
+    return;
+  }
+  const prefixes = { bullet: '- ', ordered: '1. ', quote: '> ' };
   if (prefixes[action]) {
     const start = documentSession.source.lastIndexOf('\n', selection.from - 1) + 1;
     const endIndex = documentSession.source.indexOf('\n', selection.to);
@@ -1795,11 +1957,32 @@ function tableDialog() {
   };
   find('#edit-dialog').showModal();
 }
+function closeToolbarMenus() {
+  for (const menu of document.querySelectorAll('.toolbar-menu')) menu.hidden = true;
+  for (const trigger of document.querySelectorAll('[data-action="heading-menu-toggle"],[data-action="insert-menu-toggle"]')) {
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.classList.remove('active');
+  }
+}
+function toggleToolbarMenu(menuId, triggerSelector) {
+  const menu = find(menuId);
+  const trigger = find(triggerSelector);
+  const shouldOpen = menu ? menu.hidden : false;
+  closeToolbarMenus();
+  if (menu && shouldOpen) {
+    menu.hidden = false;
+    trigger?.setAttribute('aria-expanded', 'true');
+    trigger?.classList.add('active');
+  }
+}
 async function action(name) {
   if (embeddingSave) return;
   if (incomingTransfer || detaching || draggingFile) return;
   if (name === 'cancel-workspace-close') { workspaceCloseDialog.close(); return; }
   if (workspaceBusy || closingWorkspace) return;
+  if (name === 'heading-menu-toggle') { toggleToolbarMenu('#heading-menu', '[data-action="heading-menu-toggle"]'); return; }
+  if (name === 'insert-menu-toggle') { toggleToolbarMenu('#insert-menu', '[data-action="insert-menu-toggle"]'); return; }
+  closeToolbarMenus();
   if (name === 'reading-start' || name === 'reading-return') {
     await readingTracker.flush().catch(() => {});
     if (name === 'reading-return' && !readingTracker.previous) return;
@@ -1825,8 +2008,19 @@ async function action(name) {
   if (name === 'save') return save();
   if (name === 'save-as') return save(true);
   if (name === 'undo' || name === 'redo') return history(name);
+  if (name === 'view-split') { settings.source = true; settings.rich = true; applySettings(); return; }
   if (['source', 'rich', 'sidebar', 'focus', 'typewriter'].includes(name)) { settings[name] = !settings[name]; applySettings(); return; }
-  if (name === 'settings') { applySettings(false); find('#settings-dialog').showModal(); return; }
+  if (name === 'settings') {
+    applySettings(false);
+    setSettingsExpandAll(false, 'appearance');
+    find('#settings-dialog').showModal();
+    find('#settings-dialog .settings-content').scrollTop = 0;
+    return;
+  }
+  if (name === 'settings-accordion-all') {
+    setSettingsExpandAll(!settingsExpandAll, null);
+    return;
+  }
   if (name === 'about') { find('#about-dialog').showModal(); return; }
   if (name === 'shortcuts') {
     renderShortcuts(settings.shortcuts);
@@ -1856,7 +2050,19 @@ async function action(name) {
   }
   if (name === 'default-app') { await call('registerDefault'); toast('已打开 Windows 默认应用设置'); return; }
   if (name === 'unify-theme') { settings.leftTheme = settings.rightTheme; applySettings(); return; }
+  if (name === 'zoom-reset') { settings.fontSize = 18; applySettings(); return; }
   if (name === 'zoom-in' || name === 'zoom-out') { settings.fontSize = Math.max(14, Math.min(24, settings.fontSize + (name === 'zoom-in' ? 1 : -1))); applySettings(); return; }
+  if (name === 'toggle-replace') {
+    const replaceLine = find('#search-replace-line');
+    const toggleBtn = find('[data-action="toggle-replace"]');
+    if (replaceLine && toggleBtn) {
+      const nextHidden = !replaceLine.hidden;
+      replaceLine.hidden = nextHidden;
+      toggleBtn.setAttribute('aria-expanded', String(!nextHidden));
+      toggleBtn.classList.toggle('collapsed', nextHidden);
+    }
+    return;
+  }
   if (name === 'read-aloud') { toggleReadAloud(); return; }
   if (name === 'speak-selection') { speakSelectedRange(); return; }
   if (name === 'speech-preview') { speechController.previewVoice(); return; }
@@ -1924,8 +2130,88 @@ document.addEventListener('pointermove', event => {
 document.addEventListener('pointerup', () => { dragCandidate = null; });
 document.addEventListener('pointercancel', () => { dragCandidate = null; });
 document.addEventListener('dragstart', event => { if (multipleWindows && event.target.closest('[data-document-open]')) event.preventDefault(); });
+let settingsExpandAll = false;
+function setSettingsExpandAll(expandAll, activeSection = 'appearance') {
+  settingsExpandAll = expandAll === true;
+  const toggleBtn = find('[data-action="settings-accordion-all"]');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-pressed', String(settingsExpandAll));
+    toggleBtn.textContent = settingsExpandAll ? '全部折叠' : '展开全部';
+  }
+  const accordions = [...document.querySelectorAll('#settings-dialog .settings-accordion')];
+  if (settingsExpandAll) {
+    for (const item of accordions) item.open = true;
+  } else if (activeSection === null) {
+    for (const item of accordions) item.open = false;
+  } else {
+    const target = accordions.find(item => item.dataset.accordion === activeSection) || accordions.find(item => item.open) || accordions[0];
+    for (const item of accordions) item.open = item === target;
+  }
+}
+for (const group of document.querySelectorAll('#settings-dialog .settings-accordion')) {
+  group.addEventListener('toggle', () => {
+    const accordions = [...document.querySelectorAll('#settings-dialog .settings-accordion')];
+    const toggleBtn = find('[data-action="settings-accordion-all"]');
+    if (accordions.every(item => item.open)) {
+      settingsExpandAll = true;
+      if (toggleBtn) { toggleBtn.setAttribute('aria-pressed', 'true'); toggleBtn.textContent = '全部折叠'; }
+      return;
+    }
+    if (group.open && !settingsExpandAll) {
+      for (const other of accordions) {
+        if (other !== group && other.open) other.open = false;
+      }
+    }
+    if (!accordions.some(item => item.open) && settingsExpandAll) {
+      settingsExpandAll = false;
+      if (toggleBtn) { toggleBtn.setAttribute('aria-pressed', 'false'); toggleBtn.textContent = '展开全部'; }
+    }
+  });
+}
+find('#settings-dialog .settings-content').addEventListener('focusin', event => {
+  if (event.target.closest('summary')) return;
+  const group = event.target.closest('.settings-accordion');
+  if (group && !group.open) group.open = true;
+});
+find('#outline-filter-input')?.addEventListener('input', event => {
+  outlineFilterQuery = event.target.value;
+  applyOutlineVisibility();
+});
+const dialogFocusTriggers = new WeakMap();
+if (typeof HTMLDialogElement !== 'undefined') {
+  const originalShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function (...args) {
+    if (document.activeElement && document.activeElement !== document.body && !this.contains(document.activeElement)) {
+      dialogFocusTriggers.set(this, document.activeElement);
+    }
+    return originalShowModal.apply(this, args);
+  };
+}
+for (const dialogElement of document.querySelectorAll('dialog')) {
+  dialogElement.addEventListener('close', () => {
+    const trigger = dialogFocusTriggers.get(dialogElement);
+    dialogFocusTriggers.delete(dialogElement);
+    if (trigger?.isConnected && !trigger.hidden && typeof trigger.focus === 'function') {
+      try { trigger.focus({ preventScroll: true }); } catch {}
+    }
+  });
+}
 document.addEventListener('click', event => {
+  if (!event.target.closest('.toolbar-dropdown-group')) closeToolbarMenus();
   if (performance.now() < suppressWorkspaceClickUntil && event.target.closest('[data-document-open]')) { event.preventDefault(); return; }
+  const fontPresetBtn = event.target.closest('[data-font-preset]');
+  if (fontPresetBtn) {
+    const preset = fontPresets[fontPresetBtn.dataset.fontPreset];
+    if (preset) {
+      settings.readingFont = preset.readingFont;
+      settings.headingFont = preset.headingFont;
+      settings.tableFont = preset.tableFont;
+      settings.quoteFont = preset.quoteFont;
+      settings.codeFont = preset.codeFont;
+      applySettings();
+    }
+    return;
+  }
   const interfaceTheme = event.target.closest('button[data-interface-theme]');
   if (interfaceTheme) { settings.interfaceTheme = interfaceTheme.dataset.interfaceTheme; applySettings(); }
   const actionButton = event.target.closest('[data-action]');
@@ -2035,6 +2321,10 @@ find('#font-input').addEventListener('input', event => { settings.fontSize = Num
 find('#outline-side-input').addEventListener('change', event => { settings.outlineSide = event.target.value; applySettings(); });
 find('#outline-wrap-input').addEventListener('change', event => { settings.outlineWrap = event.target.checked; applySettings(); });
 find('#reading-font-input').addEventListener('change', event => { settings.readingFont = event.target.value; applySettings(); });
+find('#heading-font-input').addEventListener('change', event => { settings.headingFont = event.target.value; applySettings(); });
+find('#table-font-input').addEventListener('change', event => { settings.tableFont = event.target.value; applySettings(); });
+find('#quote-font-input').addEventListener('change', event => { settings.quoteFont = event.target.value; applySettings(); });
+find('#code-font-input').addEventListener('change', event => { settings.codeFont = event.target.value; applySettings(); });
 find('#line-height-input').addEventListener('input', event => { settings.lineHeight = Number(event.target.value); applySettings(); });
 find('#paragraph-gap-input').addEventListener('input', event => { settings.paragraphGap = Number(event.target.value); applySettings(); });
 find('#reading-width-input').addEventListener('input', event => {

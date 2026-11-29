@@ -443,7 +443,12 @@ export class RichEditor {
   format(action) {
     const commands = {
       bold: toggleMark(schema.marks.strong), italic: toggleMark(schema.marks.em), strike: toggleMark(schema.marks.strike), code: toggleMark(schema.marks.code),
-      heading: setBlockType(schema.nodes.heading, { level: 2 }), paragraph: setBlockType(schema.nodes.paragraph),
+      heading: setBlockType(schema.nodes.heading, { level: 2 }),
+      'heading-1': setBlockType(schema.nodes.heading, { level: 1 }),
+      'heading-2': setBlockType(schema.nodes.heading, { level: 2 }),
+      'heading-3': setBlockType(schema.nodes.heading, { level: 3 }),
+      'heading-4': setBlockType(schema.nodes.heading, { level: 4 }),
+      paragraph: setBlockType(schema.nodes.paragraph),
       bullet: wrapInList(schema.nodes.bullet_list), ordered: wrapInList(schema.nodes.ordered_list), quote: wrapIn(schema.nodes.blockquote),
       'row-add': addRowAfter, 'column-add': addColumnAfter, 'row-delete': deleteRow, 'column-delete': deleteColumn, 'table-delete': deleteTable,
     };

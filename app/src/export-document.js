@@ -40,7 +40,7 @@ export async function captureReadingTypography(editor) {
   const readStyle = async element => {
     const style = getComputedStyle(element);
     const families = style.fontFamily.split(',').map(family => family.trim().replace(/^["']|["']$/g, '')).filter(family => !['serif', 'sans-serif', 'monospace', 'system-ui'].includes(family));
-    const asian = families.filter(family => !/^(Literata|Manrope|Consolas|Cascadia Code)$/i.test(family));
+    const asian = families.filter(family => !/^(Literata|Manrope|Consolas|Cascadia Code|Cascadia Mono|JetBrains Mono|Fira Code|Courier New|Liberation Mono)$/i.test(family));
     const fontSize = parseFloat(style.fontSize);
     const channels = style.color.match(/[\d.]+/g)?.slice(0, 3).map(Number) || [48, 56, 49];
     return { font: await availableFont(families, 'Calibri'), eastAsia: await availableFont(asian, 'SimSun'), fontSize, lineHeight: (parseFloat(style.lineHeight) || fontSize * 1.6) / fontSize, marginTop: parseFloat(style.marginTop) || 0, marginBottom: parseFloat(style.marginBottom) || 0, color: channels.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('').toUpperCase(), bold: Number(style.fontWeight) >= 600 };
@@ -230,8 +230,16 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   for (const link of body.querySelectorAll('a')) link.setAttribute('rel', 'noopener noreferrer');
   const titleElement = document.createElement('span'); titleElement.textContent = title;
   const sanitized = DOMPurify.sanitize(body.innerHTML, { ADD_DATA_URI_TAGS: ['img'], FORBID_TAGS: ['script', 'iframe', 'object', 'embed'], FORBID_ATTR: ['contenteditable', 'onclick', 'onload'] });
+  const rootStyle = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+  const customFonts = rootStyle ? [
+    rootStyle.getPropertyValue('--reading-font').trim() && `body{font-family:${rootStyle.getPropertyValue('--reading-font').trim()}}`,
+    rootStyle.getPropertyValue('--heading-font').trim() && `h1,h2,h3,h4,h5,h6,.document-toc-list{font-family:${rootStyle.getPropertyValue('--heading-font').trim()}}`,
+    rootStyle.getPropertyValue('--table-font').trim() && `table,.front-matter-properties{font-family:${rootStyle.getPropertyValue('--table-font').trim()}}`,
+    rootStyle.getPropertyValue('--quote-font').trim() && `blockquote{font-family:${rootStyle.getPropertyValue('--quote-font').trim()}}`,
+    rootStyle.getPropertyValue('--code-font').trim() && `pre,code{font-family:${rootStyle.getPropertyValue('--code-font').trim()}}`,
+  ].filter(Boolean).join('') : '';
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
-  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${exportCss}${navigationCss}${noteCss}</style></head><body><main>${sanitized}</main></body></html>`;
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${exportCss}${navigationCss}${noteCss}${customFonts}</style></head><body><main>${sanitized}</main></body></html>`;
   return { title, doc: parsed.doc, html, images, missingImages, graphics, colors, typography };
 }
 
