@@ -353,7 +353,7 @@ public static class FileStoreTests {
             Assert(multiSsml.Contains("voice name='en-US-AvaMultilingualNeural'") && multiSsml.Contains("xml:lang='zh-CN'") && multiSsml.Contains("pitch='+4Hz'"), "multilingual neural voice keeps zh-CN reading context");
             string twSsml = SpeechService.FormatSsml("书卷朗读", "zh-TW-HsiaoChenNeural", "1.0");
             Assert(twSsml.Contains("xml:lang='zh-TW'"), "traditional Chinese voice uses zh-TW xml:lang");
-            Assert(AutoUpdater.IsVersionNewer("0.11.18", "0.11.19") && !AutoUpdater.IsVersionNewer("0.11.19", "0.11.19") && !AutoUpdater.IsVersionNewer("0.11.19", "0.11.18"), "AutoUpdater compares semantic versions accurately");
+            Assert(AutoUpdater.IsVersionNewer("0.11.19", "0.11.20") && !AutoUpdater.IsVersionNewer("0.11.20", "0.11.20") && !AutoUpdater.IsVersionNewer("0.11.20", "0.11.19"), "AutoUpdater compares semantic versions accurately");
             string updateTestDir = Path.Combine(root, "update-sandbox");
             Directory.CreateDirectory(updateTestDir);
             string dummyExe = Path.Combine(updateTestDir, "Inklet.exe");

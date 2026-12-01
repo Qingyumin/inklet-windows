@@ -18,8 +18,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.19.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.19.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.20.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.20.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -626,6 +626,7 @@ namespace Inklet {
                 frontendReady = true;
                 if (incomingToken != null) application.TransferReady(this, incomingToken);
                 foreach (string id in openRequests.Keys) Notify("openRequest", new { id = id });
+                application.ScheduleStartupUpdateProbe(this);
                 return true;
             }
             if (command == "dismissOpen") { openRequests.Remove(StringValue(args, "id")); return true; }
@@ -671,7 +672,6 @@ namespace Inklet {
                     document = opened;
                     Watch();
                 }
-                application.ScheduleStartupUpdateProbe(this);
                 return new { settings = settings, document = document, documents = workspace.List(), session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl };
             }
             if (command == "settings") {

@@ -64,6 +64,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.20', '优化软件说明双行更新布局，支持启动自动弹窗升级', '2026-12-01'],
   ['0.11.19', '软件说明新增在线更新，支持启动自动弹窗一键升级', '2026-12-01'],
   ['0.11.18', '升级三段视图胶囊、目录筛选折叠、悬浮查找与排版阶梯', '2026-11-29'],
   ['0.11.17', '设置升级折叠面板，新增五类内容独立字体与四套预设', '2026-11-20'],
@@ -254,7 +255,7 @@ document.querySelector('#app').innerHTML = `
       </div>
       <aside id="search-results-panel" class="search-results-panel" aria-label="搜索结果" hidden><div class="search-results-heading"><h2>搜索结果</h2>${button('x', '关闭搜索结果', 'search-results-close')}</div><div id="search-results-summary" class="search-results-summary" role="status"></div><div id="search-results-list" class="search-results-list"></div></aside>
       </div>
-      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div><div class="status-right"><span id="word-count"></span><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
+      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div>${__INKLET_DONATION__ ? '<div class="copyright-text"><span>© 2026 泰安市岱岳区清云智数企业管理咨询工作室</span><span>版权所有 · 保留所有权利</span></div>' : ''}<div class="status-right"><span id="word-count"></span><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
     </main>
   </div>
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史记录</h2><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
@@ -350,13 +351,15 @@ document.querySelector('#app').innerHTML = `
           <dl class="about-details">
             <div><dt>软件编写作者</dt><dd>达芬奇Vincent</dd></div>
             <div><dt>联系方式</dt><dd><span>微信号</span> <code class="contact-id">seveniear_7</code></dd></div>
+            <div><dt>产品官方主页</dt><dd><button type="button" class="about-link-button" data-action="open-release-page" title="打开 Inklet 墨点官方独立发布页 (qingyumin.github.io/inklet)">官方发布页 ↗</button></dd></div>
+            <div><dt>自动版本提示</dt><dd class="about-update-controls"><label class="about-auto-update"><input type="checkbox" id="auto-update-input" checked><span>自动提示</span></label><button type="button" class="about-update-button" id="check-update-button" data-action="check-update">检查新版</button><span class="about-update-status" id="about-update-status" hidden></span></dd></div>
           </dl>
         </div>
         <figure class="about-support" aria-label="赞赏支持">
           <img class="about-support-qr" src="/appreciate.png" width="128" height="113" alt="微信赞赏码">
         </figure>
       </div>
-      <section class="about-updates" aria-labelledby="about-updates-title"><div class="about-updates-header"><h3 id="about-updates-title">版本更新</h3><div class="about-update-controls"><button type="button" class="about-link-button" data-action="open-release-page" title="打开 Inklet 墨点官方独立发布页 (qingyumin.github.io/inklet)">官方发布页 ↗</button><label class="about-auto-update"><input type="checkbox" id="auto-update-input" checked><span>自动提示</span></label><button type="button" class="about-update-button" id="check-update-button" data-action="check-update">检查新版</button><span class="about-update-status" id="about-update-status" hidden></span></div></div><div class="release-notes" tabindex="0" role="region" aria-label="版本更新记录"><table class="release-table"><thead><tr><th scope="col">版本</th><th scope="col">更新内容</th><th scope="col">日期</th></tr></thead><tbody>${releaseNotes.map(([version, summary, date]) => `<tr><td class="release-version">${version}</td><td class="release-summary">${summary}</td><td class="release-date">${date ? `<time datetime="${date}">${date}</time>` : '未记录'}</td></tr>`).join('')}</tbody></table></div></section>
+      <section class="about-updates" aria-labelledby="about-updates-title"><h3 id="about-updates-title">版本更新</h3><div class="release-notes" tabindex="0" role="region" aria-label="版本更新记录"><table class="release-table"><thead><tr><th scope="col">版本</th><th scope="col">更新内容</th><th scope="col">日期</th></tr></thead><tbody>${releaseNotes.map(([version, summary, date]) => `<tr><td class="release-version">${version}</td><td class="release-summary">${summary}</td><td class="release-date">${date ? `<time datetime="${date}">${date}</time>` : '未记录'}</td></tr>`).join('')}</tbody></table></div></section>
     </div>
     <div class="dialog-footer"><button class="primary-command">关闭</button></div>
   </form></dialog>
@@ -405,6 +408,7 @@ document.querySelector('#app').innerHTML = `
   <div id="toast" role="status" hidden></div>
 `;
 createIcons({ icons: iconSet, attrs: { 'stroke-width': 1.7 } });
+if (__INKLET_DONATION__) import('./donation.js').then(module => module.mountDonation()).catch(error => console.error('Donation interface unavailable', error));
 const find = selector => document.querySelector(selector);
 const matchesForSource = () => paintedResults.map((match, index) => index === selectedResult ? { ...match, current: true } : match);
 const matchesForRich = () => {
@@ -2017,8 +2021,7 @@ function syncUpdateIndicators() {
       checkBtn.dataset.hasUpdate = 'true';
     }
     if (statusEl) {
-      statusEl.hidden = false;
-      statusEl.textContent = `发现 v${updateManifest.latestVersion}`;
+      statusEl.hidden = true;
     }
   } else {
     if (pill) pill.hidden = true;
@@ -2078,9 +2081,9 @@ async function handleCheckUpdate(manual = true) {
   checkingUpdate = true;
   const checkBtn = find('#check-update-button');
   const statusEl = find('#about-update-status');
-  if (checkBtn) {
+  if (manual && checkBtn) {
     checkBtn.disabled = true;
-    checkBtn.textContent = '检查中...';
+    checkBtn.textContent = '查询中...';
   }
   if (statusEl) statusEl.hidden = true;
   try {
@@ -2089,14 +2092,17 @@ async function handleCheckUpdate(manual = true) {
     if (result?.hasUpdate && result.manifest?.latestVersion) {
       updateManifest = result.manifest;
       syncUpdateIndicators();
-      openUpdateModal(result.manifest);
+      const shouldOpen = manual || (settings.autoCheckUpdate !== false && autoPromptedVersionInSession !== result.manifest.latestVersion);
+      if (shouldOpen) {
+        autoPromptedVersionInSession = result.manifest.latestVersion;
+        openUpdateModal(result.manifest);
+      }
     } else {
       syncUpdateIndicators();
-      if (statusEl) {
-        statusEl.hidden = false;
-        statusEl.textContent = `已是最新 v${releaseNotes[0][0]}`;
+      if (manual) {
+        if (checkBtn) checkBtn.textContent = '已是最新 ✓';
+        toast(`当前运行的 Inklet 墨点 v${releaseNotes[0][0]} 已是最新发布版本。`);
       }
-      if (manual) toast(`当前运行的 Inklet 墨点 v${releaseNotes[0][0]} 已是最新发布版本。`);
     }
   } catch (error) {
     checkingUpdate = false;
@@ -2859,7 +2865,16 @@ Promise.resolve(startupState).then(async response => {
     find('#rich-editor').scrollTop = startupSession.view?.richTop || 0;
   }
   await initializeReadingPosition(!startupSession && !startupDocument.restored);
-  if (desktop) await call('ready');
+  if (desktop) {
+    await call('ready');
+    if (settings.autoCheckUpdate !== false) {
+      setTimeout(() => {
+        if (!updateManifest && settings.autoCheckUpdate !== false) {
+          handleCheckUpdate(false).catch(() => {});
+        }
+      }, 650);
+    }
+  }
   if (startupDocument.restored) { toast('已恢复未保存的文档；其他恢复草稿保留在工作空间。'); recoveryWriter?.schedule(); }
   performance.mark('inklet-ready');
   if (startupError) showError(startupError);

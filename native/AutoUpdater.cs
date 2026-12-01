@@ -46,7 +46,7 @@ namespace Inklet {
     }
 
     public static class AutoUpdater {
-        public const string CurrentAppVersion = "0.11.19";
+        public const string CurrentAppVersion = "0.11.20";
         public const string ProductId = "inklet";
         public const string ProductAnchorUrl = "https://qingyumin.github.io/inklet/";
 
@@ -107,7 +107,9 @@ namespace Inklet {
                         if (IsVersionNewer(effectiveCurrent, info.LatestVersion)) {
                             return info;
                         }
-                        return null;
+                        if (!String.IsNullOrEmpty(customManifestUrl)) {
+                            return null;
+                        }
                     }
                 } catch { }
             }

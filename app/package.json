@@ -1,6 +1,6 @@
 {
   "name": "inklet",
-  "version": "0.11.19",
+  "version": "0.11.20",
   "private": true,
   "type": "module",
   "overrides": {
@@ -11,7 +11,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test --test-reporter=tap ../core/*.test.mjs test/*.test.mjs"
+    "test": "node --test --test-reporter=tap ../core/*.test.mjs test/*.test.mjs",
+    "test:ui": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
@@ -50,6 +51,5 @@
     "prosemirror-transform": "1.12.2",
     "prosemirror-view": "1.42.6",
     "yaml": "2.9.1"
-  },
-  "license": "MIT"
+  }
 }

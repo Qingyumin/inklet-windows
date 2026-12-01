@@ -159,11 +159,11 @@ async function browserCall(command, args) {
     if (mock && mock.latestVersion) {
       return {
         hasUpdate: true,
-        currentVersion: '0.11.19',
+        currentVersion: '0.11.20',
         releasePageUrl: 'https://qingyumin.github.io/inklet/',
         manifest: {
           productId: 'inklet',
-          currentVersion: '0.11.19',
+          currentVersion: '0.11.20',
           latestVersion: mock.latestVersion,
           publishedAt: mock.publishedAt || '2026-12-01',
           summary: mock.summary || '新增软件说明在线更新与启动自动一键升级弹窗',
@@ -179,7 +179,7 @@ async function browserCall(command, args) {
     }
     return {
       hasUpdate: false,
-      currentVersion: '0.11.19',
+      currentVersion: '0.11.20',
       releasePageUrl: 'https://qingyumin.github.io/inklet/',
       manifest: null
     };
