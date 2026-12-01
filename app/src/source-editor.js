@@ -4,7 +4,6 @@ import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, defaultHighlightStyle, HighlightStyle, bracketMatching, foldGutter, syntaxTree } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { languages } from '@codemirror/language-data';
 import { highlightColors } from '../../core/document.mjs';
 import { codeSpans, codeStyle, normalizeLanguage, onCodeHighlightingReady } from './code-highlighting.js';
 
@@ -87,7 +86,7 @@ export class SourceEditor {
       state: EditorState.create({
         doc: options.source,
         extensions: [
-          lineNumbers(), foldGutter(), drawSelection(), highlightActiveLine(), bracketMatching(), markdown({ codeLanguages: languages }),
+          lineNumbers(), foldGutter(), drawSelection(), highlightActiveLine(), bracketMatching(), markdown(),
           this.syntaxTheme.of(syntaxHighlighting(this.dark ? darkHighlightStyle : defaultHighlightStyle)), EditorView.lineWrapping,
           EditorState.tabSize.of(2), decorated,
           keymap.of([

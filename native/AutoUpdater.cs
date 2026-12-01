@@ -46,7 +46,7 @@ namespace Inklet {
     }
 
     public static class AutoUpdater {
-        public const string CurrentAppVersion = "0.11.20";
+        public const string CurrentAppVersion = "0.11.22";
         public const string ProductId = "inklet";
         public const string ProductAnchorUrl = "https://qingyumin.github.io/inklet/";
 
@@ -310,18 +310,35 @@ namespace Inklet {
             if (onProgress != null) onProgress("正在连接高速更新节点并下载更新包...", 12);
 
             string tempDownloadPath = Path.Combine(targetDir, "Inklet.pkg.new_" + Process.GetCurrentProcess().Id);
-            string[] candidateUrls = String.IsNullOrEmpty(manifest.FallbackExeUrl)
-                ? new string[] { manifest.ExeUrl }
-                : new string[] { manifest.ExeUrl, manifest.FallbackExeUrl };
+            List<string> candidateList = new List<string>();
+            if (!String.IsNullOrEmpty(manifest.ExeUrl)) candidateList.Add(manifest.ExeUrl);
+            if (!String.IsNullOrEmpty(manifest.LatestVersion)) {
+                string rawGitHubUrl = "https://raw.githubusercontent.com/Qingyumin/Qingyumin.github.io/main/releases/inklet/Inklet-" + manifest.LatestVersion.Trim() + "-Windows-x64.zip";
+                if (!candidateList.Contains(rawGitHubUrl)) candidateList.Add(rawGitHubUrl);
+            }
+            if (!String.IsNullOrEmpty(manifest.FallbackExeUrl) && !candidateList.Contains(manifest.FallbackExeUrl)) {
+                candidateList.Add(manifest.FallbackExeUrl);
+            }
+            string[] candidateUrls = candidateList.ToArray();
+            string expectedSha = manifest.Sha256.Trim().ToUpperInvariant();
 
             bool downloaded = false;
+            bool shaVerified = false;
             for (int u = 0; u < candidateUrls.Length; u++) {
                 try {
                     if (File.Exists(tempDownloadPath)) File.Delete(tempDownloadPath);
-                    DownloadBinary(candidateUrls[u], tempDownloadPath, 25000, manifest.SizeBytes, onProgress);
+                    string dlUrl = candidateUrls[u];
+                    if (dlUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && expectedSha.Length >= 8) {
+                        dlUrl += (dlUrl.IndexOf('?') >= 0 ? "&" : "?") + "sha=" + expectedSha.Substring(0, 8);
+                    }
+                    DownloadBinary(dlUrl, tempDownloadPath, 25000, manifest.SizeBytes, onProgress);
                     if (File.Exists(tempDownloadPath) && new FileInfo(tempDownloadPath).Length > 64) {
                         downloaded = true;
-                        break;
+                        string candidateSha = ComputeFileSha256Upper(tempDownloadPath);
+                        if (String.Equals(candidateSha, expectedSha, StringComparison.Ordinal)) {
+                            shaVerified = true;
+                            break;
+                        }
                     }
                 } catch { }
             }
@@ -335,10 +352,12 @@ namespace Inklet {
             try {
                 if (onProgress != null) onProgress("正在核验 SHA-256 哈希摘要与 RSA-2048 签名...", 78);
 
-                string actualSha = ComputeFileSha256Upper(tempDownloadPath);
-                if (!String.Equals(actualSha, manifest.Sha256.Trim().ToUpperInvariant(), StringComparison.Ordinal)) {
-                    errorMessage = "下载文件 SHA-256 哈希校验不一致，已安全中止更新并清理临时文件。";
-                    return false;
+                if (!shaVerified) {
+                    string actualSha = ComputeFileSha256Upper(tempDownloadPath);
+                    if (!String.Equals(actualSha, expectedSha, StringComparison.Ordinal)) {
+                        errorMessage = "下载文件 SHA-256 哈希校验不一致，已安全中止更新并清理临时文件。";
+                        return false;
+                    }
                 }
 
                 byte[] header = new byte[4];

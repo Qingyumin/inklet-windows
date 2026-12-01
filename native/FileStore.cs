@@ -23,21 +23,29 @@ namespace Inklet {
         private int journalRecords;
         private DiskSnapshot pendingExternal;
         private sealed class DiskSnapshot {
-            public string Path, Stamp, Text, Ending;
+            public string Path, Stamp, Text, TextHashValue, Ending;
             public bool Bom;
             public object Annotations;
-            public object Payload() { return new { name = System.IO.Path.GetFileName(Path), path = Path, text = Text, hash = TextHash(Text), stamp = Stamp, annotations = Annotations }; }
+            public object Payload() { return new { name = System.IO.Path.GetFileName(Path), path = Path, text = Text, hash = TextHashValue ?? TextHash(Text), stamp = Stamp, annotations = Annotations }; }
         }
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
-        public string SourceDirectory { get { return CurrentPath == null ? draftDirectory : Path.GetDirectoryName(CurrentPath); } }
+        private string RawSourceDirectory { get { return CurrentPath == null ? draftDirectory : Path.GetDirectoryName(CurrentPath); } }
+        public string SourceDirectory {
+            get {
+                if (CurrentPath == null) {
+                    Directory.CreateDirectory(draftDirectory);
+                    return draftDirectory;
+                }
+                return Path.GetDirectoryName(CurrentPath);
+            }
+        }
 
-        public FileStore(string dataDirectory, string historyDirectory = null, bool isolatedDocument = false) {
+        public FileStore(string dataDirectory, string historyDirectory = null, bool isolatedDocument = false, OpenHistory sharedHistory = null) {
             DataDirectory = Path.GetFullPath(dataDirectory);
-            Directory.CreateDirectory(DataDirectory);
-            History = new OpenHistory(historyDirectory ?? DataDirectory);
+            if (!isolatedDocument) Directory.CreateDirectory(DataDirectory);
+            History = sharedHistory ?? new OpenHistory(historyDirectory ?? DataDirectory);
             this.isolatedDocument = isolatedDocument;
             draftDirectory = isolatedDocument ? Path.Combine(DataDirectory, "draft") : Path.Combine(DataDirectory, "drafts", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(draftDirectory);
             LineEnding = "\n";
         }
 
@@ -102,7 +110,11 @@ namespace Inklet {
                 try { annotations = Json.DeserializeObject(File.ReadAllText(annotationPath, Utf8)); }
                 catch { annotations = null; }
             }
-            return new DiskSnapshot { Path = path, Stamp = Hash(bytes), Bom = bom, Ending = text.Contains("\r\n") ? "\r\n" : "\n", Text = text.Replace("\r\n", "\n"), Annotations = annotations };
+            string stamp = Hash(bytes);
+            bool hasCrLf = text.IndexOf("\r\n", StringComparison.Ordinal) >= 0;
+            string normalizedText = hasCrLf ? text.Replace("\r\n", "\n") : text;
+            string textHash = (!bom && !hasCrLf) ? stamp : TextHash(normalizedText);
+            return new DiskSnapshot { Path = path, Stamp = stamp, Bom = bom, Ending = hasCrLf ? "\r\n" : "\n", Text = normalizedText, TextHashValue = textHash, Annotations = annotations };
         }
 
         private void AdoptSnapshot(DiskSnapshot snapshot) {
@@ -112,7 +124,7 @@ namespace Inklet {
             LineEnding = snapshot.Ending;
         }
 
-        public object Open(string path) {
+        public Dictionary<string, object> Open(string path) {
             DiskSnapshot snapshot = ReadSnapshot(path);
             AdoptSnapshot(snapshot);
             pendingExternal = null;
@@ -120,7 +132,14 @@ namespace Inklet {
             try { History.Record(snapshot.Path); }
             catch (IOException) { historyWarning = "文件已打开，但历史记录保存失败。"; }
             catch (UnauthorizedAccessException) { historyWarning = "文件已打开，但历史记录没有写入权限。"; }
-            return new { name = Path.GetFileName(snapshot.Path), path = snapshot.Path, text = snapshot.Text, hash = TextHash(snapshot.Text), annotations = snapshot.Annotations, historyWarning = historyWarning };
+            return new Dictionary<string, object> {
+                { "name", Path.GetFileName(snapshot.Path) },
+                { "path", snapshot.Path },
+                { "text", snapshot.Text },
+                { "hash", snapshot.TextHashValue ?? TextHash(snapshot.Text) },
+                { "annotations", snapshot.Annotations },
+                { "historyWarning", historyWarning }
+            };
         }
 
         public object ReadExternal(string path) {
@@ -147,7 +166,6 @@ namespace Inklet {
             HasBom = false;
             LineEnding = "\n";
             draftDirectory = isolatedDocument ? Path.Combine(DataDirectory, "draft") : Path.Combine(DataDirectory, "drafts", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(draftDirectory);
             ClearRecovery();
         }
 
@@ -182,8 +200,8 @@ namespace Inklet {
             if (path.StartsWith(@"\\", StringComparison.Ordinal)) throw new IOException("不自动访问网络共享或设备图片路径，请先将图片复制到本机。");
             int colon = path.IndexOf(':');
             if (colon >= 0 && (colon != 1 || !Char.IsLetter(path[0]) || path.Length < 3 || path[2] != Path.DirectorySeparatorChar || path.IndexOf(':', 2) >= 0)) throw new IOException("仅支持相对或绝对本地图片路径。");
-            if (path.StartsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)) path = Path.Combine(Path.GetPathRoot(SourceDirectory), path.TrimStart(Path.DirectorySeparatorChar));
-            return Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(SourceDirectory, path));
+            if (path.StartsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)) path = Path.Combine(Path.GetPathRoot(RawSourceDirectory), path.TrimStart(Path.DirectorySeparatorChar));
+            return Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(RawSourceDirectory, path));
         }
 
         public object ImportImage(string base64, string mime) {
@@ -215,13 +233,13 @@ namespace Inklet {
             return new { mime = types[extension], data = Convert.ToBase64String(File.ReadAllBytes(path)) };
         }
 
-        public object Save(string path, string text, IDictionary<string, object> annotations, IEnumerable<string> resources) {
+        public Dictionary<string, object> Save(string path, string text, IDictionary<string, object> annotations, IEnumerable<string> resources) {
             path = Path.GetFullPath(path);
             bool same = String.Equals(path, CurrentPath, StringComparison.OrdinalIgnoreCase);
             string expected = same ? CurrentStamp : Stamp(path);
             if (same && Stamp(path) != expected) throw new IOException("磁盘文件已被修改或删除。请另存为，或重新打开文件后比较。");
             string destinationDirectory = Path.GetDirectoryName(path);
-            if (!String.Equals(SourceDirectory, destinationDirectory, StringComparison.OrdinalIgnoreCase)) {
+            if (!String.Equals(RawSourceDirectory, destinationDirectory, StringComparison.OrdinalIgnoreCase)) {
                 foreach (string resource in resources.Distinct()) {
                     if (String.IsNullOrEmpty(resource) || resource.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || resource.Contains("://")) continue;
                     string original = ResolveImagePath(resource);
@@ -246,16 +264,20 @@ namespace Inklet {
             AtomicWrite(path, contents, true);
             CurrentPath = path;
             CurrentStamp = Hash(contents);
-            string hash = TextHash(text);
+            string hash = (!HasBom && LineEnding != "\r\n") ? CurrentStamp : TextHash(text);
             annotations["textHash"] = hash;
             AtomicWrite(path + ".inklet.json", Utf8.GetBytes(Json.Serialize(annotations)), true);
             ClearRecovery();
-            return new { name = Path.GetFileName(path), path = path, hash = hash };
+            return new Dictionary<string, object> {
+                { "name", Path.GetFileName(path) },
+                { "path", path },
+                { "hash", hash }
+            };
         }
 
         public void SaveRecovery(IDictionary<string, object> payload) {
             payload = new Dictionary<string, object>(payload);
-            payload["assetDirectory"] = SourceDirectory;
+            payload["assetDirectory"] = RawSourceDirectory;
             payload["lineEnding"] = LineEnding;
             payload["hasBom"] = HasBom;
             string data = Json.Serialize(payload);
@@ -289,7 +311,7 @@ namespace Inklet {
         public object AppendRecovery(IDictionary<string, object> payload) {
             if (recoveryState == null) recoveryState = Recovery() as Dictionary<string, object>;
             payload = new Dictionary<string, object>(payload);
-            payload["assetDirectory"] = SourceDirectory;
+            payload["assetDirectory"] = RawSourceDirectory;
             payload["lineEnding"] = LineEnding;
             payload["hasBom"] = HasBom;
             var next = ApplyRecoveryDelta(recoveryState, payload);
@@ -298,6 +320,7 @@ namespace Inklet {
             if (journalIncomplete || journalRecords >= 100 || (File.Exists(journal) && new FileInfo(journal).Length > 4 * 1024 * 1024)) {
                 SaveRecovery(next);
             } else {
+                Directory.CreateDirectory(DataDirectory);
                 string data = Json.Serialize(payload);
                 byte[] bytes = Utf8.GetBytes(Json.Serialize(new { data = data, checksum = TextHash(data) }) + "\n");
                 using (var stream = new FileStream(journal, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough)) {
@@ -366,7 +389,7 @@ namespace Inklet {
             CurrentStamp = null;
             string originalPath = recovery.TryGetValue("path", out value) ? value as string : null;
             if (!String.IsNullOrEmpty(originalPath) && File.Exists(originalPath)) {
-                var opened = Json.Deserialize<Dictionary<string, object>>(Json.Serialize(Open(originalPath)));
+                var opened = Open(originalPath);
                 string expectedHash = recovery.TryGetValue("hash", out value) ? value as string : null;
                 if (expectedHash != Convert.ToString(opened["hash"])) {
                     CurrentPath = null;
@@ -376,6 +399,18 @@ namespace Inklet {
             if (recovery.TryGetValue("assetDirectory", out value) && value is string && Directory.Exists((string)value)) draftDirectory = (string)value;
             if (recovery.TryGetValue("lineEnding", out value)) LineEnding = Convert.ToString(value) == "\r\n" ? "\r\n" : "\n";
             if (recovery.TryGetValue("hasBom", out value) && value is bool) HasBom = (bool)value;
+        }
+        public void CleanupOrphanDrafts() {
+            string draftsRoot = Path.Combine(DataDirectory, "drafts");
+            if (!Directory.Exists(draftsRoot)) return;
+            try {
+                foreach (string folder in Directory.GetDirectories(draftsRoot)) {
+                    if (String.Equals(folder, draftDirectory, StringComparison.OrdinalIgnoreCase)) continue;
+                    try {
+                        if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder, false);
+                    } catch { }
+                }
+            } catch { }
         }
     }
 }

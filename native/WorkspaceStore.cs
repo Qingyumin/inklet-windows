@@ -85,7 +85,7 @@ namespace Inklet {
         }
         public FileStore Store(string id) {
             var item = Get(id);
-            if (item.Store == null) item.Store = new FileStore(Path.Combine(directory, id), host.DataDirectory, true);
+            if (item.Store == null) item.Store = new FileStore(Path.Combine(directory, id), host.DataDirectory, true, host.History);
             return item.Store;
         }
         private void WriteIndex(IEnumerable<WorkspaceDocument> entries) {
@@ -108,21 +108,28 @@ namespace Inklet {
             try { WriteIndex(documents.Values); } catch { documents.Remove(document.Id); throw; }
             return document;
         }
-        public object Load(string id) {
+        public Dictionary<string, object> Load(string id) {
             var item = Get(id);
             if (item.Loaded && item.Dirty && !item.Recovered) throw new IOException("文档已有未保存内容，请恢复已有会话。");
-            var file = Store(id);
-            object data;
+            Dictionary<string, object> data;
             if (item.Recovered) {
+                var file = Store(id);
                 var recovery = file.Recovery() as Dictionary<string, object>;
                 if (recovery == null) throw new IOException("恢复副本无法读取，原数据已保留。");
                 file.Recover(recovery);
                 item.Path = file.CurrentPath;
                 recovery["path"] = item.Path; recovery["id"] = id; recovery["restored"] = true;
                 data = recovery;
-            } else if (item.Path == null) data = new { id = id, name = item.Name, path = (string)null, text = "" };
-            else {
-                var opened = host.Json.Deserialize<Dictionary<string, object>>(host.Json.Serialize(file.Open(item.Path)));
+            } else if (item.Path == null) {
+                data = new Dictionary<string, object> {
+                    { "id", id },
+                    { "name", item.Name },
+                    { "path", null },
+                    { "text", "" }
+                };
+            } else {
+                var file = Store(id);
+                var opened = file.Open(item.Path);
                 opened["id"] = id;
                 data = opened;
             }
@@ -142,9 +149,9 @@ namespace Inklet {
             path = Path.GetFullPath(path);
             if (documents.Values.Any(item => item.Id != id && String.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase))) throw new IOException("目标文件已在工作空间打开，请先切换到该文件处理，或选择其他文件名。");
         }
-        public object Save(string id, string path, string text, IDictionary<string, object> annotations, IEnumerable<string> resources) {
+        public Dictionary<string, object> Save(string id, string path, string text, IDictionary<string, object> annotations, IEnumerable<string> resources) {
             ValidateDestination(id, path);
-            var saved = host.Json.Deserialize<Dictionary<string, object>>(host.Json.Serialize(Store(id).Save(path, text, annotations, resources)));
+            var saved = Store(id).Save(path, text, annotations, resources);
             var item = Get(id);
             item.Path = Convert.ToString(saved["path"]); item.Name = Convert.ToString(saved["name"]); item.Dirty = false; item.Recovered = false;
             WriteIndex(documents.Values);
@@ -193,8 +200,23 @@ namespace Inklet {
             WriteIndex(documents.Values.Where(item => !selected.Contains(item.Id)));
             foreach (string id in ids) {
                 documents.Remove(id);
-                try { Directory.Delete(Path.Combine(directory, id), true); } catch (DirectoryNotFoundException) { } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                string docFolder = Path.Combine(directory, id);
+                if (Directory.Exists(docFolder)) {
+                    try { Directory.Delete(docFolder, true); } catch (DirectoryNotFoundException) { } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
             }
+        }
+        public void CleanupOrphanFolders() {
+            if (!Directory.Exists(directory)) return;
+            var activeIds = new HashSet<string>(documents.Keys, StringComparer.OrdinalIgnoreCase);
+            try {
+                foreach (string folder in Directory.GetDirectories(directory)) {
+                    string name = Path.GetFileName(folder);
+                    if (activeIds.Contains(name)) continue;
+                    if (File.Exists(Path.Combine(folder, "recovery.json")) || File.Exists(Path.Combine(folder, ".inklet-backups", "recovery.json.bak"))) continue;
+                    try { Directory.Delete(folder, true); } catch { }
+                }
+            } catch { }
         }
         public WorkspaceDocument ImportLegacyRecovery() {
             var recovery = host.Recovery() as Dictionary<string, object>;

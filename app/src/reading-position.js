@@ -27,8 +27,11 @@ export class ReadingPositionTracker {
     entry = { path: document.path, previous: null, interacted: false, changed: false, sequence: 0 };
     this.visits.set(document.id, entry); this.available(null);
     if (document.path && /\.(md|markdown)$/i.test(document.path)) {
-      try { entry.previous = await this.read(document.id); }
-      catch (error) { this.onError(error); }
+      if (document.readingPosition !== undefined) entry.previous = document.readingPosition;
+      else {
+        try { entry.previous = await this.read(document.id); }
+        catch (error) { this.onError(error); }
+      }
     }
     if (this.current().id === document.id && this.entry() === entry) this.available(entry.previous);
     return true;

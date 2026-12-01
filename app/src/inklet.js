@@ -64,6 +64,8 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.22', '升级滑块式三段视图切换、设置默认全部折叠，大幅提速冷热启动', '2026-12-01'],
+  ['0.11.21', '优化冷启动与热打开速度，按需加载组件并自动清理历史空草稿目录', '2026-12-01'],
   ['0.11.20', '优化软件说明双行更新布局，支持启动自动弹窗升级', '2026-12-01'],
   ['0.11.19', '软件说明新增在线更新，支持启动自动弹窗一键升级', '2026-12-01'],
   ['0.11.18', '升级三段视图胶囊、目录筛选折叠、悬浮查找与排版阶梯', '2026-11-29'],
@@ -110,93 +112,7 @@ const releaseNotes = [
   ['0.2.0', '增加两栏独立背景，改善中文字体阅读排版', null],
 ];
 let startupError;
-const startupState = await call('hello').catch(error => { startupError = error; return {}; });
-const startupSession = startupState.session || null;
-const startupDocument = startupSession ? { ...startupSession.info, id: startupSession.documentId, text: startupSession.session.source } : startupState.document || (desktop ? { name: '未命名.md', text: '' } : { name: '写作手记.md', text: sample });
-let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
-const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
-if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
-let documentInfo = { name: startupDocument.name, path: startupDocument.path || null, hash: startupDocument.hash || null };
-let savedRevision = startupSession ? startupSession.savedRevision : startupDocument.restored ? -1 : 0;
-let activePane = 'rich';
-let selection = { from: 0, to: 0 };
-let results = [];
-let paintedResults = [];
-let totalResults = 0;
-let selectedResult = -1;
-let searchCursor = null;
-let pendingSearchStep = 0;
-let resultsRevision = -1;
-let searchFailed = false;
-let searching = false;
-let searchGroups = [];
-let searchId = 0;
-let searchTimer;
-let outlineTimer;
-let outlineEntries = [];
-let outlineItems = [];
-let outlineModel = null;
-let activeOutlineItem = null;
-let outlineFollowFrame = null;
-let sidebarDrag = null;
-let sidebarResizeFrame = null;
-let recoveryWriter;
-const workspaceEnabled = startupState.workspace === true || !desktop;
-const multipleWindows = desktop && startupState.multipleWindows === true;
-let incomingTransfer = startupState.transfer || null;
-let detaching = null;
-let draggingFile = false;
-let dragCandidate = null;
-let suppressWorkspaceClickUntil = 0;
-let releaseWindowGate;
-let windowGate = incomingTransfer ? new Promise(resolve => { releaseWindowGate = resolve; }) : Promise.resolve();
-let recoveryDocumentId = startupDocument.id || crypto.randomUUID().replaceAll('-', '');
-selectDocument(recoveryDocumentId);
-const workspace = new DocumentWorkspace({
-  load: entry => call('loadDocument', { documentId: entry.id }),
-  write: (id, snapshot) => call('storeSession', { documentId: id, snapshot }),
-  read: id => call('readSession', { documentId: id }),
-  beforeActivate: id => workspaceEnabled ? call('activateDocument', { documentId: id }) : Promise.resolve(),
-});
-for (const info of startupState.documents || []) workspace.add(info);
-const initialEntry = workspace.add({ id: recoveryDocumentId, ...documentInfo });
-initialEntry.state = { ...createDocumentState(startupDocument), ...startupSession, session: documentSession, savedRevision };
-initialEntry.placeholder = startupDocument.placeholder === true;
-workspace.activeId = recoveryDocumentId;
-let workspaceBusy = false;
-let closingWorkspace = false;
-let imageImportBusy = false;
-let pendingDocumentId = null;
-let workspaceListSignature = '';
-let workspaceRenderedActiveId = null;
-let navigationTab = workspaceEnabled ? 'workspace' : 'outline';
-let recoveryState = 'idle';
-let codeColorScope = 'default';
-let exportController;
-let exportImageConfirmation;
-let externalSnapshot;
-let externalRefreshBusy = false;
-let externalRefreshQueued = false;
-let externalRetry = 0;
-let externalTimer;
-let composing = false;
-let externalPreviewSnapshot;
-let statusTimer;
-let saving = false;
-let embeddingSave = false;
-let scrollSync;
-let readingTracker;
-let readingRestoreRequest = 0;
-let dialogApply;
-let toastTimer;
-let readOnlyRecovery = null;
-let openingHistory = false;
-let diagramZoom = .8;
-let diagramSize = null;
-let diagramRequest = 0;
-let diagramEdit;
-let searchWorker = new Worker(new URL('./search-worker.js', import.meta.url), { type: 'module' });
+const helloPromise = call('hello').catch(error => { startupError = error; return {}; });
 
 document.querySelector('#app').innerHTML = `
   <header class="app-header">
@@ -228,7 +144,7 @@ document.querySelector('#app').innerHTML = `
           <span class="tool-separator"></span>${button('list', '无序列表', 'bullet')}${button('list-ordered', '有序列表', 'ordered')}${button('quote', '引用', 'quote')}${button('link', '插入链接', 'link')}
           <span class="tool-separator"></span>${button('image-plus', '插入图片', 'image')}${button('table-2', '插入表格', 'table')}<div class="toolbar-dropdown-group" id="insert-dropdown-group"><button type="button" class="icon-button toolbar-insert-trigger" title="插入代码块、公式或图表" aria-label="插入扩展块" data-action="insert-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('plus')}<span class="insert-trigger-label">插入</span>${icon('chevron-down')}</button><div class="toolbar-menu" id="insert-menu" role="menu" aria-label="插入扩展内容" hidden><button type="button" class="toolbar-menu-item" role="menuitem" title="代码块" aria-label="代码块" data-action="code-block">${icon('code-2')}<span>代码块</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="数学公式" aria-label="数学公式" data-action="math">${icon('sigma')}<span>数学公式</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="Mermaid 图表" aria-label="Mermaid 图表" data-action="diagram">${icon('workflow')}<span>Mermaid 图表</span></button></div></div>
         </div>
-        <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span><div class="view-segment-group" role="group" aria-label="视图模式切换"><button type="button" class="icon-button segment-button" title="源码视图" aria-label="源码视图" data-action="source" aria-pressed="true">${icon('code-2')}<span class="segment-label">源码</span></button><button type="button" class="icon-button segment-button" title="双栏视图" aria-label="双栏视图" data-action="view-split" aria-pressed="true">${icon('columns-2')}<span class="segment-label">双栏</span></button><button type="button" class="icon-button segment-button" title="阅读编辑视图" aria-label="阅读编辑视图" data-action="rich" aria-pressed="true">${icon('book-open')}<span class="segment-label">阅读</span></button></div></div>
+        <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span><div class="view-segment-group" role="group" aria-label="视图模式切换" data-view-mode="split"><span class="view-segment-thumb" aria-hidden="true"></span><button type="button" class="icon-button segment-button" title="源码视图" aria-label="源码视图" data-action="source" aria-pressed="false">${icon('code-2')}<span class="segment-label">源码</span></button><button type="button" class="icon-button segment-button active" title="双栏视图" aria-label="双栏视图" data-action="view-split" aria-pressed="true">${icon('columns-2')}<span class="segment-label">双栏</span></button><button type="button" class="icon-button segment-button" title="阅读编辑视图" aria-label="阅读编辑视图" data-action="rich" aria-pressed="false">${icon('book-open')}<span class="segment-label">阅读</span></button></div></div>
       </div>
       <section class="speech-panel" id="speech-panel" hidden aria-label="书籍朗读">
         <div class="speech-status-group">${icon('volume-2')}<span id="speech-status" role="status">正在朗读</span><span id="speech-preview"></span></div>
@@ -248,21 +164,21 @@ document.querySelector('#app').innerHTML = `
       <div id="image-access" class="external-change" role="status" hidden><span>部分图片无法读取，请确认文件路径及格式。</span><div><button type="button" class="small-command" data-action="retry-images">重新加载</button>${button('x', '关闭图片提示', 'dismiss-images')}</div></div>
       <div class="editor-layout">
       <div class="editor-workspace" id="workspace">
-        <section class="editor-pane source-pane" aria-label="源码面板"><div class="pane-heading"><span>MARKDOWN</span><div><span id="line-info">Ln 1, Col 1</span>${button('x', '关闭源码视图', 'source')}</div></div><div id="source-editor"></div></section>
+        <section class="editor-pane source-pane" aria-label="源码面板"><div class="pane-heading"><span>MARKDOWN</span><div><span id="line-info">Ln 1, Col 1</span>${button('x', '关闭源码视图', 'close-source')}</div></div><div id="source-editor"></div></section>
         <div class="splitter" id="splitter" role="separator" aria-label="调整双栏宽度" aria-orientation="vertical" tabindex="0"></div>
         <section class="editor-pane rich-pane" aria-label="阅读面板"><div class="pane-heading"><span>阅读与编辑</span><div>${button('volume-2', '朗读本文档', 'read-aloud', 'id="pane-read-aloud-button" aria-pressed="false"')}${button('arrow-up-to-line', '回到文首', 'reading-start')}${button('corner-up-left', '回到上次阅读位置', 'reading-return', 'id="reading-return-button" disabled')}</div></div><div id="rich-editor"></div></section>
         <div class="empty-workspace" id="empty-workspace" hidden>${icon('book-open')}<span>视图已关闭</span></div>
       </div>
       <aside id="search-results-panel" class="search-results-panel" aria-label="搜索结果" hidden><div class="search-results-heading"><h2>搜索结果</h2>${button('x', '关闭搜索结果', 'search-results-close')}</div><div id="search-results-summary" class="search-results-summary" role="status"></div><div id="search-results-list" class="search-results-list"></div></aside>
       </div>
-      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div>${__INKLET_DONATION__ ? '<div class="copyright-text"><span>© 2026 泰安市岱岳区清云智数企业管理咨询工作室</span><span>版权所有 · 保留所有权利</span></div>' : ''}<div class="status-right"><span id="word-count"></span><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
+      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div><div class="status-right"><span id="word-count"></span><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
     </main>
   </div>
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史记录</h2><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
   <dialog id="history-error-dialog" class="history-error-dialog" aria-labelledby="history-error-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-error-title">无法打开文件</h2><button class="icon-button" aria-label="关闭文件提示">${icon('x')}</button></div><div class="history-error-content"><p id="history-error-message"></p><p id="history-error-path"></p></div><div class="dialog-footer"><button class="primary-command">确定</button></div></form></dialog>
   <div class="selection-tools" id="selection-tools" role="toolbar" aria-label="阅读高亮" hidden>${icon('highlighter')}${Object.entries(highlightColors).map(([name, color]) => `<button class="color-swatch" style="--swatch:${color}" data-color="${name}" title="${swatchNames[name]}高亮" aria-label="${swatchNames[name]}高亮"></button>`).join('')}<span class="tool-separator"></span>${button('eraser', '清除高亮', 'clear-highlight')}${button('volume-2', '朗读选中文字', 'speak-selection')}</div>
   <dialog id="settings-dialog" class="settings-dialog"><form method="dialog"><div class="dialog-heading"><h2>阅读设置</h2><div class="dialog-heading-actions"><button type="button" class="small-command settings-expand-toggle" data-action="settings-accordion-all" aria-pressed="false">展开全部</button><button class="icon-button" aria-label="关闭设置">${icon('x')}</button></div></div><div class="settings-content">
-    <details class="settings-accordion" data-accordion="appearance" open>
+    <details class="settings-accordion" data-accordion="appearance">
       <summary class="settings-accordion-summary"><span class="settings-accordion-title">外观与背景</span><span class="settings-accordion-meta" data-accordion-meta="appearance"></span>${icon('chevron-down')}</summary>
       <div class="settings-accordion-body">
         <fieldset><legend>客户端主题</legend><label class="select-setting family-setting" for="interface-family-input">色系<select id="interface-family-input">${familyOptions(interfaceFamilies)}</select></label><div class="interface-themes">${Object.entries(interfaceThemes).map(([key, theme]) => `<button type="button" class="interface-theme" data-interface-theme="${key}" aria-pressed="false"><span style="background:linear-gradient(135deg,${theme.base},${theme.secondary})"></span>${theme.name}</button>`).join('')}</div></fieldset>
@@ -395,7 +311,7 @@ document.querySelector('#app').innerHTML = `
       <button type="button" class="update-page-link" data-action="open-release-page">前往官方发布页 ↗</button>
       <div class="update-footer-actions">
         <button type="button" class="small-command" id="update-later-button" data-action="update-later">稍后再说</button>
-        <button type="button" class="primary-command" id="update-now-button" data-action="update-now">立即一键升级</button>
+        <button type="button" class="primary-command" id="update-now-button" data-action="update-now" autofocus>立即一键升级</button>
       </div>
     </div>
   </dialog>
@@ -408,7 +324,114 @@ document.querySelector('#app').innerHTML = `
   <div id="toast" role="status" hidden></div>
 `;
 createIcons({ icons: iconSet, attrs: { 'stroke-width': 1.7 } });
-if (__INKLET_DONATION__) import('./donation.js').then(module => module.mountDonation()).catch(error => console.error('Donation interface unavailable', error));
+const startupState = await helloPromise;
+const startupSession = startupState.session || null;
+const startupDocument = startupSession ? { ...startupSession.info, id: startupSession.documentId, text: startupSession.session.source } : startupState.document || (desktop ? { name: '未命名.md', text: '' } : { name: '写作手记.md', text: sample });
+let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
+const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
+if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+settings = { ...settings, ...startupState.settings, typewriter: false };
+if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
+if (startupState.settings && startupState.settings.backgroundPaletteVersion === undefined) {
+  const legacyReading = { gray: 'paper', cyan: 'cyan', ink: 'ink-paper' };
+  settings.rightTheme = legacyReading[startupState.settings?.rightTheme] || 'white';
+  if (startupState.settings?.unifiedPaper) settings.leftTheme = settings.rightTheme;
+}
+settings.backgroundPaletteVersion = 1;
+delete settings.unifiedPaper;
+if (!desktop && window.innerWidth < 760 && startupState.settings?.source === undefined) { settings.source = false; settings.sidebar = false; }
+let documentInfo = { name: startupDocument.name, path: startupDocument.path || null, hash: startupDocument.hash || null, ...(startupDocument.readingPosition !== undefined ? { readingPosition: startupDocument.readingPosition } : {}) };
+let savedRevision = startupSession ? startupSession.savedRevision : startupDocument.restored ? -1 : 0;
+let activePane = 'rich';
+let selection = { from: 0, to: 0 };
+let results = [];
+let paintedResults = [];
+let totalResults = 0;
+let selectedResult = -1;
+let searchCursor = null;
+let pendingSearchStep = 0;
+let resultsRevision = -1;
+let searchFailed = false;
+let searching = false;
+let searchGroups = [];
+let searchId = 0;
+let searchTimer;
+let outlineTimer;
+let outlineEntries = [];
+let outlineItems = [];
+let outlineModel = null;
+let activeOutlineItem = null;
+let outlineFollowFrame = null;
+let sidebarDrag = null;
+let sidebarResizeFrame = null;
+let recoveryWriter;
+const workspaceEnabled = startupState.workspace === true || !desktop;
+const multipleWindows = desktop && startupState.multipleWindows === true;
+let incomingTransfer = startupState.transfer || null;
+let detaching = null;
+let draggingFile = false;
+let dragCandidate = null;
+let suppressWorkspaceClickUntil = 0;
+let releaseWindowGate;
+let windowGate = incomingTransfer ? new Promise(resolve => { releaseWindowGate = resolve; }) : Promise.resolve();
+let recoveryDocumentId = startupDocument.id || crypto.randomUUID().replaceAll('-', '');
+selectDocument(recoveryDocumentId);
+const workspace = new DocumentWorkspace({
+  load: entry => call('loadDocument', { documentId: entry.id }),
+  write: (id, snapshot) => call('storeSession', { documentId: id, snapshot }),
+  read: id => call('readSession', { documentId: id }),
+  beforeActivate: id => workspaceEnabled ? call('activateDocument', { documentId: id }) : Promise.resolve(),
+});
+for (const info of startupState.documents || []) workspace.add(info);
+const initialEntry = workspace.add({ id: recoveryDocumentId, ...documentInfo });
+initialEntry.state = { ...createDocumentState(startupDocument), ...startupSession, session: documentSession, savedRevision };
+initialEntry.placeholder = startupDocument.placeholder === true;
+workspace.activeId = recoveryDocumentId;
+let workspaceBusy = false;
+let closingWorkspace = false;
+let imageImportBusy = false;
+let pendingDocumentId = null;
+let workspaceListSignature = '';
+let workspaceRenderedActiveId = null;
+let navigationTab = workspaceEnabled ? 'workspace' : 'outline';
+let recoveryState = 'idle';
+let codeColorScope = 'default';
+let exportController;
+let exportImageConfirmation;
+let externalSnapshot;
+let externalRefreshBusy = false;
+let externalRefreshQueued = false;
+let externalRetry = 0;
+let externalTimer;
+let composing = false;
+let externalPreviewSnapshot;
+let statusTimer;
+let saving = false;
+let embeddingSave = false;
+let scrollSync;
+let readingTracker;
+let readingRestoreRequest = 0;
+let dialogApply;
+let toastTimer;
+let readOnlyRecovery = null;
+let openingHistory = false;
+let diagramZoom = .8;
+let diagramSize = null;
+let diagramRequest = 0;
+let diagramEdit;
+let searchWorker = null;
+function ensureSearchWorker() {
+  if (!searchWorker || searchFailed) {
+    searchWorker = new Worker(new URL('./search-worker.js', import.meta.url), { type: 'module' });
+    searchWorker.onmessage = receiveSearchResults;
+    searchWorker.onerror = handleSearchFailure;
+    searchWorker.addEventListener('messageerror', handleSearchFailure);
+    searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+    searchFailed = false;
+  }
+  return searchWorker;
+}
 const find = selector => document.querySelector(selector);
 const matchesForSource = () => paintedResults.map((match, index) => index === selectedResult ? { ...match, current: true } : match);
 const matchesForRich = () => {
@@ -441,7 +464,7 @@ const richEditor = new RichEditor(find('#rich-editor'), { ...common, matches: ma
 });
 scrollSync = new ScrollSynchronizer({ source: sourceEditor, rich: richEditor, enabled: () => settings.syncScroll && settings.source && settings.rich, visible: pane => pane === 'source' ? settings.source : settings.rich });
 readingTracker = new ReadingPositionTracker({
-  current: () => ({ id: recoveryDocumentId, path: documentInfo.path }),
+  current: () => ({ id: recoveryDocumentId, path: documentInfo.path, readingPosition: documentInfo.readingPosition }),
   read: id => desktop ? call('readReadingPosition', { documentId: id }) : Promise.resolve(null),
   write: (id, position) => desktop ? call('saveReadingPosition', { documentId: id, position }) : Promise.resolve(),
   capture: captureReadingPosition,
@@ -476,6 +499,7 @@ async function moveToReadingPosition(point) {
     if (range) richEditor.tables.ensure(range.position + 1);
     for (let frame = 0; frame < 8; frame++) {
       if (request !== readingRestoreRequest || id !== recoveryDocumentId) return;
+      scrollSync.reset();
       scrollSync.apply('source', anchor); scrollSync.apply('rich', anchor);
       await new Promise(resolve => requestAnimationFrame(resolve));
     }
@@ -681,7 +705,7 @@ async function switchDocument(id, internal = false) {
     for (const candidate of cached.slice(1)) candidate.rendered = null;
     find('#search-input').value = entry.state.search?.query || '';
     if (find('#replace-input')) find('#replace-input').value = entry.state.search?.replacement || '';
-    searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+    searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
     sourceEditor.view.dispatch({ selection: { anchor: Math.min(selection.from, documentSession.source.length), head: Math.min(selection.to, documentSession.source.length) } });
     richEditor.reveal(selection.from, selection.to, true, false);
     const view = entry.state.view;
@@ -926,7 +950,7 @@ function changed() {
 function changeDocument(change, origin) {
   if (!documentSession.replace(change)) return;
   searchCursor = mapSearchCursor(searchCursor, change);
-  searchWorker.postMessage({ type: 'change', change, revision: documentSession.revision });
+  searchWorker?.postMessage({ type: 'change', change, revision: documentSession.revision });
   if (origin !== 'source') sourceEditor.replace(change);
   if (origin !== 'rich') richEditor.schedule(documentSession.source);
   changed();
@@ -942,7 +966,7 @@ function history(action) {
   }
   richEditor.load(documentSession.source);
   sourceEditor.refresh();
-  searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+  searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
   changed();
   return true;
 }
@@ -995,6 +1019,14 @@ function applyOutlineVisibility() {
     const matchesFilter = !query || (heading.text || '').toLowerCase().includes(query);
     item.hidden = collapsedByParent || !matchesFilter;
   }
+  const visible = outlineItems.filter(el => el && !el.hidden);
+  for (let i = 0; i < visible.length; i++) {
+    const cur = visible[i];
+    const nextLvl = i + 1 < visible.length ? Number(visible[i + 1].dataset.level || 1) : 1;
+    cur.classList.toggle('end-l2', nextLvl < 2);
+    cur.classList.toggle('end-l3', nextLvl < 3);
+    cur.classList.toggle('end-l4', nextLvl < 4);
+  }
 }
 function updateNavigation() {
   const outline = find('#outline');
@@ -1011,10 +1043,11 @@ function updateNavigation() {
     item.textContent = heading.text || '未命名标题';
     item.className = 'outline-item';
     item.dataset.outlineFrom = String(heading.from);
-    item.dataset.level = String(Math.min(heading.level, 4));
-    item.style.paddingLeft = 15 + Math.min(heading.level - 1, 3) * 13 + 'px';
+    const lvl = Math.min(heading.level, 4);
+    const hasChildren = lvl <= 3 && index + 1 < headings.length && headings[index + 1].level > heading.level;
+    item.dataset.level = String(lvl);
+    item.style.paddingLeft = (hasChildren ? 9 + (lvl - 1) * 13 : 10 + (lvl - 1) * 13) + 'px';
     item.title = heading.text;
-    const hasChildren = heading.level <= 2 && index + 1 < headings.length && headings[index + 1].level > heading.level;
     if (hasChildren) {
       hasFoldToggles = true;
       item.classList.add('has-children');
@@ -1254,20 +1287,23 @@ function applySettings(persist = true) {
   find('#splitter').hidden = !(settings.source && settings.rich);
   find('#workspace').classList.toggle('one-pane', !(settings.source && settings.rich));
   find('#empty-workspace').hidden = settings.source || settings.rich;
-  for (const action of ['source', 'rich', 'focus', 'typewriter']) {
+  const viewMode = settings.source && settings.rich ? 'split' : settings.source ? 'source' : settings.rich ? 'rich' : 'empty';
+  for (const action of ['focus', 'typewriter']) {
     const target = find('.view-tools [data-action="' + action + '"]');
     target.classList.toggle('active', settings[action]);
     target.setAttribute('aria-pressed', String(settings[action]));
   }
-  const splitTarget = find('.view-tools [data-action="view-split"]');
-  if (splitTarget) {
-    const isSplit = Boolean(settings.source && settings.rich);
-    splitTarget.classList.toggle('active', isSplit);
-    splitTarget.setAttribute('aria-pressed', String(isSplit));
+  for (const [action, mode] of [['source', 'source'], ['view-split', 'split'], ['rich', 'rich']]) {
+    const target = find('.view-tools [data-action="' + action + '"]');
+    if (target) {
+      const isActive = viewMode === mode;
+      target.classList.toggle('active', isActive);
+      target.setAttribute('aria-pressed', String(isActive));
+    }
   }
   const segmentGroup = find('.view-segment-group');
   if (segmentGroup) {
-    segmentGroup.dataset.viewMode = settings.source && settings.rich ? 'split' : settings.source ? 'source' : settings.rich ? 'rich' : 'empty';
+    segmentGroup.dataset.viewMode = viewMode;
   }
   for (const target of document.querySelectorAll('[data-theme]')) {
     const active = settings[target.dataset.themeSide] === target.dataset.theme;
@@ -1387,12 +1423,12 @@ async function loadDocument(data, restored = false) {
   documentSession.highlights = annotations.highlights;
   documentSession.unresolved = annotations.unresolved;
   documentSession.past = []; documentSession.future = [];
-  documentInfo = { name: data.name || '未命名.md', path: data.path || null, hash: data.hash || null };
+  documentInfo = { name: data.name || '未命名.md', path: data.path || null, hash: data.hash || null, ...(data.readingPosition !== undefined ? { readingPosition: data.readingPosition } : {}) };
   selection = { from: 0, to: 0 };
   sourceEditor.setText(documentSession.source);
   richEditor.load(documentSession.source);
   results = []; paintedResults = []; totalResults = 0; resultsRevision = -1; selectedResult = -1; searchCursor = null; pendingSearchStep = 0; searchId++;
-  searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+  searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
   find('#selection-tools').hidden = true;
   sourceEditor.view.scrollDOM.scrollTop = 0;
   find('#rich-editor').scrollTop = 0;
@@ -1471,7 +1507,7 @@ async function save(saveAs = false) {
       sourceEditor.view.dispatch({ selection: { anchor: selection.from, head: selection.to } });
       richEditor.reveal(selection.from, selection.to, true, false);
       searchId++; results = []; paintedResults = []; totalResults = 0; resultsRevision = -1;
-      searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+      searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
       updateNavigation();
       if (!find('#search-panel').hidden) scheduleSearch();
     }
@@ -1881,15 +1917,7 @@ function invalidateSearch(clearPainted = true, preserveSelection = false) {
 function runSearchWorkerNow() {
   if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
   reportSearchState();
-  if (searchFailed) {
-    searchWorker = new Worker(new URL('./search-worker.js', import.meta.url), { type: 'module' });
-    searchWorker.onmessage = receiveSearchResults;
-    searchWorker.onerror = handleSearchFailure;
-    searchWorker.addEventListener('messageerror', handleSearchFailure);
-    searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
-    searchFailed = false;
-  }
-  searchWorker.postMessage({ type: 'search', id: searchId, revision: documentSession.revision, query: find('#search-input').value, options: { sensitive: find('#case-toggle').getAttribute('aria-pressed') === 'true' } });
+  ensureSearchWorker().postMessage({ type: 'search', id: searchId, revision: documentSession.revision, query: find('#search-input').value, options: { sensitive: find('#case-toggle').getAttribute('aria-pressed') === 'true' } });
 }
 function scheduleSearch(preserveSelection = false) {
   const keep = preserveSelection === true;
@@ -1935,16 +1963,13 @@ function handleSearchFailure(event) {
   clearTimeout(searchTimer); searchTimer = null;
   searchFailed = true;
   searching = false;
-  searchWorker.terminate();
+  searchWorker?.terminate();
   searchId++;
   invalidateSearch();
   find('#search-count').textContent = '查找暂不可用';
   reportSearchState(true);
   toast('查找进程异常，请重新输入查找内容重试。', true);
 }
-searchWorker.onmessage = receiveSearchResults;
-searchWorker.onerror = handleSearchFailure;
-searchWorker.addEventListener('messageerror', handleSearchFailure);
 function nextMatch(direction) {
   richEditor.flush();
   if (searching || (resultsRevision !== documentSession.revision && !find('#search-panel').hidden && find('#search-input').value)) {
@@ -1982,7 +2007,7 @@ async function replaceAll() {
   if (documentSession.replaceBatch(results.map(match => ({ ...match, insert: replacement })))) {
     sourceEditor.replace(minimalChange(previous, documentSession.source));
     richEditor.load(documentSession.source);
-    searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+    searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
     changed();
   }
   results = []; paintedResults = []; scheduleSearch(); toast('已替换 ' + count + ' 处，可撤销。');
@@ -2042,7 +2067,7 @@ function openUpdateModal(manifest = updateManifest) {
   if (!dialog) return;
   find('#update-version-badge').textContent = `v${manifest.latestVersion}`;
   const sizeMb = manifest.sizeBytes > 0 ? `${(manifest.sizeBytes / 1048576).toFixed(1)} MB 便携包` : '便携包免安装';
-  find('#update-meta-line').textContent = `当前版本 v${releaseNotes[0][0]}  →  最新版本 v${manifest.latestVersion}  ·  ${sizeMb}（自动保留工作空间与未保存手稿）`;
+  find('#update-meta-line').textContent = `当前版本 v${manifest.currentVersion || releaseNotes[0][0]} → 最新版本 v${manifest.latestVersion} · ${sizeMb}（保留工作空间与手稿）`;
   const publishedEl = find('#update-published-at');
   if (publishedEl) {
     publishedEl.textContent = manifest.publishedAt || '';
@@ -2220,11 +2245,13 @@ async function action(name) {
   if (name === 'save') return save();
   if (name === 'save-as') return save(true);
   if (name === 'undo' || name === 'redo') return history(name);
+  if (name === 'source') { settings.source = true; settings.rich = false; activePane = 'source'; applySettings(); return; }
   if (name === 'view-split') { settings.source = true; settings.rich = true; applySettings(); return; }
-  if (['source', 'rich', 'sidebar', 'focus', 'typewriter'].includes(name)) { settings[name] = !settings[name]; applySettings(); return; }
+  if (name === 'rich' || name === 'close-source') { settings.source = false; settings.rich = true; activePane = 'rich'; applySettings(); return; }
+  if (['sidebar', 'focus', 'typewriter'].includes(name)) { settings[name] = !settings[name]; applySettings(); return; }
   if (name === 'settings') {
     applySettings(false);
-    setSettingsExpandAll(false, 'appearance');
+    setSettingsExpandAll(false, null);
     find('#settings-dialog').showModal();
     find('#settings-dialog .settings-content').scrollTop = 0;
     return;
@@ -2363,7 +2390,7 @@ document.addEventListener('pointerup', () => { dragCandidate = null; });
 document.addEventListener('pointercancel', () => { dragCandidate = null; });
 document.addEventListener('dragstart', event => { if (multipleWindows && event.target.closest('[data-document-open]')) event.preventDefault(); });
 let settingsExpandAll = false;
-function setSettingsExpandAll(expandAll, activeSection = 'appearance') {
+function setSettingsExpandAll(expandAll, activeSection = null) {
   settingsExpandAll = expandAll === true;
   const toggleBtn = find('[data-action="settings-accordion-all"]');
   if (toggleBtn) {
@@ -2816,19 +2843,7 @@ window.addEventListener('beforeunload', event => { if (!desktop && [...workspace
 
 applySettings(false); updateStatus(); updateNavigation(); setNavigationTab(navigationTab);
 if (incomingTransfer) { find('#app').inert = true; find('#app').dataset.windowTransfer = 'receiving'; }
-searchWorker.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
 Promise.resolve(startupState).then(async response => {
-  settings = { ...settings, ...response.settings, typewriter: false };
-  if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
-  if (response.settings?.backgroundPaletteVersion === undefined) {
-    const legacyReading = { gray: 'paper', cyan: 'cyan', ink: 'ink-paper' };
-    settings.rightTheme = legacyReading[response.settings?.rightTheme] || 'white';
-    if (response.settings?.unifiedPaper) settings.leftTheme = settings.rightTheme;
-  }
-  settings.backgroundPaletteVersion = 1;
-  delete settings.unifiedPaper;
-  if (!desktop && window.innerWidth < 760 && response.settings?.source === undefined) { settings.source = false; settings.sidebar = false; }
-  applySettings(false);
   if (response.recovery) {
     readOnlyRecovery = response.recovery;
     find('#edit-title').textContent = '恢复未保存的文档';

@@ -1,6 +1,6 @@
 {
   "project": "Inklet for Windows",
-  "version": "0.11.20",
+  "version": "0.11.22",
   "license": "MIT",
   "files": [
     {
@@ -26,7 +26,7 @@
     {
       "path": "app/package.json",
       "bytes": 1527,
-      "sha256": "c053de42b5dddac6a1a79ab813ddf39e9e10961751663b68028cd40d55fa62a0"
+      "sha256": "3975f937cc36a467d7ecd1e0b3aa97153e18925027affd805dfa02b866d85df7"
     },
     {
       "path": "app/public/appreciate.png",
@@ -76,7 +76,7 @@
     {
       "path": "app/src/bridge.js",
       "bytes": 12627,
-      "sha256": "ef9e92e039d72880995aaa790ae9aa28c48e08614f3c102d5679b0d73231d776"
+      "sha256": "e61a9ed8bf5ca69952ca8b118a66a854a2252a9729e705daa19dab8b7a2df6ab"
     },
     {
       "path": "app/src/code-highlighting-engine.js",
@@ -125,13 +125,13 @@
     },
     {
       "path": "app/src/inklet.css",
-      "bytes": 83599,
-      "sha256": "c10dd2f12cff25a7fe3297ff80ac074806d1811034eeb786c8073628a28abe7b"
+      "bytes": 86623,
+      "sha256": "005871f1c5b6fcce83b46c238e6a5e8747b3903f271fbc3444d2134a58337130"
     },
     {
       "path": "app/src/inklet.js",
-      "bytes": 190049,
-      "sha256": "bd4691050dbd7302f5435506fb9a3fb672d666c39d9d72907d9d0988471edf1d"
+      "bytes": 194630,
+      "sha256": "09cb87a682b06cdb4a36d860149372280fe6eb8baad9832340d5d0e41695f5f1"
     },
     {
       "path": "app/src/main.js",
@@ -150,8 +150,8 @@
     },
     {
       "path": "app/src/reading-position.js",
-      "bytes": 2964,
-      "sha256": "27233ba28a5465398b28ae6cfe0870d0cf209e3586803f3b23c3f8e14e986ce3"
+      "bytes": 3085,
+      "sha256": "877f7aafeb3890dbf1f5cbb7d1f5d6943e19d05a6b08a93c187de97f42dac528"
     },
     {
       "path": "app/src/renderers.js",
@@ -190,8 +190,8 @@
     },
     {
       "path": "app/src/source-editor.js",
-      "bytes": 8615,
-      "sha256": "107870e9f8a653b5a1ce234e97220c2548abce636fbb4d2f040660e5e35bc8b0"
+      "bytes": 8531,
+      "sha256": "0c40e7af3f7c93e563f6ce6e070e6b58dfd0770daeb08703a322f9c11f759c48"
     },
     {
       "path": "app/src/speech-reader.js",
@@ -240,8 +240,8 @@
     },
     {
       "path": "app/vite.config.js",
-      "bytes": 1562,
-      "sha256": "ccbb096572a011c391a656d13dc037111d664fe04a4de8d11d01ce5470d7186f"
+      "bytes": 1595,
+      "sha256": "9685b37a6b5171e793d7022861bba1f2d0d7f0a8eb201c2b66df82fdd3e97d39"
     },
     {
       "path": "assets/Inklet.ico",
@@ -290,8 +290,8 @@
     },
     {
       "path": "core/workspace.mjs",
-      "bytes": 4956,
-      "sha256": "2ec0789063f63afb01729781681ce56a69b164d57e953ad4a3c13a09343ebfeb"
+      "bytes": 5046,
+      "sha256": "04cf10c94c702a8f4ad27c499b23233795a94ab5ff378f41e5752eaefc663b0a"
     },
     {
       "path": "docs/images/reader-diagram.png",
@@ -1535,8 +1535,8 @@
     },
     {
       "path": "native/AutoUpdater.cs",
-      "bytes": 26497,
-      "sha256": "c787bf775b2c881f168bdb2c070ed7f93c9874174237f8d193cf24e8c2564e75"
+      "bytes": 27865,
+      "sha256": "6fcb48fdb501ae239b1f57fe91350490c42639e36428af96227c4471d93df0b4"
     },
     {
       "path": "native/ExportService.cs",
@@ -1545,28 +1545,28 @@
     },
     {
       "path": "native/FileStore.cs",
-      "bytes": 25456,
-      "sha256": "ef121c554658eaa3e81b47a862230f843747a37e754c20f136fc4dba5aab966d"
+      "bytes": 27077,
+      "sha256": "93657ccdad19622d7fe82ff6bb5d0a39a9d5bfd688366fa6b210f348aaa6e921"
     },
     {
       "path": "native/FileStoreTests.cs",
-      "bytes": 39582,
-      "sha256": "1981f5f84e4360261837ff3ed71bf342019bea865a6ac7b8b23520e0d796ae71"
+      "bytes": 40754,
+      "sha256": "a05017eadc217d08c9a8cbfc36eb0325fa2231b5553cdb5433be9c02d6825d37"
     },
     {
       "path": "native/InkletApp.cs",
-      "bytes": 57855,
-      "sha256": "b540c1531688ebc0ada248c10079b7d6ebb4f983e2439d1f6cba2b12c1bbaeaa"
+      "bytes": 61079,
+      "sha256": "9764b17c8d22d2b0f485c5c953dea73761ec522402236763d418491be3f0629a"
     },
     {
       "path": "native/OpenHistory.cs",
-      "bytes": 8424,
-      "sha256": "66c9fd1bfddc54f7b552a1a357dea9b61cf3683af23bc6bac9529978ef2515b3"
+      "bytes": 11572,
+      "sha256": "ed3015a10132e4c48280600f9147fa8f9e57f7ff3aacfc0384dc4e41fb81ff3b"
     },
     {
       "path": "native/ResourcePack.cs",
-      "bytes": 2625,
-      "sha256": "4b72293c918497713b21be0db65e5531004c496a577b416132842d46268f7954"
+      "bytes": 5158,
+      "sha256": "eea9732b85fe01bfe5656169b2c90ef0dc0fb67cd8d8db36f6f10a16dac7a6cb"
     },
     {
       "path": "native/RuntimeDiagnostics.cs",
@@ -1585,18 +1585,18 @@
     },
     {
       "path": "native/WorkspaceStore.cs",
-      "bytes": 13416,
-      "sha256": "ffbdcc5cde22a3dbd35341375339799a84a13f129a2e2f06e8082653ab3b72ea"
+      "bytes": 14386,
+      "sha256": "a6931baf10b30290ea6b3672d43dd7ecd4c658eb761ef11df63d0673b8c1afd1"
     },
     {
       "path": "QUICKSTART.md",
-      "bytes": 3243,
-      "sha256": "91d99c9583d0d9f25f01a97844cd95ca3ca6684a6a4d0a2daf33edf875dc9f1d"
+      "bytes": 40740,
+      "sha256": "855c76e81125c646610b2487f02bceabf131b098007fd08eeb0349c6f91b86de"
     },
     {
       "path": "README.md",
-      "bytes": 23596,
-      "sha256": "067dc896be7b8abce3c1451959ee80a6151fd94d4b0f5aef94226d8f535b4c88"
+      "bytes": 66987,
+      "sha256": "ae4f329b10049551c1fbded71644f8053a93007c71317df94f466e91e8bbcb9c"
     },
     {
       "path": "tools/bootstrap.ps1",
@@ -1619,5 +1619,5 @@
       "sha256": "6d64ac587e5ae1700c800ce69ecc2cb3dfdefcdfb4b5607e2c5bfd39d472bfa9"
     }
   ],
-  "totalBytes": 3994266
+  "totalBytes": 4096955
 }

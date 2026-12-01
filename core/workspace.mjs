@@ -5,7 +5,7 @@ export function createDocumentState(data, restored = data.restored === true) {
   Object.assign(session, restoreHighlights(session.source, data.annotations?.marks, !!data.hash && data.annotations?.textHash === data.hash));
   return {
     session,
-    info: { name: data.name || 'Untitled.md', path: data.path || null, hash: data.hash || null },
+    info: { name: data.name || 'Untitled.md', path: data.path || null, hash: data.hash || null, ...(data.readingPosition !== undefined ? { readingPosition: data.readingPosition } : {}) },
     savedRevision: restored ? -1 : 0,
     selection: { from: 0, to: 0 },
     view: null,

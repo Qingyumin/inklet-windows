@@ -132,7 +132,7 @@ test('navigation sidebar handles right placement, cancelled resize and mobile bo
 test('navigation outline follows the reading chapter without scrolling the document from the sidebar', async ({ page }) => {
   const source = Array.from({ length: 80 }, (_, index) => '## Chapter ' + String(index).padStart(3, '0') + '\n\n' + ('A paragraph in chapter ' + index + ' with readable text. ').repeat(12) + '\n\n').join('');
   await page.evaluate(text => window.inkletTest.load(text), source);
-  await page.locator('.view-tools [data-action="source"]').click();
+  await page.locator('.view-tools [data-action="rich"]').click();
   await page.locator('[data-action="settings"]').click();
   await page.locator('[data-accordion="behavior"] > summary').click();
   await page.locator('#sync-input').uncheck(); await page.keyboard.press('Escape');
@@ -184,7 +184,7 @@ test('navigation outline follows the reading chapter without scrolling the docum
 test('navigation outline refreshes after delayed content layout without a new user scroll', async ({ page }) => {
   const source = Array.from({ length: 60 }, (_, index) => '## Delayed ' + index + '\n\n' + 'Content for a layout change. '.repeat(10) + '\n\n').join('');
   await page.evaluate(text => window.inkletTest.load(text), source);
-  await page.locator('.view-tools [data-action="source"]').click();
+  await page.locator('.view-tools [data-action="rich"]').click();
   await page.addStyleTag({ content: '.inklet-prose > * { content-visibility: visible !important; }' });
   await page.evaluate(() => {
     const pane = document.querySelector('#rich-editor'); pane.style.overflowAnchor = 'none';
@@ -737,8 +737,7 @@ test('search next reveals matches with source hidden and stays stable in both pa
   const source = '# First\n\nneedle first\n\n' + 'Filler paragraph for scrolling.\n\n'.repeat(65) + '## Middle\n\nneedle second\n\n' + 'More filler paragraph.\n\n'.repeat(65) + '## Last\n\nneedle third\n';
   for (const readerOnly of [true, false]) {
     await page.evaluate(text => window.inkletTest.load(text), source);
-    const sourceButton = page.locator('.view-tools [data-action="source"]');
-    if ((await sourceButton.getAttribute('aria-pressed') === 'true') === readerOnly) await sourceButton.click();
+    await page.locator(`.view-tools [data-action="${readerOnly ? 'rich' : 'view-split'}"]`).click();
     await page.locator('[data-action="search"]').click();
     await page.locator('#search-input').fill('needle');
     await expect(page.locator('#search-count')).toHaveText('3 处');
@@ -826,7 +825,7 @@ test('explicit search navigation works with sync disabled and source-only mode',
     const target = element.getBoundingClientRect(); const viewport = document.querySelector('#rich-editor').getBoundingClientRect();
     return target.top >= viewport.top - 2 && target.bottom <= viewport.bottom;
   })).toBe(true);
-  await page.locator('.view-tools [data-action="rich"]').click();
+  await page.locator('.view-tools [data-action="source"]').click();
   await page.evaluate(() => { window.inkletTest.sourceEditor.view.scrollDOM.scrollTop = 0; });
   await page.locator('[data-action="next"]').click();
   await expect.poll(() => page.evaluate(() => {
@@ -1735,6 +1734,7 @@ test('online update automatically pops up when a newer version is detected and s
   await expect(updateDialog.locator('#update-notes-list li')).toHaveCount(3);
   await expect(updateDialog.locator('#update-security-text')).toContainText('RSA-2048');
   await page.screenshot({ path: testInfo.outputPath('update-modal-desktop.png') });
+  await updateDialog.screenshot({ path: '../build/verify-update-modal.png' });
 
   await updateDialog.locator('#update-later-button').click();
   await expect(updateDialog).toBeHidden();
@@ -2229,10 +2229,11 @@ test('settings accordion folds sections cleanly and five category fonts apply an
   const source = '# 主标题示例\n\n普通正文段落文字。\n\n> 引用与备注说明段落。\n\n| 字段 | 说明 |\n| --- | --- |\n| status | 状态描述 |\n\n```javascript\nconst ready = true;\n```\n';
   await page.evaluate(text => window.inkletTest.load(text), source);
   await page.locator('[data-action="settings"]').click();
-  await expect(page.locator('[data-accordion="appearance"]')).toHaveJSProperty('open', true);
-  for (const key of ['typography', 'behavior', 'speech', 'code-colors']) {
+  for (const key of ['appearance', 'typography', 'behavior', 'speech', 'code-colors']) {
     await expect(page.locator(`[data-accordion="${key}"]`)).toHaveJSProperty('open', false);
   }
+  await page.locator('[data-accordion="appearance"] > summary').click();
+  await expect(page.locator('[data-accordion="appearance"]')).toHaveJSProperty('open', true);
   await page.locator('[data-accordion="typography"] > summary').click();
   await expect(page.locator('[data-accordion="typography"]')).toHaveJSProperty('open', true);
   await expect(page.locator('[data-accordion="appearance"]')).toHaveJSProperty('open', false);
@@ -2288,8 +2289,14 @@ test('UI/UX pro-max enhancements: segmented view pill, heading/insert menus, out
   // 1. Segmented view pill & dropdown menus
   const segmentGroup = page.locator('.view-segment-group');
   await expect(segmentGroup).toHaveAttribute('data-view-mode', 'split');
-  await page.locator('.view-tools [data-action="source"]').click();
+  await page.locator('.view-tools [data-action="rich"]').click();
   await expect(segmentGroup).toHaveAttribute('data-view-mode', 'rich');
+  await expect(page.locator('.source-pane')).toBeHidden();
+  await expect(page.locator('.rich-pane')).toBeVisible();
+  await page.locator('.view-tools [data-action="source"]').click();
+  await expect(segmentGroup).toHaveAttribute('data-view-mode', 'source');
+  await expect(page.locator('.source-pane')).toBeVisible();
+  await expect(page.locator('.rich-pane')).toBeHidden();
   await page.locator('.view-tools [data-action="view-split"]').click();
   await expect(segmentGroup).toHaveAttribute('data-view-mode', 'split');
   await expect(page.locator('.source-pane')).toBeVisible();
@@ -2320,10 +2327,39 @@ test('UI/UX pro-max enhancements: segmented view pill, heading/insert menus, out
   await expect(page.locator('.outline-item:visible')).toHaveCount(3);
   await page.locator('.outline-item').filter({ hasText: '1.1 二级核心模块' }).locator('.outline-fold-toggle').click();
   await expect(page.locator('.outline-item:visible')).toHaveCount(5);
+  await page.locator('.outline-item').filter({ hasText: '1.1.1 三级细则' }).locator('.outline-fold-toggle').click();
+  await expect(page.locator('.outline-item:visible')).toHaveCount(4);
+  await page.locator('.outline-item').filter({ hasText: '1.1.1 三级细则' }).locator('.outline-fold-toggle').click();
+  await expect(page.locator('.outline-item:visible')).toHaveCount(5);
   await page.locator('#outline-filter-input').fill('另一模块');
   await expect(page.locator('.outline-item:visible')).toHaveCount(1);
   await page.locator('#outline-filter-input').fill('');
   await expect(page.locator('.outline-item:visible')).toHaveCount(5);
+
+  const deepSource = [
+    '# 5 系统详细设计',
+    '## 5.2 按功能点详细设计',
+    '### 5.2.1 查询条件区（框体一：查询条件）',
+    '#### 5.2.1.1 功能描述',
+    '#### 5.2.1.2 原型图',
+    '#### 5.2.1.3 字段与取值逻辑',
+    '#### 5.2.1.4 按钮与交互逻辑',
+    '#### 5.2.1.5 状态控制矩阵',
+    '#### 5.2.1.6 业务规则',
+    '### 5.2.2 搜索帮助弹窗组',
+    '#### 5.2.2.1 功能描述',
+    '#### 5.2.2.2 原型图',
+    '#### 5.2.2.3 字段与取值逻辑',
+    '#### 5.2.2.4 按钮与交互逻辑',
+    '### 5.2.3 根BOM信息区（框体二：根BOM信息）',
+    '#### 5.2.3.1 功能描述',
+    '#### 5.2.3.2 原型图',
+    '#### 5.2.3.3 字段与取值逻辑',
+    '#### 5.2.3.4 按钮与交互逻辑',
+    '#### 5.2.3.5 业务规则'
+  ].join('\n\n');
+  await page.evaluate(text => window.inkletTest.load(text), deepSource);
+  await page.locator('#document-sidebar').screenshot({ path: '../build/verify-outline-tree.png' });
 
   // 4. Unified bottom status bar + font-size quick reset
   await page.locator('[data-action="zoom-in"]').click();

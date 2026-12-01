@@ -33,6 +33,9 @@ namespace Inklet {
         private readonly string directory;
         private readonly object sync = new object();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
+        private List<ReadingPosition> cachedEntries;
+        private long cachedWriteTicks = -1;
+        private long cachedLength = -1;
         public const int MaximumEntries = 500;
         public ReadingHistory(string dataDirectory) { directory = dataDirectory; }
 
@@ -49,26 +52,45 @@ namespace Inklet {
             if (!String.IsNullOrEmpty(entry.Hash) && (entry.Hash.Length != 64 || entry.Hash.Any(character => !Uri.IsHexDigit(character)))) return false;
             try {
                 string extension = System.IO.Path.GetExtension(entry.Path);
-                return System.IO.Path.IsPathRooted(entry.Path) && (extension.Equals(".md", StringComparison.OrdinalIgnoreCase) || extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase));
+                if (!System.IO.Path.IsPathRooted(entry.Path) || (!extension.Equals(".md", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase))) return false;
+                entry.Path = System.IO.Path.GetFullPath(entry.Path);
+                return true;
             } catch (ArgumentException) { return false; }
         }
 
         private List<ReadingPosition> ReadAll() {
-            foreach (string file in new[] { System.IO.Path.Combine(directory, "reading-positions.json"), System.IO.Path.Combine(directory, ".inklet-backups", "reading-positions.json.bak") }) {
+            string primary = System.IO.Path.Combine(directory, "reading-positions.json");
+            var primaryInfo = new FileInfo(primary);
+            if (cachedEntries != null && primaryInfo.Exists && primaryInfo.LastWriteTimeUtc.Ticks == cachedWriteTicks && primaryInfo.Length == cachedLength) {
+                return cachedEntries;
+            }
+            foreach (string file in new[] { primary, System.IO.Path.Combine(directory, ".inklet-backups", "reading-positions.json.bak") }) {
                 if (!File.Exists(file)) continue;
                 try {
-                    if (new FileInfo(file).Length > 2 * 1024 * 1024) continue;
+                    var info = new FileInfo(file);
+                    if (info.Length > 2 * 1024 * 1024) continue;
                     var entries = json.Deserialize<List<ReadingPosition>>(File.ReadAllText(file, Encoding.UTF8));
-                    if (entries != null) return entries.Where(Valid).GroupBy(entry => System.IO.Path.GetFullPath(entry.Path), StringComparer.OrdinalIgnoreCase).Select(group => group.First()).Take(MaximumEntries).ToList();
+                    if (entries != null) {
+                        var result = entries.Where(Valid).GroupBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).Take(MaximumEntries).ToList();
+                        if (String.Equals(file, primary, StringComparison.OrdinalIgnoreCase)) {
+                            cachedEntries = result;
+                            cachedWriteTicks = info.LastWriteTimeUtc.Ticks;
+                            cachedLength = info.Length;
+                        }
+                        return result;
+                    }
                 } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (InvalidOperationException) { }
             }
+            cachedEntries = null;
+            cachedWriteTicks = -1;
+            cachedLength = -1;
             return new List<ReadingPosition>();
         }
 
         public ReadingPosition Read(string path) {
             if (String.IsNullOrWhiteSpace(path)) return null;
             path = System.IO.Path.GetFullPath(path);
-            lock (sync) return ReadAll().FirstOrDefault(entry => String.Equals(System.IO.Path.GetFullPath(entry.Path), path, StringComparison.OrdinalIgnoreCase));
+            lock (sync) return ReadAll().FirstOrDefault(entry => String.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase));
         }
 
         public void Record(ReadingPosition entry) {
@@ -78,31 +100,60 @@ namespace Inklet {
             if (!Valid(entry)) throw new ArgumentException("Invalid reading position.");
             lock (sync) {
                 var entries = ReadAll();
-                entries.RemoveAll(previous => String.Equals(System.IO.Path.GetFullPath(previous.Path), entry.Path, StringComparison.OrdinalIgnoreCase));
+                entries.RemoveAll(previous => String.Equals(previous.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
                 entries.Insert(0, entry);
-                FileStore.AtomicWrite(System.IO.Path.Combine(directory, "reading-positions.json"), new UTF8Encoding(false).GetBytes(json.Serialize(entries.Take(MaximumEntries).ToList())), true);
+                if (entries.Count > MaximumEntries) entries.RemoveRange(MaximumEntries, entries.Count - MaximumEntries);
+                string primary = System.IO.Path.Combine(directory, "reading-positions.json");
+                FileStore.AtomicWrite(primary, new UTF8Encoding(false).GetBytes(json.Serialize(entries)), true);
+                var info = new FileInfo(primary);
+                cachedEntries = entries;
+                cachedWriteTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : -1;
+                cachedLength = info.Exists ? info.Length : -1;
             }
         }
     }
 
     public sealed class OpenHistory {
         private readonly string directory;
+        private readonly object sync = new object();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
+        private List<OpenHistoryEntry> cachedEntries;
+        private long cachedWriteTicks = -1;
+        private long cachedLength = -1;
         public const int MaximumEntries = 200;
 
         public OpenHistory(string dataDirectory) { directory = dataDirectory; }
 
-        public List<OpenHistoryEntry> Read() {
-            foreach (string file in new[] { System.IO.Path.Combine(directory, "open-history.json"), System.IO.Path.Combine(directory, ".inklet-backups", "open-history.json.bak") }) {
+        private List<OpenHistoryEntry> ReadCached() {
+            string primary = System.IO.Path.Combine(directory, "open-history.json");
+            var primaryInfo = new FileInfo(primary);
+            if (cachedEntries != null && primaryInfo.Exists && primaryInfo.LastWriteTimeUtc.Ticks == cachedWriteTicks && primaryInfo.Length == cachedLength) {
+                return cachedEntries;
+            }
+            foreach (string file in new[] { primary, System.IO.Path.Combine(directory, ".inklet-backups", "open-history.json.bak") }) {
                 if (!File.Exists(file)) continue;
                 try {
-                    if (new FileInfo(file).Length > 2 * 1024 * 1024) continue;
+                    var info = new FileInfo(file);
+                    if (info.Length > 2 * 1024 * 1024) continue;
                     var entries = json.Deserialize<List<OpenHistoryEntry>>(File.ReadAllText(file, Encoding.UTF8));
                     if (entries == null) continue;
-                    return entries.Where(entry => Valid(entry)).Take(MaximumEntries).ToList();
+                    var result = entries.Where(entry => Valid(entry)).Take(MaximumEntries).ToList();
+                    if (String.Equals(file, primary, StringComparison.OrdinalIgnoreCase)) {
+                        cachedEntries = result;
+                        cachedWriteTicks = info.LastWriteTimeUtc.Ticks;
+                        cachedLength = info.Length;
+                    }
+                    return result;
                 } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (InvalidOperationException) { }
             }
+            cachedEntries = null;
+            cachedWriteTicks = -1;
+            cachedLength = -1;
             return new List<OpenHistoryEntry>();
+        }
+
+        public List<OpenHistoryEntry> Read() {
+            lock (sync) return new List<OpenHistoryEntry>(ReadCached());
         }
 
         private static bool Valid(OpenHistoryEntry entry) {
@@ -111,7 +162,9 @@ namespace Inklet {
             if (!DateTimeOffset.TryParse(entry.OpenedAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out timestamp)) return false;
             try {
                 string extension = System.IO.Path.GetExtension(entry.Path);
-                return System.IO.Path.IsPathRooted(entry.Path) && (extension.Equals(".md", StringComparison.OrdinalIgnoreCase) || extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase));
+                if (!System.IO.Path.IsPathRooted(entry.Path) || (!extension.Equals(".md", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase))) return false;
+                entry.Path = System.IO.Path.GetFullPath(entry.Path);
+                return true;
             } catch (ArgumentException) { return false; }
         }
 
@@ -119,13 +172,22 @@ namespace Inklet {
             path = System.IO.Path.GetFullPath(path);
             var entry = new OpenHistoryEntry { Id = Guid.NewGuid().ToString("N"), Path = path, Name = System.IO.Path.GetFileName(path), OpenedAt = DateTimeOffset.UtcNow.ToString("O") };
             if (!Valid(entry)) return;
-            var entries = Read();
-            entries.Insert(0, entry);
-            FileStore.AtomicWrite(System.IO.Path.Combine(directory, "open-history.json"), new UTF8Encoding(false).GetBytes(json.Serialize(entries.Take(MaximumEntries).ToList())), true);
+            lock (sync) {
+                var entries = new List<OpenHistoryEntry>(ReadCached());
+                entries.Insert(0, entry);
+                if (entries.Count > MaximumEntries) entries.RemoveRange(MaximumEntries, entries.Count - MaximumEntries);
+                string primary = System.IO.Path.Combine(directory, "open-history.json");
+                FileStore.AtomicWrite(primary, new UTF8Encoding(false).GetBytes(json.Serialize(entries)), true);
+                var info = new FileInfo(primary);
+                cachedEntries = entries;
+                cachedWriteTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : -1;
+                cachedLength = info.Exists ? info.Length : -1;
+            }
         }
 
         public string Resolve(string id) {
-            var entry = Read().FirstOrDefault(candidate => candidate.Id == id);
+            OpenHistoryEntry entry;
+            lock (sync) entry = ReadCached().FirstOrDefault(candidate => candidate.Id == id);
             if (entry == null) throw new IOException("该历史记录已不存在，请刷新列表。");
             if (!File.Exists(entry.Path)) throw new FileNotFoundException("原地址无该文件。\n" + entry.Path, entry.Path);
             return entry.Path;

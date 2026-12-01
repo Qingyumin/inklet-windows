@@ -377,6 +377,17 @@ public static class FileStoreTests {
             Assert(applied && String.IsNullOrEmpty(applyErr) && File.ReadAllBytes(dummyExe)[2] == 0x99 && File.ReadAllText(dummyRes) == "new-resources-9.9.9", "AutoUpdater atomically extracts and replaces Inklet.exe and Inklet.resources from portable zip");
             AutoUpdater.CleanupStaleUpdateBackups(updateTestDir);
             Assert(Directory.GetFiles(updateTestDir, "*.old_*").Length == 0, "AutoUpdater cleans up backup files on next startup");
+            string cleanProfileDir = Path.Combine(root, "clean-startup-profile");
+            var cleanStore = new FileStore(cleanProfileDir);
+            var cleanWorkspace = new WorkspaceStore(cleanStore);
+            var cleanUntitled = cleanWorkspace.Add(null);
+            cleanWorkspace.Load(cleanUntitled.Id);
+            Assert(!Directory.Exists(Path.Combine(cleanProfileDir, "drafts")) && !Directory.Exists(Path.Combine(cleanProfileDir, "workspace", cleanUntitled.Id)), "startup and untitled placeholder load do not create empty draft or workspace directories");
+            Directory.CreateDirectory(Path.Combine(cleanProfileDir, "drafts", "orphan-empty-draft"));
+            Directory.CreateDirectory(Path.Combine(cleanProfileDir, "workspace", "00000000000000000000000000000000", "draft"));
+            cleanStore.CleanupOrphanDrafts();
+            cleanWorkspace.CleanupOrphanFolders();
+            Assert(Directory.GetDirectories(Path.Combine(cleanProfileDir, "drafts")).Length == 0 && Directory.GetDirectories(Path.Combine(cleanProfileDir, "workspace")).Length == 0, "background storage cleanup removes orphan empty draft and workspace folders");
             Console.WriteLine("INKLET_FILE_TESTS_OK " + checks);
             return 0;
         } catch (Exception error) {

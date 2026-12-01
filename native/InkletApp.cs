@@ -18,8 +18,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.20.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.20.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.22.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.22.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -35,6 +35,7 @@ namespace Inklet {
         private Dictionary<string, object> settings = new Dictionary<string, object>();
         private InkletWindow activeWindow;
         private Task<CoreWebView2Environment> environment;
+        private int browserProcessId;
         private readonly Dictionary<string, WindowTransfer> transfers = new Dictionary<string, WindowTransfer>();
         private sealed class WindowTransfer {
             public string Token, DocumentId;
@@ -42,8 +43,11 @@ namespace Inklet {
             public bool Ready;
             public System.Windows.Forms.Timer Timer;
         }
-        public InkletApplication(string profile, string file, string port) {
+        public InkletApplication(string profile, string file, string port, bool isDefaultProfile = false) {
             Profile = profile; DebugPort = port;
+            Environment();
+            string resourceArchive = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Inklet.resources");
+            Task.Run(() => ResourcePack.WarmUp(resourceArchive));
             Store = new FileStore(profile);
             Reading = new ReadingHistory(profile);
             Workspace = new WorkspaceStore(Store);
@@ -54,6 +58,18 @@ namespace Inklet {
                 catch (IOException) { } catch (ArgumentException) { } catch (InvalidOperationException) { }
             }
             CreateWindow(file, true);
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string exePath = Application.ExecutablePath;
+            Task.Run(() => {
+                try { AutoUpdater.CleanupStaleUpdateBackups(baseDir); } catch { }
+                try { Store.CleanupOrphanDrafts(); } catch { }
+                try { Workspace.CleanupOrphanFolders(); } catch { }
+                if (isDefaultProfile) {
+                    try {
+                        if (ShellIntegration.RefreshRegistration(Registry.CurrentUser, exePath)) ShellIntegration.NotifyAssociationChange();
+                    } catch { }
+                }
+            });
         }
         public Task<CoreWebView2Environment> Environment() {
             if (environment == null) {
@@ -135,6 +151,18 @@ namespace Inklet {
             foreach (var window in windows.Where(window => window != source && window.FrontendReady)) window.SendEvent("settingsChanged", Settings());
         }
         public void Activated(InkletWindow window) { if (!window.IsDisposed) activeWindow = window; }
+        public void RecordBrowserProcessId(uint pid) { if (pid > 0) browserProcessId = (int)pid; }
+        public void WaitForBrowserShutdown() {
+            if (browserProcessId <= 0) return;
+            try {
+                using (var proc = Process.GetProcessById(browserProcessId)) {
+                    if (!proc.WaitForExit(String.IsNullOrEmpty(DebugPort) ? 1500 : 400) && !String.IsNullOrEmpty(DebugPort)) {
+                        try { proc.Kill(); proc.WaitForExit(500); } catch { }
+                    }
+                }
+            } catch { }
+            browserProcessId = 0;
+        }
         public void ForgetWindow(InkletWindow window) {
             windows.Remove(window);
             if (activeWindow == window) activeWindow = windows.LastOrDefault();
@@ -213,7 +241,9 @@ namespace Inklet {
         public object OpenPaths(InkletWindow source, IEnumerable<string> paths) {
             var local = new List<object>();
             var failures = new List<string>();
-            foreach (string path in paths) {
+            var pathList = paths.ToList();
+            for (int i = 0; i < pathList.Count; i++) {
+                string path = pathList[i];
                 try {
                     var existing = Workspace.FindPath(path);
                     if (existing != null) {
@@ -222,7 +252,19 @@ namespace Inklet {
                         else if (target != null) target.SelectDocument(existing.Id);
                         else throw new IOException("此文件留有待恢复会话，请重新启动后恢复，未覆盖原草稿。");
                     } else if (SeparateWindows) CreateWindow(path);
-                    else local.Add(source.Documents.Add(path).Info());
+                    else {
+                        var added = source.Documents.Add(path);
+                        if (i == pathList.Count - 1 && !added.Loaded && !String.IsNullOrEmpty(added.Path)) {
+                            try {
+                                var fileInfo = new FileInfo(added.Path);
+                                if (fileInfo.Exists && fileInfo.Length <= 2 * 1024 * 1024) {
+                                    var loaded = source.Documents.Load(added.Id);
+                                    try { loaded["readingPosition"] = Reading.Read(added.Path); } catch { }
+                                    local.Add(loaded);
+                                } else local.Add(added.Info());
+                            } catch { local.Add(added.Info()); }
+                        } else local.Add(added.Info());
+                    }
                 } catch (IOException error) { failures.Add(Path.GetFileName(path) + ": " + error.Message); }
                 catch (UnauthorizedAccessException) { failures.Add(Path.GetFileName(path) + ": 没有读取权限。"); }
             }
@@ -403,6 +445,7 @@ namespace Inklet {
                 await browser.EnsureCoreWebView2Async(environment);
                 if (IsDisposed || Disposing || allowClose) return;
                 var core = browser.CoreWebView2;
+                try { application.RecordBrowserProcessId(core.BrowserProcessId); } catch { }
                 webViewVersion = environment.BrowserVersionString;
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreDevToolsEnabled = !String.IsNullOrEmpty(application.DebugPort);
@@ -595,7 +638,13 @@ namespace Inklet {
                 return true;
             }
             if (command == "loadDocument") {
-                object loaded = await Task.Run(() => workspace.Load(documentId));
+                var loaded = await Task.Run(() => {
+                    var doc = workspace.Load(documentId);
+                    object pathObj;
+                    string docPath = doc.TryGetValue("path", out pathObj) ? pathObj as string : null;
+                    try { doc["readingPosition"] = docPath == null ? null : application.Reading.Read(docPath); } catch { }
+                    return doc;
+                });
                 Watch();
                 return loaded;
             }
@@ -666,9 +715,12 @@ namespace Inklet {
                     bool placeholder = activeDocumentId == null;
                     if (placeholder) activeDocumentId = workspace.Add(null).Id;
                     var opened = incomingSnapshot != null ? new Dictionary<string, object>((Dictionary<string, object>)incomingSnapshot["info"]) :
-                        store.Json.Deserialize<Dictionary<string, object>>(store.Json.Serialize(await Task.Run(() => workspace.Load(activeDocumentId))));
+                        await Task.Run(() => workspace.Load(activeDocumentId));
                     opened["id"] = activeDocumentId;
                     opened["placeholder"] = placeholder;
+                    object openedPathObj;
+                    string openedPath = opened.TryGetValue("path", out openedPathObj) ? openedPathObj as string : null;
+                    try { opened["readingPosition"] = openedPath == null ? null : application.Reading.Read(openedPath); } catch { }
                     document = opened;
                     Watch();
                 }
@@ -708,7 +760,7 @@ namespace Inklet {
             }
             if (command == "new") {
                 var item = workspace.Add(null);
-                var result = store.Json.Deserialize<Dictionary<string, object>>(store.Json.Serialize(workspace.Load(item.Id)));
+                var result = workspace.Load(item.Id);
                 result["placeholder"] = BooleanValue(args, "placeholder");
                 return result;
             }
@@ -897,30 +949,31 @@ namespace Inklet {
         [STAThread]
         public static void Main(string[] args) {
             try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
-            AutoUpdater.CleanupStaleUpdateBackups(AppDomain.CurrentDomain.BaseDirectory);
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
             string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Inklet");
             string defaultProfile = profile;
             string file = null;
             string port = null;
-            bool repairAssociation = args.Contains("--repair-association");
+            bool repairAssociation = false;
             for (int index = 0; index < args.Length; index++) {
-                if (args[index] == "--profile" && index + 1 < args.Length) profile = Path.GetFullPath(args[++index]);
+                if (args[index] == "--repair-association") repairAssociation = true;
+                else if (args[index] == "--profile" && index + 1 < args.Length) profile = Path.GetFullPath(args[++index]);
                 else if (args[index] == "--debug-port" && index + 1 < args.Length) {
                     int value;
                     if (Int32.TryParse(args[++index], out value) && value >= 1024 && value <= 65535) port = value.ToString();
                 } else if (File.Exists(args[index])) file = Path.GetFullPath(args[index]);
             }
-            if (String.Equals(profile, defaultProfile, StringComparison.OrdinalIgnoreCase)) {
-                try {
-                    if (ShellIntegration.RefreshRegistration(Registry.CurrentUser, Application.ExecutablePath)) ShellIntegration.NotifyAssociationChange();
-                } catch (Exception error) {
-                    if (!(error is IOException) && !(error is UnauthorizedAccessException) && !(error is System.Security.SecurityException)) throw;
-                    if (repairAssociation) { Environment.ExitCode = 1; return; }
+            bool isDefaultProfile = String.Equals(profile, defaultProfile, StringComparison.OrdinalIgnoreCase);
+            if (repairAssociation) {
+                if (isDefaultProfile) {
+                    try {
+                        if (ShellIntegration.RefreshRegistration(Registry.CurrentUser, Application.ExecutablePath)) ShellIntegration.NotifyAssociationChange();
+                    } catch (Exception error) {
+                        if (!(error is IOException) && !(error is UnauthorizedAccessException) && !(error is System.Security.SecurityException)) throw;
+                        Environment.ExitCode = 1;
+                    }
                 }
+                return;
             }
-            if (repairAssociation) return;
             bool created;
             string identity = ShellIntegration.Identity(profile);
             using (instanceMutex = new Mutex(true, "Local\\" + identity, out created)) {
@@ -929,8 +982,14 @@ namespace Inklet {
                     if (!ShellIntegration.ForwardOpen(identity, file)) MessageBox.Show("已有 Inklet 窗口来自不同版本，或尚未就绪。为保护未保存内容，不会自动关闭或转交给其他版本。\n\n请先保存并关闭已有窗口，再打开当前版本。", "Inklet");
                     return;
                 }
-                try { Application.Run(new InkletApplication(profile, file, port)); }
-                finally { ReleaseSingleInstanceMutex(); }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                var app = new InkletApplication(profile, file, port, isDefaultProfile);
+                try { Application.Run(app); }
+                finally {
+                    app.WaitForBrowserShutdown();
+                    ReleaseSingleInstanceMutex();
+                }
             }
         }
     }
