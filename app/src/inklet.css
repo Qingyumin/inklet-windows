@@ -279,8 +279,8 @@ dialog{border:1px solid #d6e0d6;border-radius:8px;padding:0;color:#304737;backgr
 .contact-id { font-family: 'Cascadia Code', Consolas, monospace; font-size: 13px; user-select: all; }
 .about-updates { margin-top: 13px; padding-top: 10px; border-top: 1px solid var(--border); }
 .about-updates h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; line-height: 1.6; }
-.release-notes { height: 144px; margin: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.release-table { width: 100%; min-width: 392px; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; line-height: 1.75; }
+.release-notes { height: 144px; margin: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.release-table { width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; line-height: 1.75; }
 .release-table th, .release-table td { padding: 7px 8px 7px 0; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .release-table th { position: sticky; top: 0; z-index: 1; background: var(--ui-base); color: var(--ui-ink); font-weight: 600; }
 .release-table th:first-child { width: 54px; }
