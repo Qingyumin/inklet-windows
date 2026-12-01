@@ -230,6 +230,46 @@ dialog{border:1px solid #d6e0d6;border-radius:8px;padding:0;color:#304737;backgr
 .about-details > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px; margin-top: 7px; }
 .about-details dt { color: #71816d; }
 .about-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.about-updates-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; flex-wrap: nowrap; }
+.about-updates-header h3 { margin: 0 !important; white-space: nowrap; }
+.about-link-button { padding: 0; border: 0; background: transparent; color: var(--ui-accent); font: inherit; font-size: 11.5px; font-weight: 600; text-align: left; cursor: pointer; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--ui-accent) 45%, transparent); }
+.about-link-button:hover { color: color-mix(in srgb, var(--ui-accent) 82%, black); text-decoration-color: var(--ui-accent); }
+.about-update-controls { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.about-auto-update { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--ui-muted); cursor: pointer; user-select: none; white-space: nowrap; }
+.about-auto-update input { width: 13px; height: 13px; margin: 0; accent-color: var(--ui-accent); }
+.about-update-button { height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ui-accent) 34%, var(--border)); background: color-mix(in srgb, var(--ui-accent) 10%, white); color: var(--ui-accent); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; transition: background-color .15s ease, border-color .15s ease; }
+.about-update-button:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-accent) 18%, white); border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--border)); }
+.about-update-button[data-has-update="true"] { background: linear-gradient(155deg, var(--ui-accent), color-mix(in srgb, var(--ui-accent) 82%, black)); color: #fff; border-color: transparent; }
+.about-update-button:disabled { opacity: .6; cursor: default; }
+.about-update-status { font-size: 11px; color: var(--ui-accent); font-weight: 600; white-space: nowrap; }
+.update-pill-button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ui-accent) 38%, var(--border)); background: linear-gradient(155deg, color-mix(in srgb, var(--ui-accent) 14%, white), color-mix(in srgb, var(--ui-accent) 6%, var(--ui-base))); color: var(--ui-accent); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; box-shadow: inset 0 1px 0 #ffffffb8, 0 2px 6px #18261e12; transition: transform .15s ease, background-color .15s ease, border-color .15s ease; }
+.update-pill-button[hidden] { display: none !important; }
+.update-pill-button:hover { border-color: color-mix(in srgb, var(--ui-accent) 62%, var(--border)); transform: translateY(-1px); }
+.update-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ui-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 22%, transparent); }
+.update-dialog { width: min(468px, calc(100vw - 24px)); }
+.update-dialog-heading { gap: 10px; }
+.update-title-group { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.update-brand-icon { width: 26px; height: 26px; flex: 0 0 26px; object-fit: contain; }
+.update-version-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: color-mix(in srgb, var(--ui-accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--ui-accent) 32%, transparent); color: var(--ui-accent); font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.update-dialog-body { padding: 18px 22px 16px; display: flex; flex-direction: column; gap: 12px; }
+.update-meta-line { margin: 0; color: var(--ui-muted); font-size: 12.5px; line-height: 1.6; }
+.update-notes-card { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--ui-base) 65%, white); }
+.update-notes-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12px; font-weight: 600; color: var(--ui-ink); }
+.update-notes-header time { color: var(--ui-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.update-notes-list { margin: 0; padding-left: 18px; color: var(--ui-ink); font-size: 12.5px; line-height: 1.75; max-height: 136px; overflow-y: auto; }
+.update-notes-list li + li { margin-top: 4px; }
+.update-security-banner { padding: 10px 12px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--ui-accent) 28%, var(--border)); background: color-mix(in srgb, var(--ui-accent) 8%, var(--ui-base)); display: flex; flex-direction: column; gap: 8px; }
+.update-security-banner[data-state="error"] { border-color: #c2554855; background: #c2554812; }
+.update-security-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; line-height: 1.5; }
+.update-security-text { color: var(--ui-accent); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.update-security-banner[data-state="error"] .update-security-text { color: #b84237; }
+.update-progress-percent { color: var(--ui-accent); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.update-progress-track { height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--ui-accent) 16%, transparent); overflow: hidden; }
+.update-progress-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--ui-accent), color-mix(in srgb, var(--ui-accent) 75%, #41b894)); transition: width .18s ease; }
+.update-dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.update-page-link { padding: 0; border: 0; background: transparent; color: var(--ui-muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.update-page-link:hover { color: var(--ui-accent); }
+.update-footer-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .about-support { margin: 0; flex: 0 0 auto; width: 138px; padding: 4px 5px; border-radius: 10px; background: #fff; border: 1px solid color-mix(in srgb, var(--border) 70%, white); box-shadow: 0 2px 8px #1a332912; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .about-support-qr { display: block; width: 100%; height: auto; background: #fff; }
 @media (max-width: 760px) {
@@ -715,7 +755,10 @@ dialog, .selection-tools, .table-tools { background: linear-gradient(150deg, #ff
 [data-ui-mode="dark"] .search-result-heading:hover { background: #ffffff0b; border-color: var(--border); }
 [data-ui-mode="dark"] .splitter { background: linear-gradient(90deg, var(--ui-base), #69797465, var(--ui-secondary)); }
 [data-ui-mode="dark"] .empty-workspace { background: var(--ui-base); color: var(--ui-muted); }
-[data-ui-mode="dark"] .brand-logo, [data-ui-mode="dark"] .about-product img { filter: invert(.92); }
+[data-ui-mode="dark"] .brand-logo, [data-ui-mode="dark"] .about-product img, [data-ui-mode="dark"] .update-brand-icon { filter: invert(.92); }
+[data-ui-mode="dark"] .update-pill-button, [data-ui-mode="dark"] .about-update-button:not([data-has-update="true"]) { background: color-mix(in srgb, var(--ui-accent) 16%, transparent); border-color: color-mix(in srgb, var(--ui-accent) 38%, var(--border)); color: var(--ui-accent); box-shadow: none; }
+[data-ui-mode="dark"] .update-notes-card { background: #ffffff08; border-color: var(--border); }
+[data-ui-mode="dark"] .update-security-banner { background: color-mix(in srgb, var(--ui-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ui-accent) 32%, var(--border)); }
 [data-ui-mode="dark"] .theme-option > span, [data-ui-mode="dark"] .interface-theme span { border-color: #ffffff2e; box-shadow: inset 0 1px 0 #ffffff24, 0 2px 6px #00000020; }
 [data-ui-mode="dark"] .mark-item { background: #ffffff09; }
 [data-ui-mode="dark"] .text-toggle[aria-pressed="true"] { background: #ffffff1f; color: var(--ui-accent); border-color: #ffffff28; }

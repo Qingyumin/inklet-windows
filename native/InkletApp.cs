@@ -18,8 +18,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.18.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.18.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.19.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.19.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -28,6 +28,8 @@ namespace Inklet {
         public readonly ReadingHistory Reading;
         public readonly SemaphoreSlim Messages = new SemaphoreSlim(1, 1);
         public readonly string Profile, DebugPort;
+        public UpdateManifestInfo PendingUpdate;
+        private bool startupUpdateProbed;
         private readonly List<InkletWindow> windows = new List<InkletWindow>();
         private readonly string settingsPath;
         private Dictionary<string, object> settings = new Dictionary<string, object>();
@@ -66,6 +68,64 @@ namespace Inklet {
         public object Settings() { return new Dictionary<string, object>(settings); }
         public bool SeparateWindows {
             get { object value; return settings.TryGetValue("separateWindows", out value) && value is bool && (bool)value; }
+        }
+        public bool AutoCheckUpdateEnabled {
+            get { object value; return !settings.TryGetValue("autoCheckUpdate", out value) || !(value is bool) || (bool)value; }
+        }
+        public void ReleaseAllResourcesForUpdate() {
+            foreach (var window in windows.ToArray()) window.ReleaseResourcesForUpdate();
+        }
+        public void ScheduleStartupUpdateProbe(InkletWindow targetWindow) {
+            if (startupUpdateProbed) return;
+            startupUpdateProbed = true;
+            if (!AutoCheckUpdateEnabled) return;
+            string customManifest = System.Environment.GetEnvironmentVariable("INKLET_UPDATE_MANIFEST_URL");
+            string forceProbe = System.Environment.GetEnvironmentVariable("INKLET_ENABLE_UPDATE_PROBE");
+            if (!String.IsNullOrEmpty(DebugPort) && String.IsNullOrEmpty(customManifest) && forceProbe != "1") return;
+            Task.Run(() => {
+                Thread.Sleep(String.IsNullOrEmpty(customManifest) ? 900 : 120);
+                UpdateManifestInfo found = AutoUpdater.CheckForUpdate();
+                if (found == null) return;
+                PendingUpdate = found;
+                var recipient = (targetWindow != null && !targetWindow.IsDisposed) ? targetWindow : activeWindow;
+                if (recipient == null || recipient.IsDisposed || !recipient.IsHandleCreated) return;
+                try {
+                    recipient.BeginInvoke(new Action(() => {
+                        if (recipient.IsDisposed) return;
+                        recipient.SendEvent("updateAvailable", new {
+                            hasUpdate = true,
+                            autoPopup = true,
+                            currentVersion = AutoUpdater.CurrentAppVersion,
+                            releasePageUrl = AutoUpdater.ProductAnchorUrl,
+                            manifest = found.ToDictionary(AutoUpdater.CurrentAppVersion)
+                        });
+                    }));
+                } catch { }
+            });
+        }
+        public void RelaunchAfterSelfUpdate() {
+            var timer = new System.Windows.Forms.Timer { Interval = 180 };
+            timer.Tick += (sender, args) => {
+                timer.Stop();
+                timer.Dispose();
+                Program.ReleaseSingleInstanceMutex();
+                try {
+                    string exePath = Application.ExecutablePath;
+                    string defaultProfile = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Inklet");
+                    string arguments = String.Equals(Profile, defaultProfile, StringComparison.OrdinalIgnoreCase)
+                        ? ""
+                        : "--profile \"" + Profile + "\"";
+                    Process.Start(new ProcessStartInfo {
+                        FileName = exePath,
+                        Arguments = arguments,
+                        WorkingDirectory = Path.GetDirectoryName(exePath) ?? "",
+                        UseShellExecute = true
+                    });
+                } catch { }
+                foreach (var window in windows.ToArray()) window.ForceCloseForUpdate();
+                ExitThread();
+            };
+            timer.Start();
         }
         public void SaveSettings(Dictionary<string, object> values, InkletWindow source) {
             var next = new Dictionary<string, object>(values);
@@ -302,6 +362,19 @@ namespace Inklet {
             incomingToken = null; incomingSnapshot = null; allowClose = true;
             if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(Close));
             else { if (!IsDisposed) Dispose(); application.ForgetWindow(this); }
+        }
+        public void ReleaseResourcesForUpdate() {
+            if (resources != null) {
+                try { resources.Dispose(); } catch { }
+                resources = null;
+            }
+        }
+        public void ForceCloseForUpdate() {
+            allowClose = true;
+            ReleaseResourcesForUpdate();
+            if (IsHandleCreated && !IsDisposed) {
+                try { Close(); } catch { }
+            }
         }
         private object DragDocument(string id) {
             workspace.EnsureWritable(id);
@@ -598,7 +671,8 @@ namespace Inklet {
                     document = opened;
                     Watch();
                 }
-                return new { settings = settings, document = document, documents = workspace.List(), session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning };
+                application.ScheduleStartupUpdateProbe(this);
+                return new { settings = settings, document = document, documents = workspace.List(), session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl };
             }
             if (command == "settings") {
                 application.SaveSettings(args, this);
@@ -680,6 +754,73 @@ namespace Inklet {
                 return accepted;
             }
             if (command == "export") return await ExportService.Export(this, browser, workspace.Store(documentId), args);
+            if (command == "checkUpdate") {
+                bool manual = BooleanValue(args, "manual");
+                string customUrl = StringValue(args, "manifestUrl", null);
+                UpdateManifestInfo found = await Task.Run(() => AutoUpdater.CheckForUpdate(AutoUpdater.CurrentAppVersion, customUrl, manual ? 5500 : 4500));
+                if (found != null) application.PendingUpdate = found;
+                return new {
+                    hasUpdate = found != null,
+                    currentVersion = AutoUpdater.CurrentAppVersion,
+                    releasePageUrl = AutoUpdater.ProductAnchorUrl,
+                    manifest = found != null ? (object)found.ToDictionary(AutoUpdater.CurrentAppVersion) : null
+                };
+            }
+            if (command == "applyUpdate") {
+                string customUrl = StringValue(args, "manifestUrl", null);
+                bool skipRelaunch = BooleanValue(args, "skipRelaunch");
+                UpdateManifestInfo targetManifest = application.PendingUpdate;
+                if (targetManifest == null || !String.IsNullOrEmpty(customUrl)) {
+                    targetManifest = await Task.Run(() => AutoUpdater.CheckForUpdate(AutoUpdater.CurrentAppVersion, customUrl, 5500));
+                }
+                if (targetManifest == null) {
+                    return new {
+                        ok = false,
+                        error = "未获取到有效的新版更新清单，请点击前往官方发布页手动下载。",
+                        releasePageUrl = AutoUpdater.ProductAnchorUrl
+                    };
+                }
+                string updateError = "";
+                string exePath = Application.ExecutablePath;
+                bool ok = await Task.Run(() => AutoUpdater.DownloadVerifyAndApplyUpdate(
+                    targetManifest,
+                    exePath,
+                    false,
+                    (stageText, pct) => {
+                        if (!IsDisposed && IsHandleCreated) {
+                            try {
+                                BeginInvoke(new Action(() => {
+                                    if (!IsDisposed) Notify("updateProgress", new { stage = stageText, percent = pct });
+                                }));
+                            } catch { }
+                        }
+                    },
+                    () => {
+                        if (!IsDisposed && IsHandleCreated) {
+                            try { Invoke(new Action(application.ReleaseAllResourcesForUpdate)); }
+                            catch { application.ReleaseAllResourcesForUpdate(); }
+                        } else {
+                            application.ReleaseAllResourcesForUpdate();
+                        }
+                    },
+                    out updateError));
+
+                if (!ok) {
+                    return new {
+                        ok = false,
+                        error = updateError,
+                        releasePageUrl = String.IsNullOrEmpty(targetManifest.WebUrl) ? AutoUpdater.ProductAnchorUrl : targetManifest.WebUrl
+                    };
+                }
+                if (!skipRelaunch) {
+                    application.RelaunchAfterSelfUpdate();
+                }
+                return new {
+                    ok = true,
+                    updatedVersion = targetManifest.LatestVersion,
+                    relaunching = !skipRelaunch
+                };
+            }
             if (command == "external") {
                 Uri uri;
                 if (!Uri.TryCreate(StringValue(args, "url"), UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http")) throw new IOException("不支持的链接。");
@@ -744,10 +885,19 @@ namespace Inklet {
     }
 
     public static class Program {
+        private static Mutex instanceMutex;
+        private static bool instanceMutexOwned;
         [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+        public static void ReleaseSingleInstanceMutex() {
+            if (instanceMutex != null && instanceMutexOwned) {
+                try { instanceMutex.ReleaseMutex(); } catch { }
+                instanceMutexOwned = false;
+            }
+        }
         [STAThread]
         public static void Main(string[] args) {
             try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+            AutoUpdater.CleanupStaleUpdateBackups(AppDomain.CurrentDomain.BaseDirectory);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Inklet");
@@ -773,13 +923,14 @@ namespace Inklet {
             if (repairAssociation) return;
             bool created;
             string identity = ShellIntegration.Identity(profile);
-            using (var mutex = new Mutex(true, "Local\\" + identity, out created)) {
+            using (instanceMutex = new Mutex(true, "Local\\" + identity, out created)) {
+                instanceMutexOwned = created;
                 if (!created) {
                     if (!ShellIntegration.ForwardOpen(identity, file)) MessageBox.Show("已有 Inklet 窗口来自不同版本，或尚未就绪。为保护未保存内容，不会自动关闭或转交给其他版本。\n\n请先保存并关闭已有窗口，再打开当前版本。", "Inklet");
                     return;
                 }
                 try { Application.Run(new InkletApplication(profile, file, port)); }
-                finally { mutex.ReleaseMutex(); }
+                finally { ReleaseSingleInstanceMutex(); }
             }
         }
     }

@@ -353,6 +353,30 @@ public static class FileStoreTests {
             Assert(multiSsml.Contains("voice name='en-US-AvaMultilingualNeural'") && multiSsml.Contains("xml:lang='zh-CN'") && multiSsml.Contains("pitch='+4Hz'"), "multilingual neural voice keeps zh-CN reading context");
             string twSsml = SpeechService.FormatSsml("书卷朗读", "zh-TW-HsiaoChenNeural", "1.0");
             Assert(twSsml.Contains("xml:lang='zh-TW'"), "traditional Chinese voice uses zh-TW xml:lang");
+            Assert(AutoUpdater.IsVersionNewer("0.11.18", "0.11.19") && !AutoUpdater.IsVersionNewer("0.11.19", "0.11.19") && !AutoUpdater.IsVersionNewer("0.11.19", "0.11.18"), "AutoUpdater compares semantic versions accurately");
+            string updateTestDir = Path.Combine(root, "update-sandbox");
+            Directory.CreateDirectory(updateTestDir);
+            string dummyExe = Path.Combine(updateTestDir, "Inklet.exe");
+            string dummyRes = Path.Combine(updateTestDir, "Inklet.resources");
+            File.WriteAllBytes(dummyExe, new byte[] { 0x4D, 0x5A, 0x01, 0x02 });
+            File.WriteAllText(dummyRes, "old-resources");
+            string zipPayloadPath = Path.Combine(updateTestDir, "Inklet-9.9.9-Windows-x64.zip");
+            using (var zip = ZipFile.Open(zipPayloadPath, ZipArchiveMode.Create)) {
+                var e1 = zip.CreateEntry("Inklet-9.9.9/Inklet.exe");
+                using (var s = e1.Open()) { byte[] b = new byte[2048]; b[0] = 0x4D; b[1] = 0x5A; b[2] = 0x99; s.Write(b, 0, b.Length); }
+                var e2 = zip.CreateEntry("Inklet-9.9.9/Inklet.resources");
+                using (var w = new StreamWriter(e2.Open())) w.Write("new-resources-9.9.9");
+            }
+            string zipSha = AutoUpdater.ComputeFileSha256Upper(zipPayloadPath);
+            string manifestPath = Path.Combine(updateTestDir, "version.json");
+            File.WriteAllText(manifestPath, "{\"productId\":\"inklet\",\"latestVersion\":\"9.9.9\",\"publishedAt\":\"2026-12-01\",\"summary\":\"新增软件说明在线更新与启动自动一键升级\",\"exeUrl\":\"" + zipPayloadPath.Replace("\\", "\\\\") + "\",\"sha256\":\"" + zipSha + "\",\"notes\":[\"软件说明新增在线更新检测与自动提示开关\",\"启动自动检测新版本并弹出玉露绿毛玻璃一键更新弹窗\"]}", Encoding.UTF8);
+            var parsedManifest = AutoUpdater.CheckForUpdate("0.11.19", manifestPath);
+            Assert(parsedManifest != null && parsedManifest.LatestVersion == "9.9.9" && parsedManifest.Changelog.Count == 2, "AutoUpdater parses local and remote version.json manifests");
+            string applyErr;
+            bool applied = AutoUpdater.DownloadVerifyAndApplyUpdate(parsedManifest, dummyExe, false, null, null, out applyErr);
+            Assert(applied && String.IsNullOrEmpty(applyErr) && File.ReadAllBytes(dummyExe)[2] == 0x99 && File.ReadAllText(dummyRes) == "new-resources-9.9.9", "AutoUpdater atomically extracts and replaces Inklet.exe and Inklet.resources from portable zip");
+            AutoUpdater.CleanupStaleUpdateBackups(updateTestDir);
+            Assert(Directory.GetFiles(updateTestDir, "*.old_*").Length == 0, "AutoUpdater cleans up backup files on next startup");
             Console.WriteLine("INKLET_FILE_TESTS_OK " + checks);
             return 0;
         } catch (Exception error) {

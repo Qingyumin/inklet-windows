@@ -154,7 +154,56 @@ async function browserCall(command, args) {
     return { path: handle.name, format: args.format };
   }
   if (command === 'state' || command === 'draft' || command === 'searchState') return true;
-  if (command === 'external') { window.open(args.url, '_blank', 'noopener,noreferrer'); return true; }
+  if (command === 'checkUpdate') {
+    const mock = typeof window !== 'undefined' ? window.__INKLET_MOCK_UPDATE__ : null;
+    if (mock && mock.latestVersion) {
+      return {
+        hasUpdate: true,
+        currentVersion: '0.11.19',
+        releasePageUrl: 'https://qingyumin.github.io/inklet/',
+        manifest: {
+          productId: 'inklet',
+          currentVersion: '0.11.19',
+          latestVersion: mock.latestVersion,
+          publishedAt: mock.publishedAt || '2026-12-01',
+          summary: mock.summary || '新增软件说明在线更新与启动自动一键升级弹窗',
+          exeUrl: mock.exeUrl || 'https://qingyumin.github.io/releases/inklet/Inklet-Windows-x64.zip',
+          webUrl: mock.webUrl || 'https://qingyumin.github.io/inklet/',
+          sizeBytes: mock.sizeBytes || 4980736,
+          sha256: mock.sha256 || 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855',
+          hasSignature: true,
+          canSelfUpdate: mock.canSelfUpdate !== false,
+          notes: Array.isArray(mock.notes) && mock.notes.length ? mock.notes : [mock.summary || '常规体验优化与安全更新']
+        }
+      };
+    }
+    return {
+      hasUpdate: false,
+      currentVersion: '0.11.19',
+      releasePageUrl: 'https://qingyumin.github.io/inklet/',
+      manifest: null
+    };
+  }
+  if (command === 'applyUpdate') {
+    const mock = typeof window !== 'undefined' ? window.__INKLET_MOCK_UPDATE__ : null;
+    if (mock && mock.failReason) {
+      return { ok: false, error: mock.failReason, releasePageUrl: 'https://qingyumin.github.io/inklet/' };
+    }
+    window.dispatchEvent(new CustomEvent('inklet:updateProgress', { detail: { stage: '正在连接高速更新节点并下载更新包...', percent: 32 } }));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    window.dispatchEvent(new CustomEvent('inklet:updateProgress', { detail: { stage: '正在核验 RSA-2048 签名与 SHA-256 摘要...', percent: 82 } }));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    window.dispatchEvent(new CustomEvent('inklet:updateProgress', { detail: { stage: '正在原子替换新版程序与前端资源包...', percent: 96 } }));
+    return {
+      ok: true,
+      updatedVersion: args?.latestVersion || (mock && mock.latestVersion) || '0.11.20',
+      relaunching: Boolean(mock && mock.relaunching)
+    };
+  }
+  if (command === 'external') {
+    if (typeof window !== 'undefined') window.__INKLET_LAST_EXTERNAL_URL__ = args?.url || '';
+    return true;
+  }
   if (command === 'print') { window.print(); return true; }
   throw new Error('此操作需要 Inklet 桌面版。');
 }

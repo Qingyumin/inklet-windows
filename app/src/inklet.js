@@ -64,6 +64,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.19', '软件说明新增在线更新，支持启动自动弹窗一键升级', '2026-12-01'],
   ['0.11.18', '升级三段视图胶囊、目录筛选折叠、悬浮查找与排版阶梯', '2026-11-29'],
   ['0.11.17', '设置升级折叠面板，新增五类内容独立字体与四套预设', '2026-11-20'],
   ['0.11.16', '阅读宽度扩至1920px并支持自适应铺满窗口', '2026-11-19'],
@@ -114,7 +115,7 @@ const startupDocument = startupSession ? { ...startupSession.info, id: startupSe
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 let documentInfo = { name: startupDocument.name, path: startupDocument.path || null, hash: startupDocument.hash || null };
 let savedRevision = startupSession ? startupSession.savedRevision : startupDocument.restored ? -1 : 0;
 let activePane = 'rich';
@@ -204,6 +205,7 @@ document.querySelector('#app').innerHTML = `
       ${button('file-plus-2', '新建', 'new')}${button('folder-open', '打开文件', 'open')}${button('save', '保存', 'save')}${button('save-all', '另存为', 'save-as')}
       ${button('download', '导出文档', 'print')}
       <span class="tool-separator"></span>${button('search', '查找与替换', 'search')}${button('settings-2', '阅读设置', 'settings')}
+      <button type="button" class="update-pill-button" id="update-pill-button" data-action="open-update-modal" hidden title="发现新版本，点击打开一键在线更新"><span class="update-pill-dot" aria-hidden="true"></span><span id="update-pill-text">发现新版</span></button>
       ${button('info', '软件说明', 'about', 'aria-haspopup="dialog" aria-controls="about-dialog"')}
     </div>
   </header>
@@ -354,10 +356,46 @@ document.querySelector('#app').innerHTML = `
           <img class="about-support-qr" src="/appreciate.png" width="128" height="113" alt="微信赞赏码">
         </figure>
       </div>
-      <section class="about-updates" aria-labelledby="about-updates-title"><h3 id="about-updates-title">版本更新</h3><div class="release-notes" tabindex="0" role="region" aria-label="版本更新记录"><table class="release-table"><thead><tr><th scope="col">版本</th><th scope="col">更新内容</th><th scope="col">日期</th></tr></thead><tbody>${releaseNotes.map(([version, summary, date]) => `<tr><td class="release-version">${version}</td><td class="release-summary">${summary}</td><td class="release-date">${date ? `<time datetime="${date}">${date}</time>` : '未记录'}</td></tr>`).join('')}</tbody></table></div></section>
+      <section class="about-updates" aria-labelledby="about-updates-title"><div class="about-updates-header"><h3 id="about-updates-title">版本更新</h3><div class="about-update-controls"><button type="button" class="about-link-button" data-action="open-release-page" title="打开 Inklet 墨点官方独立发布页 (qingyumin.github.io/inklet)">官方发布页 ↗</button><label class="about-auto-update"><input type="checkbox" id="auto-update-input" checked><span>自动提示</span></label><button type="button" class="about-update-button" id="check-update-button" data-action="check-update">检查新版</button><span class="about-update-status" id="about-update-status" hidden></span></div></div><div class="release-notes" tabindex="0" role="region" aria-label="版本更新记录"><table class="release-table"><thead><tr><th scope="col">版本</th><th scope="col">更新内容</th><th scope="col">日期</th></tr></thead><tbody>${releaseNotes.map(([version, summary, date]) => `<tr><td class="release-version">${version}</td><td class="release-summary">${summary}</td><td class="release-date">${date ? `<time datetime="${date}">${date}</time>` : '未记录'}</td></tr>`).join('')}</tbody></table></div></section>
     </div>
     <div class="dialog-footer"><button class="primary-command">关闭</button></div>
   </form></dialog>
+  <dialog id="update-dialog" class="update-dialog" aria-labelledby="update-dialog-title">
+    <div class="dialog-heading update-dialog-heading">
+      <div class="update-title-group">
+        <img class="update-brand-icon" src="/inklet.png?v=transparent-20261009" width="28" height="28" alt="">
+        <h2 id="update-dialog-title">发现新版本</h2>
+        <span class="update-version-pill" id="update-version-badge">v${releaseNotes[0][0]}</span>
+      </div>
+      <button type="button" class="icon-button" id="update-close-icon" data-action="update-later" aria-label="关闭更新提示">${icon('x')}</button>
+    </div>
+    <div class="update-dialog-body">
+      <p class="update-meta-line" id="update-meta-line">当前版本 v${releaseNotes[0][0]} · 便携包原地热更新（自动保留工作空间与未保存手稿）</p>
+      <div class="update-notes-card">
+        <div class="update-notes-header">
+          <span>本次更新亮点</span>
+          <time id="update-published-at"></time>
+        </div>
+        <ul class="update-notes-list" id="update-notes-list"></ul>
+      </div>
+      <div class="update-security-banner" id="update-security-banner" data-state="ready">
+        <div class="update-security-row">
+          <span class="update-security-text" id="update-security-text">✓ RSA-2048 官方签名与 SHA-256 完整性核验 · 自动备份回滚保护</span>
+          <span class="update-progress-percent" id="update-progress-percent" hidden>0%</span>
+        </div>
+        <div class="update-progress-track" id="update-progress-track" hidden>
+          <div class="update-progress-fill" id="update-progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-footer update-dialog-footer">
+      <button type="button" class="update-page-link" data-action="open-release-page">前往官方发布页 ↗</button>
+      <div class="update-footer-actions">
+        <button type="button" class="small-command" id="update-later-button" data-action="update-later">稍后再说</button>
+        <button type="button" class="primary-command" id="update-now-button" data-action="update-now">立即一键升级</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="edit-dialog" class="edit-dialog"><form id="edit-form"><div class="dialog-heading"><h2 id="edit-title"></h2><button type="button" data-action="edit-close" class="icon-button" aria-label="关闭编辑">${icon('x')}</button></div><div class="edit-content" id="edit-content"></div><div class="dialog-footer"><button type="button" class="small-command" data-action="edit-close">取消</button><button type="submit" class="primary-command">确定</button></div></form></dialog>
   <dialog id="external-dialog" class="external-dialog" aria-labelledby="external-title"><form method="dialog"><div class="dialog-heading"><h2 id="external-title">磁盘版本</h2><button class="icon-button" aria-label="关闭磁盘版本">${icon('x')}</button></div><div class="external-preview-content"><textarea id="external-preview" aria-label="磁盘文件内容" readonly spellcheck="false"></textarea></div><div class="dialog-footer"><button class="small-command">保留当前</button><button type="button" class="primary-command" data-action="external-adopt">采用磁盘版本</button></div></form></dialog>
   <dialog id="image-dialog" class="image-dialog"><div class="dialog-heading"><h2 id="image-title">图片</h2><button class="icon-button" data-action="image-close" aria-label="关闭图片">${icon('x')}</button></div><img id="image-preview" alt="图片预览"></dialog>
@@ -1267,6 +1305,7 @@ function applySettings(persist = true) {
   find('#detach-file-button').hidden = !multipleWindows;
   find('#compress-input').checked = settings.compress;
   find('#embed-images-input').checked = settings.embedImages === true;
+  if (find('#auto-update-input')) find('#auto-update-input').checked = settings.autoCheckUpdate !== false;
   settings.speechVoice = normalizeSpeechVoice(settings.speechVoice);
   settings.speechRate = normalizeSpeechRate(settings.speechRate);
   settings.speechPitch = normalizeSpeechPitch(settings.speechPitch);
@@ -1957,6 +1996,173 @@ function tableDialog() {
   };
   find('#edit-dialog').showModal();
 }
+let updateManifest = null;
+let checkingUpdate = false;
+let updatingSelf = false;
+let autoPromptedVersionInSession = '';
+const defaultReleasePageUrl = 'https://qingyumin.github.io/inklet/';
+function syncUpdateIndicators() {
+  const pill = find('#update-pill-button');
+  const pillText = find('#update-pill-text');
+  const checkBtn = find('#check-update-button');
+  const statusEl = find('#about-update-status');
+  if (updateManifest?.latestVersion) {
+    if (pill) {
+      pill.hidden = false;
+      if (pillText) pillText.textContent = `新版 v${updateManifest.latestVersion}`;
+    }
+    if (checkBtn) {
+      checkBtn.disabled = false;
+      checkBtn.textContent = `升级 v${updateManifest.latestVersion}`;
+      checkBtn.dataset.hasUpdate = 'true';
+    }
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = `发现 v${updateManifest.latestVersion}`;
+    }
+  } else {
+    if (pill) pill.hidden = true;
+    if (checkBtn && !checkingUpdate) {
+      checkBtn.disabled = false;
+      checkBtn.textContent = '检查新版';
+      delete checkBtn.dataset.hasUpdate;
+    }
+  }
+}
+function openUpdateModal(manifest = updateManifest) {
+  if (!manifest || !manifest.latestVersion) return;
+  updateManifest = manifest;
+  syncUpdateIndicators();
+  const aboutDialog = find('#about-dialog');
+  if (aboutDialog?.open) aboutDialog.close();
+  const dialog = find('#update-dialog');
+  if (!dialog) return;
+  find('#update-version-badge').textContent = `v${manifest.latestVersion}`;
+  const sizeMb = manifest.sizeBytes > 0 ? `${(manifest.sizeBytes / 1048576).toFixed(1)} MB 便携包` : '便携包免安装';
+  find('#update-meta-line').textContent = `当前版本 v${releaseNotes[0][0]}  →  最新版本 v${manifest.latestVersion}  ·  ${sizeMb}（自动保留工作空间与未保存手稿）`;
+  const publishedEl = find('#update-published-at');
+  if (publishedEl) {
+    publishedEl.textContent = manifest.publishedAt || '';
+    if (manifest.publishedAt) publishedEl.setAttribute('datetime', manifest.publishedAt);
+  }
+  const listEl = find('#update-notes-list');
+  listEl.replaceChildren();
+  const notes = Array.isArray(manifest.notes) && manifest.notes.length
+    ? manifest.notes
+    : [manifest.summary || '常规性能优化与桌面读写稳定性升级'];
+  for (const note of notes.slice(0, 5)) {
+    const li = document.createElement('li');
+    li.textContent = note;
+    listEl.append(li);
+  }
+  if (!updatingSelf) {
+    const banner = find('#update-security-banner');
+    banner.dataset.state = 'ready';
+    find('#update-security-text').textContent = '✓ RSA-2048 官方签名与 SHA-256 完整性核验 · 自动备份回滚保护';
+    find('#update-progress-percent').hidden = true;
+    find('#update-progress-track').hidden = true;
+    find('#update-progress-fill').style.width = '0%';
+    find('#update-later-button').disabled = false;
+    find('#update-close-icon').disabled = false;
+    find('#update-now-button').disabled = false;
+    find('#update-now-button').textContent = '立即一键升级';
+  }
+  if (!dialog.open) dialog.showModal();
+}
+async function handleCheckUpdate(manual = true) {
+  if (checkingUpdate || updatingSelf) return;
+  if (manual && updateManifest?.latestVersion) {
+    openUpdateModal(updateManifest);
+    return;
+  }
+  checkingUpdate = true;
+  const checkBtn = find('#check-update-button');
+  const statusEl = find('#about-update-status');
+  if (checkBtn) {
+    checkBtn.disabled = true;
+    checkBtn.textContent = '检查中...';
+  }
+  if (statusEl) statusEl.hidden = true;
+  try {
+    const result = await call('checkUpdate', { manual });
+    checkingUpdate = false;
+    if (result?.hasUpdate && result.manifest?.latestVersion) {
+      updateManifest = result.manifest;
+      syncUpdateIndicators();
+      openUpdateModal(result.manifest);
+    } else {
+      syncUpdateIndicators();
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = `已是最新 v${releaseNotes[0][0]}`;
+      }
+      if (manual) toast(`当前运行的 Inklet 墨点 v${releaseNotes[0][0]} 已是最新发布版本。`);
+    }
+  } catch (error) {
+    checkingUpdate = false;
+    syncUpdateIndicators();
+    if (manual) toast('检查在线更新失败，请稍后重试或访问官方发布页。', true);
+  }
+}
+async function handleApplyUpdate() {
+  if (updatingSelf || !updateManifest) return;
+  updatingSelf = true;
+  const banner = find('#update-security-banner');
+  const secText = find('#update-security-text');
+  const pctEl = find('#update-progress-percent');
+  const trackEl = find('#update-progress-track');
+  const fillEl = find('#update-progress-fill');
+  const laterBtn = find('#update-later-button');
+  const closeIcon = find('#update-close-icon');
+  const nowBtn = find('#update-now-button');
+  banner.dataset.state = 'updating';
+  secText.textContent = '正在准备安全工作区快照并连接更新节点...';
+  pctEl.hidden = false;
+  pctEl.textContent = '8%';
+  trackEl.hidden = false;
+  fillEl.style.width = '8%';
+  laterBtn.disabled = true;
+  closeIcon.disabled = true;
+  nowBtn.disabled = true;
+  nowBtn.textContent = '正在安全升级...';
+  try {
+    await readingTracker?.flush().catch(() => {});
+    await recoveryWriter?.flush().catch(() => {});
+    const result = await call('applyUpdate', { skipRelaunch: Boolean(window.__INKLET_SKIP_UPDATE_RELAUNCH__), latestVersion: updateManifest.latestVersion });
+    if (!result?.ok) {
+      updatingSelf = false;
+      banner.dataset.state = 'error';
+      secText.textContent = '⚠ ' + (result?.error || '在线自动升级未完成，请点击左下方前往官方发布页下载新版。');
+      pctEl.hidden = true;
+      trackEl.hidden = true;
+      laterBtn.disabled = false;
+      closeIcon.disabled = false;
+      nowBtn.disabled = false;
+      nowBtn.textContent = '重试一键升级';
+      return;
+    }
+    banner.dataset.state = 'done';
+    secText.textContent = `✓ 新版 v${result.updatedVersion || updateManifest.latestVersion} 签名核验并替换完成，正在自动重启 Inklet...`;
+    pctEl.textContent = '100%';
+    fillEl.style.width = '100%';
+    nowBtn.textContent = '正在重启新版...';
+    if (!result.relaunching) {
+      updatingSelf = false;
+      laterBtn.disabled = false;
+      closeIcon.disabled = false;
+    }
+  } catch (error) {
+    updatingSelf = false;
+    banner.dataset.state = 'error';
+    secText.textContent = '⚠ ' + (error?.message || '升级过程发生异常，请点击前往官方发布页手动下载。');
+    pctEl.hidden = true;
+    trackEl.hidden = true;
+    laterBtn.disabled = false;
+    closeIcon.disabled = false;
+    nowBtn.disabled = false;
+    nowBtn.textContent = '重试一键升级';
+  }
+}
 function closeToolbarMenus() {
   for (const menu of document.querySelectorAll('.toolbar-menu')) menu.hidden = true;
   for (const trigger of document.querySelectorAll('[data-action="heading-menu-toggle"],[data-action="insert-menu-toggle"]')) {
@@ -2021,7 +2227,27 @@ async function action(name) {
     setSettingsExpandAll(!settingsExpandAll, null);
     return;
   }
-  if (name === 'about') { find('#about-dialog').showModal(); return; }
+  if (name === 'about') {
+    syncUpdateIndicators();
+    find('#about-dialog').showModal();
+    return;
+  }
+  if (name === 'open-release-page') {
+    const targetUrl = updateManifest?.webUrl || defaultReleasePageUrl;
+    await call('external', { url: targetUrl });
+    return;
+  }
+  if (name === 'check-update') return handleCheckUpdate(true);
+  if (name === 'open-update-modal') {
+    if (updateManifest?.latestVersion) openUpdateModal(updateManifest);
+    else await handleCheckUpdate(true);
+    return;
+  }
+  if (name === 'update-later') {
+    if (!updatingSelf) find('#update-dialog')?.close('cancel');
+    return;
+  }
+  if (name === 'update-now') return handleApplyUpdate();
   if (name === 'shortcuts') {
     renderShortcuts(settings.shortcuts);
     find('#shortcuts-dialog').showModal();
@@ -2343,6 +2569,7 @@ find('#restore-reading-input').addEventListener('change', event => { settings.re
 find('#search-results-input').addEventListener('change', event => { settings.searchResults = event.target.checked; applySettings(); });
 find('#ctrl-wheel-input').addEventListener('change', event => { settings.ctrlWheelZoom = event.target.checked; applySettings(); });
 find('#separate-windows-input').addEventListener('change', event => { settings.separateWindows = event.target.checked; applySettings(); });
+find('#auto-update-input')?.addEventListener('change', event => { settings.autoCheckUpdate = event.target.checked; applySettings(); });
 let wheelZoomAt = 0;
 find('#workspace').addEventListener('wheel', event => {
   if (!event.ctrlKey || event.altKey || event.metaKey || !event.deltaY || settings.ctrlWheelZoom === false) return;
@@ -2459,6 +2686,7 @@ document.addEventListener('keydown', event => {
     const openDialog = document.querySelector('dialog[open]:not(#workspace-close-dialog)');
     if (openDialog) {
       event.preventDefault();
+      if (openDialog.id === 'update-dialog' && updatingSelf) return;
       if (openDialog.id === 'export-dialog') exportController?.abort();
       openDialog.close('cancel');
       return;
@@ -2508,6 +2736,42 @@ find('#splitter').addEventListener('keydown', event => {
   }
 });
 window.addEventListener('inklet:save', () => save());
+window.addEventListener('inklet:updateAvailable', event => {
+  const detail = event.detail || {};
+  const manifest = detail.manifest || detail;
+  if (!manifest?.latestVersion) return;
+  updateManifest = manifest;
+  syncUpdateIndicators();
+  const shouldAutoPopup = detail.autoPopup !== false &&
+    settings.autoCheckUpdate !== false &&
+    autoPromptedVersionInSession !== manifest.latestVersion;
+  if (shouldAutoPopup) {
+    autoPromptedVersionInSession = manifest.latestVersion;
+    const blockingDialog = document.querySelector('dialog[open]:not(#about-dialog):not(#update-dialog)');
+    if (blockingDialog) {
+      blockingDialog.addEventListener('close', () => {
+        if (settings.autoCheckUpdate !== false) openUpdateModal(manifest);
+      }, { once: true });
+    } else {
+      openUpdateModal(manifest);
+    }
+  }
+});
+window.addEventListener('inklet:updateProgress', event => {
+  const detail = event.detail || {};
+  if (detail.stage && find('#update-security-text')) {
+    find('#update-security-text').textContent = detail.stage;
+  }
+  if (typeof detail.percent === 'number') {
+    const clamped = Math.max(0, Math.min(100, Math.round(detail.percent)));
+    if (find('#update-progress-percent')) {
+      find('#update-progress-percent').hidden = false;
+      find('#update-progress-percent').textContent = `${clamped}%`;
+    }
+    if (find('#update-progress-track')) find('#update-progress-track').hidden = false;
+    if (find('#update-progress-fill')) find('#update-progress-fill').style.width = `${clamped}%`;
+  }
+});
 window.addEventListener('inklet:open', event => workspaceEnabled ? addOpenedDocuments(event.detail).catch(showError) : loadDocument(event.detail));
 window.addEventListener('inklet:settingsChanged', event => { settings = { ...settings, ...event.detail }; applySettings(false); });
 window.addEventListener('inklet:selectDocument', event => { windowGate.then(() => switchDocument(event.detail.documentId)).catch(showError); });
@@ -2613,5 +2877,6 @@ if (import.meta.env.DEV) window.inkletTest = {
   get sourceEditor() { return sourceEditor; },
   get richEditor() { return richEditor; },
   get revision() { return documentSession.revision; },
+  triggerUpdate: (manifest, autoPopup = true) => window.dispatchEvent(new CustomEvent('inklet:updateAvailable', { detail: { hasUpdate: true, autoPopup, manifest } })),
   select: (from, to, pane = 'source') => { activePane = pane; if (pane === 'source') { sourceEditor.reveal(from, to); sourceEditor.focus(); } else { richEditor.reveal(from, to); richEditor.focus(); } setSelection(from, to); },
 };
