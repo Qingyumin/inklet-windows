@@ -191,6 +191,12 @@ public static class FileStoreTests {
             string destination = Path.Combine(root, "new-folder", "saved.md");
             store.Save(destination, "![picture](" + relative + ")", new Dictionary<string, object>(), new[] { relative });
             Assert(File.Exists(FileStore.ResolveAsset(Path.GetDirectoryName(destination), relative)), "first save migrates draft image");
+            var importedSharedAssets = store.Json.Deserialize<Dictionary<string, object>>(store.Json.Serialize(store.ImportImage(Convert.ToBase64String(image), "image/png", "assets")));
+            string sharedRelative = (string)importedSharedAssets["path"];
+            Assert(sharedRelative.StartsWith("assets/", StringComparison.Ordinal) && File.Exists(FileStore.ResolveAsset(store.SourceDirectory, sharedRelative)), "assets folderMode stores image inside ./assets/ directory");
+            var importedDocAssets = store.Json.Deserialize<Dictionary<string, object>>(store.Json.Serialize(store.ImportImage(Convert.ToBase64String(image), "image/png", "doc-assets")));
+            string docAssetsRelative = (string)importedDocAssets["path"];
+            Assert(docAssetsRelative.StartsWith("saved.assets/", StringComparison.Ordinal) && File.Exists(FileStore.ResolveAsset(store.SourceDirectory, docAssetsRelative)), "doc-assets folderMode stores image inside ./<doc>.assets/ directory");
             string imageName = "\u6D41\u7A0B \u793A\u610F 100%.png";
             File.WriteAllBytes(Path.Combine(store.SourceDirectory, imageName), image);
             var exportedImage = store.Json.Deserialize<Dictionary<string, object>>(store.Json.Serialize(store.ReadImage(Uri.EscapeDataString(imageName))));

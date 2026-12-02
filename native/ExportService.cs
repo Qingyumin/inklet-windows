@@ -46,8 +46,8 @@ namespace Inklet {
             FileStore.AtomicWrite(input, Encoding.UTF8.GetBytes(html));
             var ready = new TaskCompletionSource<bool>();
             try {
-                using (var window = new Form { Text = "正在导出 PDF", ClientSize = new Size(940, 700), StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false })
-                using (var view = new WebView2 { Dock = DockStyle.Fill }) {
+                using (var window = new Form { Text = "正在排版导出 PDF · Inklet 墨点", BackColor = Color.FromArgb(246, 250, 247), ClientSize = new Size(940, 700), StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false, Icon = owner != null ? owner.Icon : null })
+                using (var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(246, 250, 247) }) {
                     window.Controls.Add(view);
                     window.FormClosed += (sender, args) => ready.TrySetCanceled();
                     window.Show(owner);

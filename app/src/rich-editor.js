@@ -4,7 +4,7 @@ import { keymap } from 'prosemirror-keymap';
 import { baseKeymap, toggleMark, setBlockType, wrapIn, chainCommands } from 'prosemirror-commands';
 import { wrapInList, splitListItem, sinkListItem, liftListItem } from 'prosemirror-schema-list';
 import { tableEditing, columnResizing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable } from 'prosemirror-tables';
-import { parseDocument, richChange, plainTextChange, schema, prosePosition, sourcePosition, atomRangeAt, documentHeadings, fragmentTarget } from './markdown.js';
+import { parseDocument, richChange, plainTextChange, schema, prosePosition, sourcePosition, atomRangeAt, documentHeadings, fragmentTarget, inspectCalloutNode, inspectTaskItemNode, parseImageLayout, formatImageLayout, inspectInlineSemanticSpans } from './markdown.js';
 import { highlightStyle } from './source-editor.js';
 import { renderOnVisible } from './renderers.js';
 import { codeLanguages, codeSpans, codeStyle, normalizeLanguage, onCodeHighlightingReady } from './code-highlighting.js';
@@ -13,6 +13,32 @@ import { renderTableOfContents, headingIntent, resolveHeadingIntent } from './do
 import { sectionReferencePlugin } from './section-references.js';
 import { isImagePlaceholder, readableImagePath } from './image-references.js';
 import { createElement, Code2, Image as ImageIcon } from 'lucide';
+
+const CALLOUT_ICON_PATHS = {
+  note: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  tip: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+  important: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 15h.01"/>',
+  warning: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  caution: '<polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+};
+
+function createCalloutHeaderElement(callout) {
+  const header = document.createElement('span');
+  header.className = `callout-header callout-header-${callout.type}`;
+  header.setAttribute('contenteditable', 'false');
+  const iconWrap = document.createElement('span');
+  iconWrap.className = 'callout-icon';
+  iconWrap.setAttribute('aria-hidden', 'true');
+  iconWrap.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${CALLOUT_ICON_PATHS[callout.type] || CALLOUT_ICON_PATHS.note}</svg>`;
+  const titleEl = document.createElement('span');
+  titleEl.className = 'callout-title';
+  titleEl.textContent = callout.title;
+  const badgeEl = document.createElement('span');
+  badgeEl.className = 'callout-badge';
+  badgeEl.textContent = callout.badge;
+  header.append(iconWrap, titleEl, badgeEl);
+  return header;
+}
 
 function bindFigureActivation(element, open, edit) {
   let timer;
@@ -100,7 +126,7 @@ export class RichEditor {
     };
     this.plugins = [
       keymap({
-        Enter: chainCommands(splitListItem(schema.nodes.list_item), baseKeymap.Enter),
+        Enter: chainCommands((state, dispatch) => this.handleTaskListEnter(state, dispatch), splitListItem(schema.nodes.list_item), baseKeymap.Enter),
         Tab: chainCommands(goToNextCell(1), sinkListItem(schema.nodes.list_item)),
         'Shift-Tab': chainCommands(goToNextCell(-1), liftListItem(schema.nodes.list_item)),
       }),
@@ -132,25 +158,60 @@ export class RichEditor {
         },
         math_inline: nodeView('math_inline'), math_block: nodeView('math_block'), mermaid: nodeView('mermaid'),
         code_block: (node, view, getPos) => {
+          let current = node;
           const dom = document.createElement('div'); dom.className = 'code-block-shell';
           const toolbar = document.createElement('div'); toolbar.className = 'code-block-toolbar'; toolbar.contentEditable = 'false';
+          const langGroup = document.createElement('div'); langGroup.className = 'code-block-lang-group';
+          const langBadge = document.createElement('span'); langBadge.className = 'code-block-lang-badge'; langBadge.dataset.codeLangBadge = '';
           const select = document.createElement('select'); select.setAttribute('aria-label', '代码语言');
           for (const [value, label] of codeLanguages) select.add(new Option(label, value));
+          langGroup.append(langBadge, select);
+          const actionsGroup = document.createElement('div'); actionsGroup.className = 'code-block-actions';
+          const wrapBtn = document.createElement('button'); wrapBtn.type = 'button'; wrapBtn.className = 'code-block-action-btn'; wrapBtn.dataset.codeAction = 'wrap'; wrapBtn.setAttribute('aria-pressed', 'false'); wrapBtn.title = '切换代码自动折行'; wrapBtn.textContent = '自动折行';
+          const copyBtn = document.createElement('button'); copyBtn.type = 'button'; copyBtn.className = 'code-block-action-btn'; copyBtn.dataset.codeAction = 'copy'; copyBtn.title = '一键复制代码'; copyBtn.textContent = '复制代码';
+          actionsGroup.append(wrapBtn, copyBtn);
           const pre = document.createElement('pre'); const contentDOM = document.createElement('code'); pre.append(contentDOM);
-          toolbar.append(select); dom.append(toolbar, pre);
-          const updateLanguage = current => {
-            const language = normalizeLanguage(current.attrs.params);
+          toolbar.append(langGroup, actionsGroup); dom.append(toolbar, pre);
+          const updateLanguage = nextNode => {
+            const language = normalizeLanguage(nextNode.attrs.params);
             if (![...select.options].some(option => option.value === language)) select.add(new Option(language, language));
             select.value = language;
+            langBadge.textContent = (language === 'plaintext' ? 'TEXT' : language).toUpperCase();
           };
-          updateLanguage(node);
+          updateLanguage(current);
           select.addEventListener('change', () => {
             const position = getPos();
             if (position != null) view.dispatch(view.state.tr.setNodeMarkup(position, null, { params: select.value === 'plaintext' ? '' : select.value }));
           });
-          return { dom, contentDOM, stopEvent: event => toolbar.contains(event.target), update(next) { if (next.type !== node.type) return false; updateLanguage(next); return true; } };
+          wrapBtn.addEventListener('click', event => {
+            event.preventDefault(); event.stopPropagation();
+            const wrapped = dom.classList.toggle('code-block-wrapped');
+            wrapBtn.classList.toggle('active', wrapped);
+            wrapBtn.setAttribute('aria-pressed', String(wrapped));
+          });
+          let copyTimer = null;
+          copyBtn.addEventListener('click', event => {
+            event.preventDefault(); event.stopPropagation();
+            const codeText = current.textContent || '';
+            try { navigator.clipboard?.writeText?.(codeText).catch(() => {}); } catch {}
+            options.codeCopy?.(codeText);
+            copyBtn.dataset.copied = 'true';
+            copyBtn.textContent = '已复制 ✓';
+            clearTimeout(copyTimer);
+            copyTimer = setTimeout(() => {
+              delete copyBtn.dataset.copied;
+              copyBtn.textContent = '复制代码';
+            }, 1600);
+          });
+          return {
+            dom,
+            contentDOM,
+            stopEvent: event => toolbar.contains(event.target),
+            ignoreMutation: mutation => !contentDOM.contains(mutation.target),
+            update(next) { if (next.type !== current.type) return false; current = next; updateLanguage(next); return true; },
+          };
         },
-        image: node => {
+        image: (node, view, getPos) => {
           if (isImagePlaceholder(node.attrs.src)) {
             const dom = document.createElement('span');
             dom.className = 'image-placeholder'; dom.dataset.imagePlaceholder = node.attrs.src;
@@ -163,20 +224,47 @@ export class RichEditor {
             return { dom, ignoreMutation: () => true };
           }
           const dom = document.createElement('img');
-          dom.dataset.imageSource = node.attrs.src;
-          dom.dataset.imageAlt = node.attrs.alt || '图片';
-          dom.src = options.asset(node.attrs.src);
-          dom.alt = node.attrs.alt || '图片';
-          dom.title = node.attrs.title || node.attrs.alt || '图片';
+          let current = node;
+          const applyAttrs = attrs => {
+            const layout = parseImageLayout(attrs.title);
+            dom.dataset.imageSource = attrs.src;
+            dom.dataset.imageAlt = attrs.alt || '图片';
+            dom.dataset.imageWidth = String(layout.width);
+            dom.dataset.imageAlign = layout.align;
+            dom.alt = attrs.alt || '图片';
+            dom.title = layout.cleanTitle || attrs.alt || '图片';
+          };
+          applyAttrs(current.attrs);
+          dom.src = options.asset(current.attrs.src);
           dom.loading = 'lazy';
           dom.decoding = 'async';
           dom.classList.add('document-image');
           const disposeActivation = bindFigureActivation(dom,
-            () => options.image(node.attrs.src, node.attrs.alt),
-            () => options.imageSource ? options.imageSource(node.attrs.src, node.attrs.alt) : options.image(node.attrs.src, node.attrs.alt));
-          dom.addEventListener('error', () => { dom.classList.add('image-missing'); dom.alt = '图片不可用: ' + (node.attrs.alt || node.attrs.src); options.imageError?.(node.attrs.src, dom); });
-          dom.addEventListener('load', () => { dom.classList.remove('image-missing'); dom.alt = node.attrs.alt || '图片'; options.imageLoaded?.(node.attrs.src, dom); });
-          return { dom, destroy: disposeActivation };
+            () => options.image(current.attrs.src, current.attrs.alt),
+            () => options.imageSource ? options.imageSource(current.attrs.src, current.attrs.alt) : options.image(current.attrs.src, current.attrs.alt));
+          const notifyHover = () => options.imageHover?.(dom, getPos, () => current.attrs);
+          dom.addEventListener('pointerenter', notifyHover);
+          dom.addEventListener('mouseenter', notifyHover);
+          dom.addEventListener('pointermove', notifyHover);
+          dom.addEventListener('pointerleave', event => options.imageLeave?.(dom, event));
+          dom.addEventListener('mouseleave', event => options.imageLeave?.(dom, event));
+          dom.addEventListener('error', () => { dom.classList.add('image-missing'); dom.alt = '图片不可用: ' + (current.attrs.alt || current.attrs.src); options.imageError?.(current.attrs.src, dom); });
+          dom.addEventListener('load', () => { dom.classList.remove('image-missing'); dom.alt = current.attrs.alt || '图片'; options.imageLoaded?.(current.attrs.src, dom); });
+          return {
+            dom,
+            update(next) {
+              if (next.type !== current.type || isImagePlaceholder(next.attrs.src)) return false;
+              const prevSrc = current.attrs.src;
+              current = next;
+              applyAttrs(current.attrs);
+              if (current.attrs.src !== prevSrc) dom.src = options.asset(current.attrs.src);
+              return true;
+            },
+            destroy() {
+              options.imageDestroy?.(dom);
+              disposeActivation();
+            },
+          };
         },
       },
       dispatchTransaction: transaction => this.dispatch(transaction),
@@ -186,6 +274,13 @@ export class RichEditor {
         return this.pointerClientY >= rect.top + 24 && this.pointerClientY <= rect.bottom - 24;
       },
       handleDOMEvents: {
+        mousedown: (view, event) => {
+          if (event.target.closest('[data-footnote-ref], [data-footnote-backref]')) {
+            event.preventDefault();
+            return true;
+          }
+          return false;
+        },
         focus: () => { this.flush(); options.focus('rich'); },
         paste: (view, event) => options.paste(event),
         drop: (view, event) => options.drop(event),
@@ -223,6 +318,11 @@ export class RichEditor {
       if (this.pointerSelecting) this.pointerSelecting = false;
     }, { passive: true });
     element.addEventListener('pointerdown', event => {
+      if (event.target.closest('.task-list-checkbox, [data-footnote-ref], [data-footnote-backref]')) {
+        this.pointerSelecting = false;
+        event.stopPropagation();
+        return;
+      }
       if (event.button === 0) {
         const rect = element.getBoundingClientRect();
         const scrollbarWidth = Math.max(14, element.offsetWidth - element.clientWidth);
@@ -246,6 +346,14 @@ export class RichEditor {
         return;
       }
       this.flush();
+    }, true);
+    element.addEventListener('click', event => {
+      const taskCheckbox = event.target.closest('.task-list-checkbox');
+      if (!taskCheckbox) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.flush();
+      this.toggleTaskCheckbox(Number(taskCheckbox.dataset.taskCharPos));
     }, true);
     element.addEventListener('scroll', () => {
       options.scroll('rich');
@@ -271,6 +379,22 @@ export class RichEditor {
     this.flush();
     const position = fragmentTarget(this.parsed.doc, href);
     if (position !== null) this.options.navigate(sourcePosition(this.parsed, position));
+  }
+
+  getFootnoteDefinition(id) {
+    return this.footnotes?.get(String(id)) || null;
+  }
+
+  updateImageLayout(pos, patch) {
+    this.flush();
+    if (!Number.isInteger(pos)) return false;
+    const node = this.view.state.doc.nodeAt(pos);
+    if (!node || node.type.name !== 'image') return false;
+    const nextTitle = formatImageLayout(node.attrs.title, patch);
+    if ((nextTitle || null) === (node.attrs.title || null)) return false;
+    this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { ...node.attrs, title: nextTitle }));
+    this.flush();
+    return true;
   }
 
   destroy() {
@@ -330,12 +454,117 @@ export class RichEditor {
         output.push(Decoration.node(position, end, { 'data-table-active': String(loaded) }));
         return false;
       }
+      if (node.type.name === 'blockquote') {
+        const callout = inspectCalloutNode(node, position);
+        if (callout) {
+          output.push(Decoration.node(position, position + node.nodeSize, {
+            class: `callout-block callout-${callout.type}`,
+            'data-callout': callout.type,
+          }));
+          output.push(Decoration.widget(callout.headerPos, () => createCalloutHeaderElement(callout), {
+            side: -1,
+            ignoreSelection: true,
+            key: `callout-${callout.type}-${callout.title}`,
+          }));
+          if (callout.markerFrom < callout.markerTo) {
+            output.push(Decoration.inline(callout.markerFrom, callout.markerTo, {
+              class: 'callout-syntax-marker',
+            }));
+          }
+        }
+        return true;
+      }
+      if (node.type.name === 'list_item') {
+        const task = inspectTaskItemNode(node, position);
+        if (task) {
+          output.push(Decoration.node(position, position + node.nodeSize, {
+            class: 'task-list-item' + (task.checked ? ' task-list-item-checked' : ''),
+            'data-task-checked': String(task.checked),
+          }));
+          output.push(Decoration.widget(task.bracketFrom, () => {
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'task-list-checkbox';
+            checkbox.checked = task.checked;
+            checkbox.dataset.taskCharPos = String(task.charPos);
+            checkbox.setAttribute('aria-label', task.checked ? '已完成任务，点击标为未完成' : '未完成任务，点击标为已完成');
+            return checkbox;
+          }, {
+            side: -1,
+            ignoreSelection: true,
+            key: `task-${task.charPos}-${task.checked}`,
+          }));
+          if (task.bracketFrom < task.markerTo) {
+            output.push(Decoration.inline(task.bracketFrom, task.markerTo, {
+              class: 'task-list-syntax-marker',
+            }));
+          }
+        }
+        return true;
+      }
       if (node.type.name !== 'code_block') return;
       const language = normalizeLanguage(node.attrs.params);
       output.push(Decoration.node(position, position + node.nodeSize, { style: codeStyle(language, this.options.codeColors?.() || {}), 'data-code-language': language }));
       for (const span of codeSpans(node.textContent, language)) output.push(Decoration.inline(position + 1 + span.from, position + 1 + span.to, { class: span.className }));
       return false;
     });
+    const inlineSpans = inspectInlineSemanticSpans(state.doc);
+    this.footnotes = inlineSpans.definitions;
+    for (const def of inlineSpans.definitions.values()) {
+      output.push(Decoration.node(def.blockPos, def.blockEnd, {
+        class: 'footnote-definition-block',
+        'data-footnote-def': def.id,
+      }));
+      if (def.markerFrom < def.markerTo) {
+        output.push(Decoration.inline(def.markerFrom, def.markerTo, {
+          class: 'inline-syntax-marker',
+        }));
+      }
+      output.push(Decoration.widget(def.markerFrom, () => {
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.className = 'footnote-def-badge';
+        badge.dataset.footnoteBackref = def.id;
+        badge.title = '返回正文引用处';
+        badge.setAttribute('aria-label', `脚注 ${def.id} 返回正文引用`);
+        badge.textContent = `[${def.id}] ↩`;
+        return badge;
+      }, { side: -1, key: `fn-def-${def.id}` }));
+    }
+    for (const ref of inlineSpans.references) {
+      if (ref.from < ref.to) {
+        output.push(Decoration.inline(ref.from, ref.to, {
+          class: 'inline-syntax-marker',
+        }));
+      }
+      output.push(Decoration.widget(ref.to, () => {
+        const sup = document.createElement('sup');
+        sup.className = 'footnote-ref-badge';
+        sup.dataset.footnoteRef = ref.id;
+        sup.tabIndex = 0;
+        sup.setAttribute('role', 'button');
+        sup.setAttribute('aria-label', `脚注引用 ${ref.id}`);
+        sup.textContent = `[${ref.id}]`;
+        return sup;
+      }, { side: 1, key: `fn-ref-${ref.id}-${ref.from}` }));
+    }
+    for (const m of inlineSpans.marks) {
+      if (m.openFrom < m.openTo) {
+        output.push(Decoration.inline(m.openFrom, m.openTo, { class: 'inline-syntax-marker' }));
+      }
+      if (m.closeFrom < m.closeTo) {
+        output.push(Decoration.inline(m.closeFrom, m.closeTo, { class: 'inline-syntax-marker' }));
+      }
+      if (m.contentFrom < m.contentTo) {
+        const tagMap = {
+          mark: { nodeName: 'mark', class: 'markdown-inline-mark' },
+          sup: { nodeName: 'sup', class: 'markdown-sup' },
+          sub: { nodeName: 'sub', class: 'markdown-sub' },
+        };
+        const spec = tagMap[m.kind];
+        if (spec) output.push(Decoration.inline(m.contentFrom, m.contentTo, spec));
+      }
+    }
     for (const mark of marks) {
       const from = prosePosition(this.parsed, mark.from);
       const to = prosePosition(this.parsed, mark.to);
@@ -358,7 +587,10 @@ export class RichEditor {
       }
     }
     this.view.updateState(next);
-    if (contentChanged) this.refreshContents();
+    if (contentChanged) {
+      this.refreshContents();
+      if (this.options.marks?.()?.length) this.refresh();
+    }
     if (this.view.hasFocus()) {
       const from = sourcePosition(this.parsed, next.selection.from);
       const to = this.hasTextSelection ? sourcePosition(this.parsed, next.selection.to, -1) : from;
@@ -440,6 +672,49 @@ export class RichEditor {
       if (element?.getBoundingClientRect) this.container.scrollTop += element.getBoundingClientRect().top - this.container.getBoundingClientRect().top;
     }
   }
+  toggleTaskCheckbox(charPos) {
+    if (!Number.isInteger(charPos)) return false;
+    const { state } = this.view;
+    if (charPos < 1 || charPos + 2 > state.doc.content.size) return false;
+    const current = state.doc.textBetween(charPos - 1, charPos + 2);
+    if (!/^\[[ xX]\]$/.test(current)) return false;
+    const nextChar = current[1].toLowerCase() === 'x' ? ' ' : 'x';
+    this.view.dispatch(state.tr.insertText(nextChar, charPos, charPos + 1));
+    return true;
+  }
+
+  handleTaskListEnter(state, dispatch) {
+    const { $from, empty } = state.selection;
+    if (!empty) return false;
+    for (let d = $from.depth; d > 0; d--) {
+      const node = $from.node(d);
+      if (node.type.name === 'list_item') {
+        const pos = $from.before(d);
+        const task = inspectTaskItemNode(node, pos);
+        if (!task) return false;
+        const firstPara = node.firstChild;
+        const bodyText = firstPara ? firstPara.textContent.replace(/^\[[ xX]\][ \t]*/, '') : '';
+        if (!bodyText.trim() && node.childCount === 1) {
+          if (dispatch) {
+            const tr = state.tr.delete(task.bracketFrom, task.markerTo);
+            dispatch(tr);
+          }
+          return true;
+        }
+        let splitTr = null;
+        const canSplit = splitListItem(schema.nodes.list_item)(state, tr => { splitTr = tr; });
+        if (!canSplit || !splitTr) return false;
+        if (dispatch) {
+          const insertPos = splitTr.selection.from;
+          splitTr.insertText('[ ] ', insertPos);
+          dispatch(splitTr.scrollIntoView());
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
   format(action) {
     const commands = {
       bold: toggleMark(schema.marks.strong), italic: toggleMark(schema.marks.em), strike: toggleMark(schema.marks.strike), code: toggleMark(schema.marks.code),
@@ -454,13 +729,31 @@ export class RichEditor {
     };
     const command = commands[action];
     if (!command) return false;
-    const done = command(this.view.state, this.view.dispatch, this.view);
     this.view.focus();
+    const done = command(this.view.state, this.view.dispatch, this.view);
+    if (done) {
+      const { selection } = this.view.state;
+      const from = sourcePosition(this.parsed, selection.from);
+      const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
+      this.options.selection(from, to);
+    }
     return done;
   }
   get hasTextSelection() {
     const { selection, doc } = this.view.state;
     return selection instanceof TextSelection && !selection.empty && doc.textBetween(selection.from, selection.to, '').trim().length > 0;
+  }
+  get selectedPlainText() {
+    const { selection, doc } = this.view.state;
+    return selection instanceof TextSelection && !selection.empty ? doc.textBetween(selection.from, selection.to, '\n') : '';
+  }
+  activeFormats() {
+    const { selection, doc } = this.view.state;
+    if (!(selection instanceof TextSelection) || selection.empty) return {};
+    const { from, to } = selection;
+    const { strong, em, strike, code, link } = schema.marks;
+    const has = markType => markType ? doc.rangeHasMark(from, to, markType) : false;
+    return { bold: has(strong), italic: has(em), strike: has(strike), code: has(code), link: has(link) };
   }
   get anchor() { return this.view.coordsAtPos(this.view.state.selection.from); }
   get topPosition() {

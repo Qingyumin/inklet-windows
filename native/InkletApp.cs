@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -18,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.23.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.23.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.24.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.24.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -124,13 +125,14 @@ namespace Inklet {
             timer.Tick += (sender, args) => {
                 timer.Stop();
                 timer.Dispose();
+                foreach (var window in windows.ToArray()) window.ForceCloseForUpdate();
                 Program.ReleaseSingleInstanceMutex();
                 try {
                     string exePath = Application.ExecutablePath;
                     string defaultProfile = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Inklet");
                     string arguments = String.Equals(Profile, defaultProfile, StringComparison.OrdinalIgnoreCase)
-                        ? ""
-                        : "--profile \"" + Profile + "\"";
+                        ? "--relaunch-from-update"
+                        : "--relaunch-from-update --profile \"" + Profile + "\"";
                     Process.Start(new ProcessStartInfo {
                         FileName = exePath,
                         Arguments = arguments,
@@ -138,7 +140,6 @@ namespace Inklet {
                         UseShellExecute = true
                     });
                 } catch { }
-                foreach (var window in windows.ToArray()) window.ForceCloseForUpdate();
                 ExitThread();
             };
             timer.Start();
@@ -415,6 +416,11 @@ namespace Inklet {
         public void ForceCloseForUpdate() {
             allowClose = true;
             ReleaseResourcesForUpdate();
+            if (registeredWindow != IntPtr.Zero) {
+                try { ShellIntegration.RemoveProp(registeredWindow, windowIdentity); } catch { }
+                try { ShellIntegration.RemoveProp(registeredWindow, "InkletWindow-" + WindowId); } catch { }
+                registeredWindow = IntPtr.Zero;
+            }
             if (IsHandleCreated && !IsDisposed) {
                 try { Close(); } catch { }
             }
@@ -510,7 +516,15 @@ namespace Inklet {
             } catch (Exception error) {
                 if (IsDisposed || Disposing || allowClose) return;
                 if (incomingToken != null) { application.CancelTransfers(this, "新窗口启动失败：" + error.Message); return; }
-                MessageBox.Show(this, "无法启动 Inklet。请确认便携包文件完整，并已安装 Microsoft Edge WebView2 Runtime。\n\n" + error.Message, "Inklet", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                InkletNativeDialog.Show(
+                    this,
+                    "无法启动 Inklet 墨点",
+                    "运行环境",
+                    "请确认便携包文件已完整解压，并且当前系统已安装 Microsoft Edge WebView2 Runtime。",
+                    "故障详情：" + error.Message,
+                    "我知道了",
+                    null,
+                    null);
             }
         }
 
@@ -590,8 +604,15 @@ namespace Inklet {
             pageFailed = true;
             frontendReady = false;
             if (application.CancelTransfers(this, "新窗口渲染失败，原文档已保留。") && incomingToken == null && allowClose) return;
-            MessageBox.Show(this, "编辑页面进程已退出。请关闭并重新打开 Inklet，尝试恢复最后已落盘的草稿。最近尚未落盘的输入可能无法恢复。\n\n" +
-                (logged ? "故障日志仅保存在本机，不含正文或查找词：\n" + diagnostics.LogPath : "本次故障日志未能写入。"), "Inklet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            InkletNativeDialog.Show(
+                this,
+                "编辑页面进程已异常退出",
+                "草稿保护",
+                "请关闭并重新打开 Inklet 墨点，系统将自动尝试恢复最后已落盘的草稿；最近尚未落盘的输入可能无法恢复。",
+                logged ? "故障日志仅保存在本机（不含正文或查找词）：\n" + diagnostics.LogPath : "本次故障日志未能写入本机目录。",
+                "确定",
+                null,
+                null);
         }
         private void Reply(object message) {
             if (!initialized || IsDisposed || pageFailed) return;
@@ -840,7 +861,7 @@ namespace Inklet {
                     return saved;
                 } finally { working = false; }
             }
-            if (command == "importImage") { workspace.EnsureWritable(documentId); return workspace.Store(documentId).ImportImage(StringValue(args, "data"), StringValue(args, "mime")); }
+            if (command == "importImage") { workspace.EnsureWritable(documentId); return workspace.Store(documentId).ImportImage(StringValue(args, "data"), StringValue(args, "mime"), StringValue(args, "folderMode")); }
             if (command == "readAsset") return workspace.Store(documentId).ReadImage(StringValue(args, "path"));
             if (command == "readExternal") return await Task.Run(() => workspace.Store(documentId).ReadExternal(StringValue(args, "path")));
             if (command == "acceptExternal") {
@@ -980,14 +1001,279 @@ namespace Inklet {
         }
     }
 
+    public sealed class InkletNativeDialog : Form {
+        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private readonly string dialogTitle;
+        private readonly string badgeText;
+        private readonly string mainMessage;
+        private readonly string subMessage;
+        private readonly Icon appIcon;
+        private Rectangle closeRect;
+        private bool closeHovered;
+
+        private InkletNativeDialog(string title, string badge, string message, string detail, string primaryText, string secondaryText, Action onSecondary) {
+            dialogTitle = title ?? "Inklet 墨点";
+            badgeText = badge ?? "安全提示";
+            mainMessage = message ?? "";
+            subMessage = detail ?? "";
+            Text = dialogTitle;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            ShowInTaskbar = true;
+            TopMost = true;
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(247, 251, 248);
+            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            ClientSize = new Size(476, String.IsNullOrEmpty(subMessage) ? 236 : 278);
+
+            try {
+                Icon extracted = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (extracted != null) {
+                    Icon = extracted;
+                    appIcon = new Icon(extracted, new Size(24, 24));
+                }
+            } catch { }
+
+            int footerTop = ClientSize.Height - 58;
+            var primaryBtn = CreateStyledButton(primaryText ?? "确定", true);
+            primaryBtn.Location = new Point(ClientSize.Width - 22 - primaryBtn.Width, footerTop + 12);
+            primaryBtn.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(primaryBtn);
+            AcceptButton = primaryBtn;
+
+            if (!String.IsNullOrEmpty(secondaryText)) {
+                var secondaryBtn = CreateStyledButton(secondaryText, false);
+                secondaryBtn.Location = new Point(primaryBtn.Left - 10 - secondaryBtn.Width, footerTop + 12);
+                secondaryBtn.Click += (s, e) => {
+                    try { if (onSecondary != null) onSecondary(); } catch { }
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                };
+                Controls.Add(secondaryBtn);
+                CancelButton = secondaryBtn;
+            }
+
+            closeRect = new Rectangle(ClientSize.Width - 42, 13, 28, 28);
+            KeyPreview = true;
+            KeyDown += (s, e) => {
+                if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
+            };
+        }
+
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            try {
+                int preference = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(Handle, 33, ref preference, sizeof(int));
+            } catch { }
+            UpdateRoundedRegion();
+        }
+
+        protected override void OnResize(EventArgs e) {
+            base.OnResize(e);
+            UpdateRoundedRegion();
+        }
+
+        private void UpdateRoundedRegion() {
+            if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+            using (GraphicsPath path = CreateRoundRect(new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), 14)) {
+                Region = new Region(path);
+            }
+        }
+
+        private static Button CreateStyledButton(string label, bool primary) {
+            var btn = new Button {
+                Text = label,
+                AutoSize = false,
+                Size = new Size(Math.Max(92, TextRenderer.MeasureText(label, new Font("Microsoft YaHei UI", 9.25f, primary ? FontStyle.Bold : FontStyle.Regular)).Width + 28), 34),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Font = new Font("Microsoft YaHei UI", 9.25f, primary ? FontStyle.Bold : FontStyle.Regular),
+                BackColor = primary ? Color.FromArgb(46, 112, 89) : Color.FromArgb(255, 255, 255),
+                ForeColor = primary ? Color.White : Color.FromArgb(58, 86, 70),
+                UseVisualStyleBackColor = false
+            };
+            btn.FlatAppearance.BorderSize = 1;
+            btn.FlatAppearance.BorderColor = primary ? Color.FromArgb(36, 92, 73) : Color.FromArgb(196, 214, 203);
+            btn.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(56, 128, 102) : Color.FromArgb(238, 245, 241);
+            btn.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(38, 96, 76) : Color.FromArgb(228, 238, 232);
+            return btn;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) {
+            base.OnMouseMove(e);
+            bool overClose = closeRect.Contains(e.Location);
+            if (overClose != closeHovered) {
+                closeHovered = overClose;
+                Cursor = overClose ? Cursors.Hand : Cursors.Default;
+                Invalidate(closeRect);
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e) {
+            base.OnMouseLeave(e);
+            if (closeHovered) {
+                closeHovered = false;
+                Cursor = Cursors.Default;
+                Invalidate(closeRect);
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e) {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left) {
+                if (closeRect.Contains(e.Location)) {
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                    return;
+                }
+                if (e.Y <= 54) {
+                    ReleaseCapture();
+                    SendMessage(Handle, 0x00A1, 0x0002, 0);
+                }
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            int headerH = 54;
+            int footerTop = h - 58;
+
+            using (var headerBrush = new LinearGradientBrush(new Rectangle(0, 0, w, headerH), Color.FromArgb(241, 248, 244), Color.FromArgb(232, 243, 237), 90f)) {
+                g.FillRectangle(headerBrush, 0, 0, w, headerH);
+            }
+            using (var footerBrush = new SolidBrush(Color.FromArgb(240, 247, 243))) {
+                g.FillRectangle(footerBrush, 0, footerTop, w, h - footerTop);
+            }
+            using (var linePen = new Pen(Color.FromArgb(212, 226, 217), 1f)) {
+                g.DrawLine(linePen, 0, headerH, w, headerH);
+                g.DrawLine(linePen, 0, footerTop, w, footerTop);
+            }
+
+            int leftX = 22;
+            if (appIcon != null) {
+                g.DrawIcon(appIcon, new Rectangle(leftX, 15, 24, 24));
+                leftX += 32;
+            } else {
+                using (var dotBrush = new SolidBrush(Color.FromArgb(46, 112, 89))) {
+                    g.FillEllipse(dotBrush, leftX, 19, 16, 16);
+                }
+                leftX += 24;
+            }
+
+            using (var titleFont = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold)) {
+                Size titleSize = TextRenderer.MeasureText(g, dialogTitle, titleFont, new Size(320, 28), TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, dialogTitle, titleFont, new Point(leftX, 17), Color.FromArgb(38, 78, 58), TextFormatFlags.NoPadding);
+                leftX += titleSize.Width + 10;
+            }
+
+            if (!String.IsNullOrEmpty(badgeText)) {
+                using (var badgeFont = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Bold)) {
+                    Size badgeSize = TextRenderer.MeasureText(g, badgeText, badgeFont, new Size(120, 20), TextFormatFlags.NoPadding);
+                    Rectangle pillRect = new Rectangle(leftX, 17, badgeSize.Width + 14, 20);
+                    using (GraphicsPath pillPath = CreateRoundRect(pillRect, 10))
+                    using (var pillFill = new SolidBrush(Color.FromArgb(220, 237, 228)))
+                    using (var pillBorder = new Pen(Color.FromArgb(174, 207, 190), 1f)) {
+                        g.FillPath(pillFill, pillPath);
+                        g.DrawPath(pillBorder, pillPath);
+                    }
+                    TextRenderer.DrawText(g, badgeText, badgeFont, new Rectangle(pillRect.X, pillRect.Y + 1, pillRect.Width, pillRect.Height), Color.FromArgb(44, 108, 84), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+            }
+
+            if (closeHovered) {
+                using (GraphicsPath closeBg = CreateRoundRect(closeRect, 6))
+                using (var hoverBrush = new SolidBrush(Color.FromArgb(220, 233, 225))) {
+                    g.FillPath(hoverBrush, closeBg);
+                }
+            }
+            using (var closePen = new Pen(Color.FromArgb(92, 118, 103), 1.6f)) {
+                int cx = closeRect.X + closeRect.Width / 2;
+                int cy = closeRect.Y + closeRect.Height / 2;
+                g.DrawLine(closePen, cx - 5, cy - 5, cx + 5, cy + 5);
+                g.DrawLine(closePen, cx + 5, cy - 5, cx - 5, cy + 5);
+            }
+
+            Rectangle bodyRect = new Rectangle(24, headerH + 18, w - 48, 66);
+            using (var bodyFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular)) {
+                TextRenderer.DrawText(g, mainMessage, bodyFont, bodyRect, Color.FromArgb(48, 71, 55), TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left);
+            }
+
+            if (!String.IsNullOrEmpty(subMessage)) {
+                Rectangle cardRect = new Rectangle(22, headerH + 88, w - 44, footerTop - (headerH + 88) - 16);
+                using (GraphicsPath cardPath = CreateRoundRect(cardRect, 9))
+                using (var cardFill = new SolidBrush(Color.FromArgb(236, 244, 239)))
+                using (var cardBorder = new Pen(Color.FromArgb(204, 222, 211), 1f)) {
+                    g.FillPath(cardFill, cardPath);
+                    g.DrawPath(cardBorder, cardPath);
+                }
+                Rectangle subTextRect = new Rectangle(cardRect.X + 14, cardRect.Y + 10, cardRect.Width - 28, cardRect.Height - 20);
+                using (var subFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular)) {
+                    TextRenderer.DrawText(g, subMessage, subFont, subTextRect, Color.FromArgb(62, 96, 77), TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                }
+            }
+
+            using (GraphicsPath borderPath = CreateRoundRect(new Rectangle(0, 0, w - 1, h - 1), 14))
+            using (var borderPen = new Pen(Color.FromArgb(174, 198, 184), 1.2f)) {
+                g.DrawPath(borderPen, borderPath);
+            }
+        }
+
+        private static GraphicsPath CreateRoundRect(Rectangle rect, int radius) {
+            int d = radius * 2;
+            GraphicsPath path = new GraphicsPath();
+            path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static DialogResult Show(IWin32Window owner, string title, string badge, string message, string detail, string primaryText, string secondaryText, Action onSecondary) {
+            try {
+                Application.EnableVisualStyles();
+            } catch { }
+            using (var dlg = new InkletNativeDialog(title, badge, message, detail, primaryText, secondaryText, onSecondary)) {
+                if (owner != null) {
+                    dlg.StartPosition = FormStartPosition.CenterParent;
+                    return dlg.ShowDialog(owner);
+                }
+                return dlg.ShowDialog();
+            }
+        }
+    }
+
     public static class Program {
         private static Mutex instanceMutex;
         private static bool instanceMutexOwned;
         [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
         public static void ReleaseSingleInstanceMutex() {
-            if (instanceMutex != null && instanceMutexOwned) {
-                try { instanceMutex.ReleaseMutex(); } catch { }
-                instanceMutexOwned = false;
+            if (instanceMutex != null) {
+                if (instanceMutexOwned) {
+                    try { instanceMutex.ReleaseMutex(); } catch { }
+                    instanceMutexOwned = false;
+                }
+                try { instanceMutex.Close(); } catch { }
+                try { instanceMutex.Dispose(); } catch { }
+                instanceMutex = null;
             }
         }
         [STAThread]
@@ -998,8 +1284,10 @@ namespace Inklet {
             string file = null;
             string port = null;
             bool repairAssociation = false;
+            bool relaunchFromUpdate = false;
             for (int index = 0; index < args.Length; index++) {
                 if (args[index] == "--repair-association") repairAssociation = true;
+                else if (args[index] == "--relaunch-from-update") relaunchFromUpdate = true;
                 else if (args[index] == "--profile" && index + 1 < args.Length) profile = Path.GetFullPath(args[++index]);
                 else if (args[index] == "--debug-port" && index + 1 < args.Length) {
                     int value;
@@ -1018,16 +1306,47 @@ namespace Inklet {
                 }
                 return;
             }
-            bool created;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            bool created = false;
             string identity = ShellIntegration.Identity(profile);
-            using (instanceMutex = new Mutex(true, "Local\\" + identity, out created)) {
+            int maxWaitMs = relaunchFromUpdate ? 5000 : 350;
+            int waitedMs = 0;
+            while (true) {
+                instanceMutex = new Mutex(true, "Local\\" + identity, out created);
+                if (created) break;
+                try {
+                    if (instanceMutex.WaitOne(120, false)) {
+                        created = true;
+                        break;
+                    }
+                } catch (AbandonedMutexException) {
+                    created = true;
+                    break;
+                } catch { }
+                waitedMs += 120;
+                if (waitedMs >= maxWaitMs) break;
+                try { instanceMutex.Close(); instanceMutex.Dispose(); } catch { }
+                instanceMutex = null;
+                Thread.Sleep(80);
+            }
+            using (instanceMutex) {
                 instanceMutexOwned = created;
                 if (!created) {
-                    if (!ShellIntegration.ForwardOpen(identity, file)) MessageBox.Show("已有 Inklet 窗口来自不同版本，或尚未就绪。为保护未保存内容，不会自动关闭或转交给其他版本。\n\n请先保存并关闭已有窗口，再打开当前版本。", "Inklet");
+                    if (!ShellIntegration.ForwardOpen(identity, file)) {
+                        DialogResult result = InkletNativeDialog.Show(
+                            null,
+                            "检测到运行中的 Inklet 窗口",
+                            "未保存草稿保护",
+                            "已有 Inklet 窗口来自不同版本，或尚未完全就绪。为保护您的未保存手稿，系统不会强制关闭已有窗口或跨版本覆盖。",
+                            "✓ 建议先在已有窗口中保存并关闭文档，再打开当前新版本。",
+                            "切换至已有窗口",
+                            "稍后处理",
+                            null);
+                        if (result == DialogResult.OK) ShellIntegration.FocusExistingWindow(identity);
+                    }
                     return;
                 }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
                 var app = new InkletApplication(profile, file, port, isDefaultProfile);
                 try { Application.Run(app); }
                 finally {

@@ -124,13 +124,16 @@ async function browserCall(command, args) {
   if (command === 'importImage') {
     if (!owner) throw new Error('文档已关闭。');
     if (!owner.directoryHandle) owner.directoryHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-    const folder = await owner.directoryHandle.getDirectoryHandle('.inklet-assets', { create: true });
+    const mode = args.folderMode || 'inklet';
+    const docStem = (owner.name || 'Untitled.md').replace(/\.(md|markdown|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'assets';
+    const dirName = mode === 'assets' ? 'assets' : mode === 'doc-assets' ? `${docStem}.assets` : '.inklet-assets';
+    const folder = await owner.directoryHandle.getDirectoryHandle(dirName, { create: true });
     const bytes = Uint8Array.from(atob(args.data), character => character.charCodeAt(0));
     const blob = new Blob([bytes], { type: args.mime });
     const name = (await digest(args.data)).slice(0, 20) + '.' + (args.mime === 'image/jpeg' ? 'jpg' : args.mime.split('/')[1]);
     const handle = await folder.getFileHandle(name, { create: true });
     await writeFile(handle, blob);
-    const path = '.inklet-assets/' + name;
+    const path = dirName + '/' + name;
     assets.set(documentId + ':' + path, URL.createObjectURL(blob));
     return { path, name: args.name };
   }

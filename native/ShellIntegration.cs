@@ -27,10 +27,28 @@ namespace Inklet {
         private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr sender, ref CopyData data, uint flags, uint timeout, out IntPtr result);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint processId);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
         [DllImport("shell32.dll")] private static extern void SHChangeNotify(uint eventId, uint flags, IntPtr first, IntPtr second);
 
         public static string Identity(string profile) { return "Inklet-" + FileStore.TextHash(Path.GetFullPath(profile)).Substring(0, 16); }
+
+        public static bool FocusExistingWindow(string identity) {
+            IntPtr target = IntPtr.Zero;
+            EnumWindows((window, argument) => {
+                if (GetProp(window, identity) == IntPtr.Zero) return true;
+                target = window;
+                return false;
+            }, IntPtr.Zero);
+            if (target == IntPtr.Zero) return false;
+            uint processId;
+            GetWindowThreadProcessId(target, out processId);
+            AllowSetForegroundWindow(processId);
+            if (IsIconic(target)) ShowWindow(target, 9);
+            SetForegroundWindow(target);
+            return true;
+        }
 
         public static bool CanForwardVersion(string running, string requested) {
             Version first, second;

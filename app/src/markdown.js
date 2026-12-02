@@ -112,6 +112,22 @@ export const schema = new Schema({
 });
 
 const tokenizer = new MarkdownIt({ html: false, breaks: false, linkify: false });
+const baseScanDelims = tokenizer.inline.State.prototype.scanDelims;
+tokenizer.inline.State.prototype.scanDelims = function (start, canSplitWord) {
+  const res = baseScanDelims.call(this, start, canSplitWord);
+  if (res.can_open && res.can_close) return res;
+  const max = this.posMax;
+  const marker = this.src.charCodeAt(start);
+  let pos = start;
+  while (pos < max && this.src.charCodeAt(pos) === marker) pos++;
+  const lastChar = start > 0 ? this.src.charCodeAt(start - 1) : 32;
+  const nextChar = pos < max ? this.src.charCodeAt(pos) : 32;
+  const isInlineDelim = code => code === 42 || code === 95 || code === 126 || code === 96; // *, _, ~, `
+  const isCjkOrPunct = code => code >= 0x2e80;
+  if (!res.can_open && isInlineDelim(nextChar) && isCjkOrPunct(lastChar)) res.can_open = true;
+  if (!res.can_close && isInlineDelim(lastChar) && isCjkOrPunct(nextChar)) res.can_close = true;
+  return res;
+};
 const imageRules = new MarkdownIt().inline.ruler;
 imageRules.enableOnly(['image']);
 const [imageRule] = imageRules.getRules('');
@@ -125,6 +141,7 @@ const referenceRules = new MarkdownIt().block.ruler;
 referenceRules.enableOnly(['reference']);
 const [referenceRule] = referenceRules.getRules('');
 tokenizer.block.ruler.at('reference', (state, start, end, silent) => {
+  if (state.src.startsWith('[^', state.bMarks[start] + state.tShift[start])) return false;
   const validate = state.md.validateLink;
   state.md.validateLink = value => /^file:\/\/\//i.test(value) || /^[a-z]:(?:[\\/]|%5c|%2f)/i.test(value) || validate(value);
   try { return referenceRule(state, start, end, silent); }
@@ -345,6 +362,13 @@ export const serializer = new MarkdownSerializer({
   ...defaultMarkdownSerializer.marks,
   strike: { open: '~~', close: '~~', mixable: true, expelEnclosingWhitespace: true },
 });
+const rawMarkdownSerialize = serializer.serialize.bind(serializer);
+serializer.serialize = (content, options) => rawMarkdownSerialize(content, options)
+  .replace(/^(\s*(?:>\s*)+)\\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\\\]/gim, '$1[!$2]')
+  .replace(/^(\s*(?:[-*+]|\d+\.)\s+)\\\[([ xX])\\\](\s|$)/gm, '$1[$2]$3')
+  .replace(/\\\[\^([^\]\n]+)\\\]/g, '[^$1]')
+  .replace(/\\\^([^\^\s~][^\^\n]*?)\\\^/g, '^$1^')
+  .replace(/\\~([^~\s][^~\n]*?)\\~/g, '~$1~');
 
 function lineOffsets(source) {
   const offsets = [0];
@@ -485,7 +509,18 @@ export function prosePosition(parsed, position) {
   const atom = parsed.atoms?.find(item => position >= item.from && position <= item.to);
   if (atom) return position <= atom.from ? atom.position : atom.end;
   const block = parsed.ranges.findLast(item => position >= item.from && position <= item.to);
-  if (block) return Math.min(block.position + 1, parsed.doc.content.size);
+  if (block) {
+    const prevRun = parsed.runs.findLast(item => item.position >= block.position && item.position <= block.end && item.to <= position);
+    const nextRun = parsed.runs.find(item => item.position >= block.position && item.position <= block.end && item.from >= position);
+    if (prevRun && nextRun) {
+      return (position - prevRun.to <= nextRun.from - position)
+        ? prevRun.position + prevRun.text.length
+        : nextRun.position;
+    }
+    if (nextRun) return nextRun.position;
+    if (prevRun) return prevRun.position + prevRun.text.length;
+    return Math.min(block.position + 1, parsed.doc.content.size);
+  }
   return Math.max(0, parsed.doc.content.size - 1);
 }
 
@@ -500,6 +535,7 @@ export function atomRangeAt(parsed, from, to = from) {
 }
 
 export function plainTextChange(parsed, transaction) {
+  if (!parsed?.doc || parsed.doc.content.size !== transaction.before.content.size) return null;
   if (transaction.steps.length !== 1) return null;
   const step = transaction.steps[0];
   if (parsed.ranges.some(range => (range.node.type.name === 'html_block' || range.node.type.name === 'table' && range.node.attrs.format === 'html') && step.from >= range.position && step.to <= range.end)) return null;
@@ -598,4 +634,223 @@ export function imageInsertion(source, from, to, attributes) {
     imageIndex++;
   });
   return { change, cursor };
+}
+
+export const CALLOUT_TYPES = {
+  note: { type: 'note', label: '备注', badge: 'NOTE' },
+  tip: { type: 'tip', label: '提示', badge: 'TIP' },
+  important: { type: 'important', label: '重要', badge: 'IMPORTANT' },
+  warning: { type: 'warning', label: '注意', badge: 'WARNING' },
+  caution: { type: 'caution', label: '警告', badge: 'CAUTION' },
+};
+
+export function inspectCalloutNode(node, position = 0) {
+  if (!node || node.type.name !== 'blockquote') return null;
+  const firstChild = node.firstChild;
+  if (!firstChild || firstChild.type.name !== 'paragraph' || firstChild.childCount === 0) return null;
+  const firstInline = firstChild.firstChild;
+  if (!firstInline || !firstInline.isText) return null;
+  let lineText = '';
+  let lineEndOffset = 0;
+  let hasHardBreak = false;
+  let breakNodeSize = 0;
+  for (let i = 0; i < firstChild.childCount; i++) {
+    const child = firstChild.child(i);
+    if (child.type.name === 'hard_break') {
+      hasHardBreak = true;
+      breakNodeSize = child.nodeSize;
+      break;
+    }
+    lineText += child.textContent;
+    lineEndOffset += child.nodeSize;
+  }
+  const match = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\r\n]*))?$/i.exec(lineText);
+  if (!match) return null;
+  const rawType = match[1].toLowerCase();
+  const meta = CALLOUT_TYPES[rawType];
+  if (!meta) return null;
+  const trailingText = (match[2] || '').trim();
+  const hasSeparateBody = hasHardBreak || node.childCount > 1;
+  const textStart = position + 2;
+  if (hasSeparateBody) {
+    return {
+      type: meta.type,
+      label: meta.label,
+      badge: meta.badge,
+      title: trailingText || meta.label,
+      customTitle: Boolean(trailingText),
+      hasSeparateBody: true,
+      headerPos: textStart,
+      markerFrom: textStart,
+      markerTo: textStart + lineEndOffset + breakNodeSize,
+    };
+  }
+  const prefixMatch = /^\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*/i.exec(firstInline.text);
+  const prefixLen = prefixMatch ? prefixMatch[0].length : match[0].length;
+  return {
+    type: meta.type,
+    label: meta.label,
+    badge: meta.badge,
+    title: meta.label,
+    customTitle: false,
+    hasSeparateBody: false,
+    headerPos: textStart,
+    markerFrom: textStart,
+    markerTo: textStart + prefixLen,
+  };
+}
+
+export function inspectTaskItemNode(node, position = 0) {
+  if (!node || node.type.name !== 'list_item') return null;
+  const firstChild = node.firstChild;
+  if (!firstChild || firstChild.type.name !== 'paragraph' || firstChild.childCount === 0) return null;
+  const firstInline = firstChild.firstChild;
+  if (!firstInline || !firstInline.isText) return null;
+  const match = /^(\[([ xX])\])([ \t]+|$)/.exec(firstInline.text);
+  if (!match) return null;
+  const checked = match[2].toLowerCase() === 'x';
+  const textStart = position + 2;
+  return {
+    checked,
+    bracketFrom: textStart,
+    charPos: textStart + 1,
+    bracketTo: textStart + 3,
+    markerTo: textStart + match[0].length,
+  };
+}
+
+export function parseImageLayout(title) {
+  const raw = String(title ?? '');
+  const match = /(?:^|\s+)#w=(50|75|80|100)(?:&align=(left|center|right))?\s*$/i.exec(raw)
+    || /(?:^|\s+)#align=(left|center|right)(?:&w=(50|75|80|100))?\s*$/i.exec(raw);
+  if (!match) {
+    return { width: 80, align: 'center', cleanTitle: raw.trim(), customized: false };
+  }
+  const isWidthFirst = /^#w=/i.test(match[0].trim());
+  const width = Number(isWidthFirst ? match[1] : (match[2] || 80));
+  const align = String((isWidthFirst ? match[2] : match[1]) || 'center').toLowerCase();
+  const cleanTitle = raw.slice(0, match.index).trim();
+  return {
+    width: [50, 75, 80, 100].includes(width) ? width : 80,
+    align: ['left', 'center', 'right'].includes(align) ? align : 'center',
+    cleanTitle,
+    customized: true,
+  };
+}
+
+export function formatImageLayout(title, patch = {}) {
+  const current = parseImageLayout(title);
+  const width = patch.width !== undefined ? Number(patch.width) : current.width;
+  const align = patch.align !== undefined ? String(patch.align).toLowerCase() : current.align;
+  const normalizedWidth = [50, 75, 80, 100].includes(width) ? width : 80;
+  const normalizedAlign = ['left', 'center', 'right'].includes(align) ? align : 'center';
+  if (normalizedWidth === 80 && normalizedAlign === 'center') {
+    return current.cleanTitle || null;
+  }
+  const suffix = `#w=${normalizedWidth}&align=${normalizedAlign}`;
+  return current.cleanTitle ? `${current.cleanTitle} ${suffix}` : suffix;
+}
+
+export function inspectInlineSemanticSpans(doc) {
+  const definitions = new Map();
+  const references = [];
+  const marks = [];
+  if (!doc) return { definitions, references, marks };
+
+  doc.descendants((node, pos, parent) => {
+    if (node.type.name === 'paragraph' && node.childCount > 0) {
+      const firstInline = node.firstChild;
+      if (firstInline?.isText && !firstInline.marks.some(m => m.type.name === 'code')) {
+        const defMatch = /^\[\^([^\]\n]+)\]:([ \t]*)/.exec(firstInline.text);
+        if (defMatch) {
+          const id = defMatch[1].trim();
+          const markerFrom = pos + 1;
+          const markerTo = markerFrom + defMatch[0].length;
+          const contentText = node.textContent.slice(defMatch[0].length).trim();
+          definitions.set(id, {
+            id,
+            contentText,
+            blockPos: pos,
+            blockEnd: pos + node.nodeSize,
+            markerFrom,
+            markerTo,
+          });
+        }
+      }
+      return true;
+    }
+    if (node.type.name === 'code_block' || node.type.name === 'mermaid' || node.type.name === 'math_block' || node.type.name === 'front_matter') {
+      return false;
+    }
+    if (!node.isText) return true;
+    if (parent?.type.name === 'code_block' || node.marks.some(m => m.type.name === 'code')) return false;
+
+    const text = node.text;
+    const refRanges = [];
+    const refRegex = /\[\^([^\]\n]+)\](?!:)/g;
+    let match;
+    while ((match = refRegex.exec(text)) !== null) {
+      const from = pos + match.index;
+      const to = from + match[0].length;
+      const id = match[1].trim();
+      refRanges.push([from, to]);
+      references.push({ id, from, to });
+    }
+
+    const overlapsRef = (start, end) => refRanges.some(([rFrom, rTo]) => start < rTo && end > rFrom);
+
+    const markRegex = /==([^=\n]+)==/g;
+    while ((match = markRegex.exec(text)) !== null) {
+      const openFrom = pos + match.index;
+      const closeTo = openFrom + match[0].length;
+      if (overlapsRef(openFrom, closeTo)) continue;
+      marks.push({
+        kind: 'mark',
+        openFrom,
+        openTo: openFrom + 2,
+        contentFrom: openFrom + 2,
+        contentTo: closeTo - 2,
+        closeFrom: closeTo - 2,
+        closeTo,
+        text: match[1],
+      });
+    }
+
+    const supRegex = /(?<!\[\^)\^([^\^\s~][^\^\n]*?)\^/g;
+    while ((match = supRegex.exec(text)) !== null) {
+      const openFrom = pos + match.index;
+      const closeTo = openFrom + match[0].length;
+      if (overlapsRef(openFrom, closeTo)) continue;
+      marks.push({
+        kind: 'sup',
+        openFrom,
+        openTo: openFrom + 1,
+        contentFrom: openFrom + 1,
+        contentTo: closeTo - 1,
+        closeFrom: closeTo - 1,
+        closeTo,
+        text: match[1],
+      });
+    }
+
+    const subRegex = /(?<!~)~([^~\s][^~\n]*?)~(?!~)/g;
+    while ((match = subRegex.exec(text)) !== null) {
+      const openFrom = pos + match.index;
+      const closeTo = openFrom + match[0].length;
+      if (overlapsRef(openFrom, closeTo)) continue;
+      marks.push({
+        kind: 'sub',
+        openFrom,
+        openTo: openFrom + 1,
+        contentFrom: openFrom + 1,
+        contentTo: closeTo - 1,
+        closeFrom: closeTo - 1,
+        closeTo,
+        text: match[1],
+      });
+    }
+    return true;
+  });
+
+  return { definitions, references, marks };
 }

@@ -204,7 +204,7 @@ namespace Inklet {
             return Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(RawSourceDirectory, path));
         }
 
-        public object ImportImage(string base64, string mime) {
+        public object ImportImage(string base64, string mime, string folderMode = null) {
             if (base64.Length > 36 * 1024 * 1024) throw new IOException("图片不能超过 25 MB。");
             var extensions = new Dictionary<string, string> { { "image/png", ".png" }, { "image/jpeg", ".jpg" }, { "image/webp", ".webp" }, { "image/gif", ".gif" }, { "image/bmp", ".bmp" } };
             if (!extensions.ContainsKey(mime)) throw new IOException("不支持的图片格式。");
@@ -216,7 +216,16 @@ namespace Inklet {
                 mime == "image/bmp" ? bytes[0] == 66 && bytes[1] == 77 :
                 Encoding.ASCII.GetString(bytes, 0, 4) == "RIFF" && Encoding.ASCII.GetString(bytes, 8, 4) == "WEBP";
             if (!valid) throw new IOException("图片内容与格式不一致。");
-            string relative = ".inklet-assets/" + Hash(bytes).Substring(0, 24) + extensions[mime];
+            string folder = ".inklet-assets";
+            if (String.Equals(folderMode, "assets", StringComparison.OrdinalIgnoreCase)) {
+                folder = "assets";
+            } else if (String.Equals(folderMode, "doc-assets", StringComparison.OrdinalIgnoreCase)) {
+                string baseName = String.IsNullOrEmpty(CurrentPath) ? "assets" : Path.GetFileNameWithoutExtension(CurrentPath);
+                char[] invalid = Path.GetInvalidFileNameChars();
+                string safeName = new string((baseName ?? "assets").Where(ch => !invalid.Contains(ch)).ToArray()).Trim();
+                folder = String.IsNullOrEmpty(safeName) ? "assets" : (safeName + ".assets");
+            }
+            string relative = folder + "/" + Hash(bytes).Substring(0, 24) + extensions[mime];
             string destination = ResolveAsset(SourceDirectory, relative);
             if (!File.Exists(destination)) AtomicWrite(destination, bytes);
             return new { path = relative };

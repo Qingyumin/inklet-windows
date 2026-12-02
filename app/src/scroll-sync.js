@@ -278,7 +278,7 @@ export class ScrollSynchronizer {
     this.document = this.rich.parsed.source;
     if (!this.anchor) return;
     let changed = false;
-    if (!recapture) changed = this.apply(this.owner, this.anchor) || changed;
+    if (!recapture && getComputedStyle(this.container(this.owner)).overflowAnchor !== 'none') changed = this.apply(this.owner, this.anchor) || changed;
     if (this.enabled()) changed = this.apply(this.owner === 'source' ? 'rich' : 'source', this.anchor) || changed;
     if (changed && this.adjustments++ < 3) this.schedule();
   }

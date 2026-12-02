@@ -569,3 +569,128 @@ test('non-persisted colwidth changes on Markdown tables do not dirty source or e
   assert.equal(richChange(source, parsed.doc, colResized.doc, parsed.ranges), null);
   assert.equal(colResized.doc.content.size, parsed.doc.content.size);
 });
+
+test('GitHub-style Callout blockquotes and Task List items parse, toggle, and serialize without escaping markers', async () => {
+  const { inspectCalloutNode, inspectTaskItemNode } = await import('../src/markdown.js');
+  const source = [
+    '> [!NOTE]',
+    '> 蓝色备注内容，支持 **加粗**。',
+    '',
+    '> [!TIP] 性能小贴士',
+    '> 多行建议内容。',
+    '',
+    '> [!CAUTION] 单行高危提醒',
+    '',
+    '- [ ] 待办任务一',
+    '- [x] 已完成任务二',
+    '',
+  ].join('\n');
+  const parsed = parseDocument(source);
+  const callouts = [];
+  const tasks = [];
+  parsed.doc.descendants((node, pos) => {
+    if (node.type.name === 'blockquote') {
+      const c = inspectCalloutNode(node, pos);
+      if (c) callouts.push(c);
+    }
+    if (node.type.name === 'list_item') {
+      const t = inspectTaskItemNode(node, pos);
+      if (t) tasks.push(t);
+    }
+  });
+  assert.equal(callouts.length, 3);
+  assert.deepEqual(callouts.map(c => ({ type: c.type, title: c.title, customTitle: c.customTitle, hasSeparateBody: c.hasSeparateBody })), [
+    { type: 'note', title: '备注', customTitle: false, hasSeparateBody: true },
+    { type: 'tip', title: '性能小贴士', customTitle: true, hasSeparateBody: true },
+    { type: 'caution', title: '警告', customTitle: false, hasSeparateBody: false },
+  ]);
+  assert.equal(tasks.length, 2);
+  assert.equal(tasks[0].checked, false);
+  assert.equal(tasks[1].checked, true);
+
+  // Toggling task[0] via plainTextChange replaces only ' ' with 'x' in source
+  const state = EditorState.create({ doc: parsed.doc });
+  const toggleTr = state.tr.insertText('x', tasks[0].charPos, tasks[0].charPos + 1);
+  const change = plainTextChange(parsed, toggleTr);
+  assert.ok(change);
+  const updatedSource = replaceText(source, change);
+  assert.ok(updatedSource.includes('- [x] 待办任务一'));
+
+  // Serializing Callouts and Task Lists preserves unescaped [!TYPE] and [ ] / [x]
+  const serialized = serializer.serialize(parsed.doc);
+  assert.ok(serialized.includes('> [!NOTE]'));
+  assert.ok(serialized.includes('> [!TIP] 性能小贴士'));
+  assert.ok(serialized.includes('> [!CAUTION] 单行高危提醒'));
+  assert.ok(!serialized.includes('\\[!'));
+  assert.ok(!serialized.includes('\\[ \\]'));
+  assert.ok(!serialized.includes('\\[x\\]'));
+});
+
+test('image layout metadata parses, formats, and round-trips via richChange without breaking clean paths', async () => {
+  const { parseImageLayout, formatImageLayout } = await import('../src/markdown.js');
+  assert.deepEqual(parseImageLayout(null), { width: 80, align: 'center', cleanTitle: '', customized: false });
+  assert.deepEqual(parseImageLayout('架构全景图'), { width: 80, align: 'center', cleanTitle: '架构全景图', customized: false });
+  assert.deepEqual(parseImageLayout('#w=50&align=left'), { width: 50, align: 'left', cleanTitle: '', customized: true });
+  assert.deepEqual(parseImageLayout('架构全景图 #w=100&align=right'), { width: 100, align: 'right', cleanTitle: '架构全景图', customized: true });
+
+  assert.equal(formatImageLayout(null, { width: 80, align: 'center' }), null);
+  assert.equal(formatImageLayout('架构全景图', { width: 80, align: 'center' }), '架构全景图');
+  assert.equal(formatImageLayout(null, { width: 50, align: 'left' }), '#w=50&align=left');
+  assert.equal(formatImageLayout('#w=50&align=left', { width: 100 }), '#w=100&align=left');
+  assert.equal(formatImageLayout('#w=50&align=center', { width: 80 }), null);
+
+  const source = '# 图表排版\n\n![流程图](assets/flow.png)\n\n尾段说明。\n';
+  const parsed = parseDocument(source);
+  let imagePos = null;
+  let imageNode = null;
+  parsed.doc.descendants((node, pos) => {
+    if (node.type.name === 'image') { imagePos = pos; imageNode = node; }
+  });
+  assert.ok(imageNode);
+  const nextTitle = formatImageLayout(imageNode.attrs.title, { width: 50, align: 'right' });
+  const tr = EditorState.create({ doc: parsed.doc }).tr.setNodeMarkup(imagePos, null, { ...imageNode.attrs, title: nextTitle });
+  const change = richChange(source, parsed.doc, tr.doc, parsed.ranges);
+  const updated = replaceText(source, change);
+  assert.ok(updated.includes('![流程图](assets/flow.png "#w=50&align=right")'));
+});
+
+test('inline semantic spans (footnotes, ==highlight==, ^sup^, ~sub~) parse with zero offset drift and round-trip cleanly', async () => {
+  const { inspectInlineSemanticSpans } = await import('../src/markdown.js');
+  const source = [
+    '# 交叉引用与行内语义',
+    '',
+    '化学式 H~2~O 与质能方程 E=mc^2^ 包含 ==关键反应机理== 以及 ~~作废旧公式~~ 的文献引用[^1]与补充说明[^arch]。',
+    '',
+    '`代码内 ==不解析== ^2^ ~2~ [^1]`',
+    '',
+    '[^1]: 第一条权威文献出处说明。',
+    '',
+    '[^arch]: 架构演进补充脚注。',
+    '',
+  ].join('\n');
+  const parsed = parseDocument(source);
+  const spans = inspectInlineSemanticSpans(parsed.doc);
+  assert.equal(spans.definitions.size, 2);
+  assert.equal(spans.definitions.get('1')?.contentText, '第一条权威文献出处说明。');
+  assert.equal(spans.definitions.get('arch')?.contentText, '架构演进补充脚注。');
+  assert.deepEqual(spans.references.map(r => r.id), ['1', 'arch']);
+  assert.deepEqual(spans.marks.map(m => ({ kind: m.kind, text: m.text })), [
+    { kind: 'mark', text: '关键反应机理' },
+    { kind: 'sup', text: '2' },
+    { kind: 'sub', text: '2' },
+  ]);
+
+  // Verify zero offset drift for prosePosition <-> sourcePosition after all inline semantic tokens
+  const targetWord = '文献引用';
+  const srcOffset = source.indexOf(targetWord);
+  const pmPos = prosePosition(parsed, srcOffset);
+  assert.equal(sourcePosition(parsed, pmPos), srcOffset);
+
+  // Verify serializer does not backslash-escape [^1], ^2^, ~2~, or ==...==
+  const serialized = serializer.serialize(parsed.doc);
+  assert.ok(serialized.includes('H~2~O'));
+  assert.ok(serialized.includes('E=mc^2^'));
+  assert.ok(serialized.includes('==关键反应机理=='));
+  assert.ok(serialized.includes('[^1]'));
+  assert.ok(serialized.includes('[^1]: 第一条权威文献出处说明。'));
+});

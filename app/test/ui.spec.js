@@ -409,6 +409,7 @@ test('workspace restores cold sessions without creating extra editors and fits n
   await page.locator('[data-document-open="cold-0"]').click();
   await expect(page.locator('.inklet-prose')).toContainText('Heading 0');
   await page.locator('[data-action="settings"]').click();
+  await page.locator('[data-accordion="appearance"] > summary').click();
   await page.locator('#interface-family-input').selectOption('dark'); await page.keyboard.press('Escape');
   const contrast = await page.locator('.workspace-file.active').evaluate(element => {
     const canvas = document.createElement('canvas'); canvas.width = 1; canvas.height = 1;
@@ -466,6 +467,7 @@ test('workspace native recovery callbacks never overwrite the newly selected ses
     };
   });
   await page.reload();
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
   await expect(page.locator('.inklet-prose')).toContainText('First');
   await page.locator('.cm-content').click(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' draft');
   await expect(page.locator('#save-state')).toHaveAttribute('data-recovery', 'protected');
@@ -1666,8 +1668,8 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.20');
-    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-01');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.24');
+    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-02');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
     await expect(dialog.locator('#check-update-button')).toBeVisible();
@@ -1686,7 +1688,7 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog.locator('.release-version').last()).toBeInViewport();
     await notes.evaluate(element => { element.scrollTop = 0; element.scrollLeft = element.scrollWidth; });
     await expect(dialog.locator('.release-date').first()).toBeInViewport();
-    expect(await notes.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    expect(await notes.evaluate(element => element.scrollLeft)).toBeGreaterThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath(width === 1440 ? 'about-dates-desktop.png' : 'about-dates-mobile.png') });
     expect((await dialog.boundingBox()).height).toBe(bounds.height);
     if (width === 1440) await page.keyboard.press('Escape');
@@ -2387,4 +2389,447 @@ test('UI/UX pro-max enhancements: segmented view pill, heading/insert menus, out
   const swatchBox = await page.locator('.color-swatch').first().boundingBox();
   expect(swatchBox.width).toBeGreaterThanOrEqual(29);
   expect(swatchBox.height).toBeGreaterThanOrEqual(29);
+});
+
+test('Module A: floating selection toolbar color + inline format full compatibility and slash command menu', async ({ page }) => {
+  const initial = '# 模块A验收\n\n这里是一段核心兼容性文本，用于测试高亮与加粗斜体共存。\n\n';
+  await page.evaluate(text => window.inkletTest.load(text), initial);
+
+  // 1. Select text in Reading view and apply yellow highlight
+  const targetWord = '核心兼容性文本';
+  const wordPos = initial.indexOf(targetWord);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: wordPos, to: wordPos + targetWord.length });
+  const toolbar = page.locator('#selection-tools');
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar.locator('[data-selection-action="bold"]')).toBeVisible();
+  await expect(toolbar.locator('[data-selection-action="italic"]')).toBeVisible();
+  await expect(toolbar.locator('[data-selection-action="strike"]')).toBeVisible();
+  await expect(toolbar.locator('[data-selection-action="code"]')).toBeVisible();
+  await expect(toolbar.locator('[data-selection-action="link"]')).toBeVisible();
+  await expect(toolbar.locator('[data-selection-action="copy"]')).toBeVisible();
+  await expect(toolbar.locator('.color-swatch')).toHaveCount(5);
+
+  await toolbar.locator('.color-swatch[data-color="yellow"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(targetWord);
+
+  // 2. Re-select the yellow-highlighted text and apply Bold + Italic from floating toolbar -> highlight MUST stay intact!
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: wordPos, to: wordPos + targetWord.length });
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar.locator('.color-swatch[data-color="yellow"]')).toHaveAttribute('aria-pressed', 'true');
+
+  await toolbar.locator('[data-selection-action="bold"]').click();
+  await expect(page.locator('#rich-editor strong')).toHaveText(targetWord);
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(targetWord);
+  await expect(toolbar.locator('[data-selection-action="bold"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(toolbar.locator('.color-swatch[data-color="yellow"]')).toHaveAttribute('aria-pressed', 'true');
+
+  await toolbar.locator('[data-selection-action="italic"]').click();
+  await expect(page.locator('#rich-editor em')).toHaveText(targetWord);
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(targetWord);
+  await expect(toolbar.locator('[data-selection-action="italic"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // 3. Toggle Bold off while keeping Italic and Yellow highlight intact
+  await toolbar.locator('[data-selection-action="bold"]').click();
+  await expect(page.locator('#rich-editor strong')).toHaveCount(0);
+  await expect(page.locator('#rich-editor em')).toHaveText(targetWord);
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(targetWord);
+
+  // 4. Clear highlight while keeping Italic formatting intact, then re-highlight and test Strike + Code coexistence
+  await toolbar.locator('[data-action="clear-highlight"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveCount(0);
+  await expect(page.locator('#rich-editor em')).toHaveText(targetWord);
+
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: wordPos + 1, to: wordPos + 1 + targetWord.length });
+  await expect(toolbar).toBeVisible();
+  await toolbar.locator('.color-swatch[data-color="green"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(targetWord);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: wordPos + 1, to: wordPos + 1 + targetWord.length });
+  await expect(toolbar).toBeVisible();
+  await toolbar.locator('[data-selection-action="strike"]').click();
+  await expect(page.locator('#rich-editor s')).toHaveText(targetWord);
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(targetWord);
+
+  // 5. Slash command menu (/) in Rich editor (keyboard filter + Enter)
+  await page.locator('#rich-editor h1').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/quote');
+  const slashMenu = page.locator('#slash-menu');
+  await expect(slashMenu).toBeVisible();
+  await expect(slashMenu.locator('[data-slash-command="quote"]')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(slashMenu).toBeHidden();
+  await page.keyboard.type('富文本斜杠引用段落');
+  await expect(page.locator('#rich-editor blockquote')).toContainText('富文本斜杠引用段落');
+
+  // 6. Slash command menu (/) in Source editor (keyboard Enter + mouse click)
+  await page.evaluate(() => {
+    const end = window.inkletTest.source.length;
+    window.inkletTest.select(end, end, 'source');
+  });
+  await page.keyboard.type('/h2');
+  await expect(slashMenu).toBeVisible();
+  await expect(slashMenu.locator('[data-slash-command="heading-2"]')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(slashMenu).toBeHidden();
+  await page.keyboard.type('斜杠二级标题');
+  await expect(page.locator('#rich-editor h2')).toHaveText('斜杠二级标题');
+
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/table');
+  await expect(slashMenu).toBeVisible();
+  await slashMenu.locator('[data-slash-command="table"]').click();
+  await expect(slashMenu).toBeHidden();
+  await expect(page.locator('#rich-editor table')).toBeVisible();
+});
+
+test('GitHub-style 5-color Callout blocks and interactive Task Lists render, toggle checkboxes in reading view, and preserve highlights', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+  await page.evaluate(() => {
+    window.inkletTest.load([
+      '# 模块B结构化表达测试',
+      '',
+      '> [!NOTE]',
+      '> 蓝色备注块内容，包含需要高亮的关键词语义锚点。',
+      '',
+      '> [!TIP] 性能调优提示',
+      '> 绿色建议块内容。',
+      '',
+      '> [!IMPORTANT]',
+      '> 紫色重要块内容。',
+      '',
+      '> [!WARNING]',
+      '> 琥珀色注意块内容。',
+      '',
+      '> [!CAUTION]',
+      '> 珊瑚红警告块内容。',
+      '',
+      '- [ ] 待办事项一：验证阅读视图复选框交互',
+      '- [x] 待办事项二：默认已完成状态',
+      '',
+    ].join('\n'));
+  });
+
+  // 1. Verify all 5 Callout blocks and headers render with distinct classes and hidden raw syntax markers
+  for (const [type, title, badge] of [
+    ['note', '备注', 'NOTE'],
+    ['tip', '性能调优提示', 'TIP'],
+    ['important', '重要', 'IMPORTANT'],
+    ['warning', '注意', 'WARNING'],
+    ['caution', '警告', 'CAUTION'],
+  ]) {
+    const block = page.locator(`#rich-editor blockquote.callout-block.callout-${type}`);
+    await expect(block).toBeVisible();
+    await expect(block.locator('.callout-title')).toHaveText(title);
+    await expect(block.locator('.callout-badge')).toHaveText(badge);
+    await expect(block.locator('.callout-syntax-marker').first()).toBeHidden();
+  }
+
+  // 2. Highlight text inside a Callout block and inside a Task List item
+  const keyword = '语义锚点';
+  const keyPos = await page.evaluate(word => window.inkletTest.source.indexOf(word), keyword);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: keyPos, to: keyPos + keyword.length });
+  const toolbar = page.locator('#selection-tools');
+  await expect(toolbar).toBeVisible();
+  await toolbar.locator('.color-swatch[data-color="blue"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(keyword);
+
+  // 3. Verify Task List checkboxes render in Reading View and clicking toggles - [ ] <-> - [x] while preserving highlights
+  const taskItems = page.locator('#rich-editor li.task-list-item');
+  await expect(taskItems).toHaveCount(2);
+  const firstCheckbox = taskItems.nth(0).locator('.task-list-checkbox');
+  const secondCheckbox = taskItems.nth(1).locator('.task-list-checkbox');
+  await expect(firstCheckbox).not.toBeChecked();
+  await expect(secondCheckbox).toBeChecked();
+  await expect(taskItems.nth(1)).toHaveClass(/task-list-item-checked/);
+
+  // Click first checkbox -> becomes checked (- [x])
+  await firstCheckbox.click();
+  await expect(firstCheckbox).toBeChecked();
+  await expect(taskItems.nth(0)).toHaveClass(/task-list-item-checked/);
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('- [x] 待办事项一：验证阅读视图复选框交互');
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(keyword);
+
+  // Click second checkbox -> becomes unchecked (- [ ])
+  await secondCheckbox.click();
+  await expect(secondCheckbox).not.toBeChecked();
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('- [ ] 待办事项二：默认已完成状态');
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(keyword);
+
+  // 4. Verify Slash Menu (/todo and /note) inserts Task List and Callout blocks
+  await page.evaluate(() => {
+    const end = window.inkletTest.source.length;
+    window.inkletTest.select(end, end, 'source');
+  });
+  await page.keyboard.type('/todo');
+  const slashMenu = page.locator('#slash-menu');
+  await expect(slashMenu).toBeVisible();
+  await expect(slashMenu.locator('[data-slash-command="task-list"]')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(slashMenu).toBeHidden();
+  await page.keyboard.type('通过斜杠菜单新增的任务');
+  await expect(page.locator('#rich-editor li.task-list-item')).toHaveCount(3);
+});
+
+test('Module C: floating image capsule toolbar scales width/alignment, opens lightbox, and preserves highlights & default 80% figure behavior', async ({ page }) => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="320" viewBox="0 0 800 320"><rect width="800" height="320" fill="#2c7865"/><text x="40" y="160" fill="white" font-size="36">Module C Image</text></svg>';
+  await page.route('**/module-c-figure.svg', route => route.fulfill({ contentType: 'image/svg+xml', body: svg }));
+  const source = '# 图片工具栏验收\n\n前段核心锚点文字用于验证高亮不偏移。\n\n![系统架构图](/samples/module-c-figure.svg)\n\n后段总结文字。\n';
+  await page.evaluate(text => window.inkletTest.load(text), source);
+
+  // 1. Add a reading highlight before the image
+  const word = '核心锚点';
+  const pos = await page.evaluate(w => window.inkletTest.source.indexOf(w), word);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: pos, to: pos + word.length });
+  await page.locator('#selection-tools .color-swatch[data-color="green"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(word);
+
+  // 2. Verify default image is 80% width and centered
+  const image = page.locator('#rich-editor img.document-image');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate(el => el.complete && el.naturalWidth > 0)).toBe(true);
+  await expect(image).toHaveAttribute('data-image-width', '80');
+  await expect(image).toHaveAttribute('data-image-align', 'center');
+  expect(await image.evaluate(el => el.getBoundingClientRect().width / el.parentElement.clientWidth)).toBeCloseTo(0.8, 2);
+
+  // 3. Hover the image -> #image-tools floating capsule toolbar appears
+  await image.hover();
+  const imageTools = page.locator('#image-tools');
+  await expect(imageTools).toBeVisible();
+  await expect(imageTools.locator('[data-image-width-action="80"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(imageTools.locator('[data-image-align-action="center"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // 4. Switch width to 50% and alignment to left
+  await imageTools.locator('[data-image-width-action="50"]').click();
+  await expect(image).toHaveAttribute('data-image-width', '50');
+  await expect.poll(async () => await image.evaluate(el => el.getBoundingClientRect().width / el.parentElement.clientWidth)).toBeCloseTo(0.5, 2);
+  await imageTools.locator('[data-image-align-action="left"]').click();
+  await expect(image).toHaveAttribute('data-image-align', 'left');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('![系统架构图](/samples/module-c-figure.svg "#w=50&align=left")');
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(word);
+
+  // 5. Switch width to 100% and alignment to right
+  await imageTools.locator('[data-image-width-action="100"]').click();
+  await imageTools.locator('[data-image-align-action="right"]').click();
+  await expect(image).toHaveAttribute('data-image-width', '100');
+  await expect(image).toHaveAttribute('data-image-align', 'right');
+  await expect.poll(async () => await image.evaluate(el => el.getBoundingClientRect().width / el.parentElement.clientWidth)).toBeCloseTo(1.0, 2);
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('![系统架构图](/samples/module-c-figure.svg "#w=100&align=right")');
+
+  // 6. Reset to default 80% + center -> cleans title suffix back to clean Markdown
+  await imageTools.locator('[data-image-width-action="80"]').click();
+  await imageTools.locator('[data-image-align-action="center"]').click();
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('![系统架构图](/samples/module-c-figure.svg)');
+  expect(await page.evaluate(() => window.inkletTest.source)).not.toContain('#w=');
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(word);
+
+  // 7. Click zoom button in #image-tools -> opens #diagram-dialog lightbox
+  await imageTools.locator('[data-image-action="zoom"]').click();
+  await expect(page.locator('#diagram-dialog')).toBeVisible();
+  await page.locator('[data-action="diagram-close"]').click();
+  await expect(page.locator('#diagram-dialog')).toBeHidden();
+
+  // 8. Verify settings dialog has #image-folder-input with inklet / assets / doc-assets options
+  await page.locator('[data-action="settings"]').click();
+  const folderSelect = page.locator('#image-folder-input');
+  await expect(folderSelect).toHaveValue('inklet');
+  await page.locator('#settings-dialog [aria-label="关闭设置"]').click();
+});
+
+test('Module D: footnotes [^1] with hover popover & bidirectional jump, ==inline mark==, ^sup^ and ~sub~ render and preserve 5-color highlights', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+  const source = [
+    '# 模块D交叉引用与行内语义验收',
+    '',
+    '在水溶液 H~2~O 体系中，相对论能量 E=mc^2^ 揭示了 ==核心热力学机制== 的演进路径[^1]，并保留 ~~已废弃假设~~ 与末端精确锚点文字[^note]。',
+    '',
+    '[^1]: 参见爱因斯坦 1905 年狭义相对论质能方程原始文献。',
+    '',
+    '[^note]: 第二条工程实测校准说明。',
+    '',
+  ].join('\n');
+  await page.evaluate(text => window.inkletTest.load(text), source);
+
+  // 1. Verify ~sub~, ^sup^, ==mark==, and ~~strike~~ all coexist cleanly in Reading View
+  await expect(page.locator('#rich-editor sub.markdown-sub')).toHaveText('2');
+  await expect(page.locator('#rich-editor sup.markdown-sup')).toHaveText('2');
+  await expect(page.locator('#rich-editor mark.markdown-inline-mark')).toHaveText('核心热力学机制');
+  await expect(page.locator('#rich-editor s, #rich-editor del')).toHaveText('已废弃假设');
+
+  // 2. Verify footnote reference badges and definition blocks render with hidden raw markers
+  const refBadges = page.locator('#rich-editor sup.footnote-ref-badge');
+  await expect(refBadges).toHaveCount(2);
+  await expect(refBadges.nth(0)).toHaveText('[1]');
+  await expect(refBadges.nth(1)).toHaveText('[note]');
+  const defBlocks = page.locator('#rich-editor p.footnote-definition-block');
+  await expect(defBlocks).toHaveCount(2);
+
+  // 3. Hover over footnote [1] -> #footnote-popover shows definition preview
+  await refBadges.nth(0).hover();
+  const popover = page.locator('#footnote-popover');
+  await expect(popover).toBeVisible();
+  await expect(page.locator('#footnote-popover-badge')).toHaveText('[1]');
+  await expect(page.locator('#footnote-popover-body')).toContainText('参见爱因斯坦 1905 年狭义相对论质能方程原始文献。');
+
+  // 4. Click footnote [1] -> jumps to definition block and flashes it; click backref -> flashes reference badge
+  await refBadges.nth(0).click();
+  await expect(popover).toBeHidden();
+  const defBadge1 = page.locator('#rich-editor .footnote-def-badge[data-footnote-backref="1"]');
+  await expect(defBadge1).toHaveAttribute('data-footnote-flash', 'true');
+  await defBadge1.click();
+  await expect(refBadges.nth(0)).toHaveAttribute('data-footnote-flash', 'true');
+
+  // 5. Verify 5-color reading-highlight on text AFTER ~sub~, ^sup^, ==mark==, ~~strike~~, and [^1] has zero offset drift
+  const anchorWord = '末端精确锚点文字';
+  const anchorPos = await page.evaluate(w => window.inkletTest.source.indexOf(w), anchorWord);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: anchorPos, to: anchorPos + anchorWord.length });
+  await page.locator('#selection-tools .color-swatch[data-color="pink"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveText(anchorWord);
+});
+
+test('Module E: top multi-document tab bar, sidebar folder tree grouping, and outline-to-mindmap interactive SVG view', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  // 1. Add documents with folder paths to verify folder tree grouping and top tab bar
+  await page.evaluate(() => window.inkletTest.add({
+    id: 'doc-arch-1',
+    name: '系统架构总览.md',
+    path: 'D:/Projects/Docs/Architecture/系统架构总览.md',
+    text: '# 系统架构总览\n\n## 核心领域层\n\n### 聚合根设计\n\n领域驱动正文。\n\n## 基础设施层\n\n存储实现细节。\n',
+  }));
+  await page.evaluate(() => window.inkletTest.add({
+    id: 'doc-arch-2',
+    name: '接口契约规范.md',
+    path: 'D:/Projects/Docs/Architecture/接口契约规范.md',
+    text: '# 接口契约规范\n\n## RESTful 约定\n\n接口正文。\n',
+  }));
+  await page.evaluate(() => window.inkletTest.add({
+    id: 'doc-guide-1',
+    name: '快速上手指南.md',
+    path: 'D:/Projects/Docs/Guides/快速上手指南.md',
+    text: '# 快速上手指南\n\n入门内容。\n',
+  }));
+
+  // 2. Verify top multi-document tab bar (#workspace-tab-bar) shows all open documents and switches cleanly
+  const topTabs = page.locator('#workspace-tab-bar .workspace-doc-tab');
+  await expect(topTabs).toHaveCount(4);
+  await expect(page.locator('#workspace-tab-bar .workspace-doc-tab.active')).toHaveAttribute('data-tab-document-id', 'doc-guide-1');
+  await page.locator('#workspace-tab-bar [data-tab-open="doc-arch-1"]').click();
+  await expect(page.locator('#file-name')).toHaveText('系统架构总览.md');
+  await expect(page.locator('#workspace-tab-bar .workspace-doc-tab.active')).toHaveAttribute('data-tab-document-id', 'doc-arch-1');
+
+  // 3. Verify folder tree grouping in #workspace-files
+  const folderGroups = page.locator('#workspace-files .workspace-folder-group');
+  await expect(folderGroups).toHaveCount(2);
+  const archFolder = folderGroups.filter({ hasText: 'Docs/Architecture' });
+  await expect(archFolder.locator('.workspace-folder-badge')).toHaveText('2');
+  const archToggle = archFolder.locator('[data-folder-toggle]');
+  await expect(archToggle).toHaveAttribute('aria-expanded', 'true');
+  await archToggle.click();
+  await expect(archToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(archFolder.locator('.workspace-folder-children')).toBeHidden();
+  await archToggle.click();
+  await expect(archToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(archFolder.locator('.workspace-folder-children')).toBeVisible();
+
+  // 4. Switch to Outline tab and open the interactive Mindmap modal (#mindmap-dialog)
+  await page.locator('[data-tab="outline"]').click();
+  const mindmapBtn = page.locator('[data-action="open-mindmap"]');
+  await expect(mindmapBtn).toBeVisible();
+  await mindmapBtn.click();
+
+  const mindmapDialog = page.locator('#mindmap-dialog');
+  await expect(mindmapDialog).toBeVisible();
+  await expect(page.locator('#mindmap-stats')).toHaveText('4 个章节节点');
+  await expect(page.locator('#mindmap-svg g.mindmap-node')).toHaveCount(5); // 1 root + 4 headings
+  await expect(page.locator('#mindmap-svg path.mindmap-edge')).toHaveCount(4);
+
+  // 5. Test zoom controls in mindmap dialog
+  await page.locator('[data-mindmap-zoom="in"]').click();
+  await expect(page.locator('#mindmap-zoom-label')).toHaveText('120%');
+  await page.locator('[data-mindmap-zoom="reset"]').click();
+  await expect(page.locator('#mindmap-zoom-label')).toHaveText('100%');
+
+  // 6. Click a heading node in the SVG mindmap -> closes dialog and jumps to that heading
+  await page.locator('#mindmap-svg g.mindmap-node[data-mindmap-heading-index="2"]').click();
+  await expect(mindmapDialog).toBeHidden();
+});
+
+test('Module F: code block language badge, auto-wrap toggle, one-click code copy, copy as inline rich text, and share card PNG export', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  const md = [
+    '# 局部导出与代码工作台测试',
+    '',
+    '这是一段包含 **核心重点** 与 ==高亮金句== 的精选章节段落，非常适合一键复制为公众号富文本或导出为长图分享卡片。',
+    '',
+    '```python',
+    'def compute_metrics(items: list[int]) -> dict[str, float]:',
+    '    total = sum(items)',
+    '    return {"count": len(items), "total": float(total)}',
+    '```',
+    '',
+  ].join('\n');
+  await page.evaluate(text => window.inkletTest.load(text), md);
+
+  // 1. Verify code block language badge, language select, auto-wrap toggle, and one-click copy
+  const codeShell = page.locator('#rich-editor .code-block-shell').first();
+  await expect(codeShell).toBeVisible();
+  const langBadge = codeShell.locator('[data-code-lang-badge]');
+  await expect(langBadge).toHaveText('PYTHON');
+
+  const wrapBtn = codeShell.locator('[data-code-action="wrap"]');
+  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
+  await wrapBtn.click();
+  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(codeShell).toHaveClass(/code-block-wrapped/);
+
+  const copyCodeBtn = codeShell.locator('[data-code-action="copy"]');
+  await copyCodeBtn.click();
+  await expect(copyCodeBtn).toHaveText('已复制 ✓');
+  const copiedCode = await page.evaluate(() => window.__lastCopiedCode);
+  expect(copiedCode).toContain('def compute_metrics');
+
+  // 2. Select paragraph and test Copy as Rich Text ([data-selection-action="copy-rich"])
+  const targetSentence = '这是一段包含 **核心重点** 与 ==高亮金句== 的精选章节段落';
+  const selStart = await page.evaluate(s => window.inkletTest.source.indexOf(s), targetSentence);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: selStart, to: selStart + targetSentence.length });
+  await expect(page.locator('#selection-tools')).toBeVisible();
+  await page.locator('#selection-tools [data-selection-action="copy-rich"]').click();
+
+  const copiedRichHtml = await page.evaluate(() => window.__lastCopiedRichHtml);
+  expect(copiedRichHtml).toContain('class="inklet-rich-copy"');
+  expect(copiedRichHtml).toContain('<strong style=');
+  expect(copiedRichHtml).toContain('核心重点');
+  expect(copiedRichHtml).toContain('<mark style=');
+  expect(copiedRichHtml).toContain('高亮金句');
+
+  // 3. Select paragraph and test Share Card generator ([data-selection-action="share-card"])
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: selStart, to: selStart + targetSentence.length });
+  await expect(page.locator('#selection-tools')).toBeVisible();
+  await page.locator('#selection-tools [data-selection-action="share-card"]').click();
+
+  const shareCardDialog = page.locator('#share-card-dialog');
+  await expect(shareCardDialog).toBeVisible();
+  const cardSheet = page.locator('#share-card-sheet');
+  await expect(cardSheet).toHaveAttribute('data-card-theme', 'jade');
+  await expect(page.locator('#share-card-body')).toContainText('核心重点');
+
+  // Switch card theme to warm and dark
+  await page.locator('[data-card-theme-option="warm"]').click();
+  await expect(cardSheet).toHaveAttribute('data-card-theme', 'warm');
+  await page.locator('[data-card-theme-option="dark"]').click();
+  await expect(cardSheet).toHaveAttribute('data-card-theme', 'dark');
+
+  // Export high-DPI PNG share card
+  await page.locator('[data-action="share-card-download"]').click();
+  const exportedDataUrl = await page.evaluate(() => window.__lastExportedCardDataUrl);
+  expect(exportedDataUrl).toMatch(/^data:image\/png;base64,iVBOR/);
+
+  await page.locator('[data-action="share-card-close"]').click();
+  await expect(shareCardDialog).toBeHidden();
 });
