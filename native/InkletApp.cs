@@ -18,8 +18,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.22.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.22.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.23.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.23.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -307,6 +307,7 @@ namespace Inklet {
         private readonly string windowIdentity;
         private readonly Dictionary<string, string> openRequests = new Dictionary<string, string>();
         private IntPtr registeredWindow;
+        private Task<object> initialHelloTask;
         private bool frontendReady;
         private bool initialized;
         private bool pageFailed;
@@ -438,8 +439,42 @@ namespace Inklet {
             return new { outside = outside, x = point.X, y = point.Y };
         }
 
+        private Task<object> EnsureInitialHelloPayloadAsync() {
+            if (initialHelloTask == null) {
+                initialHelloTask = Task.Run(() => {
+                    object settings = application.Settings();
+                    object document = null;
+                    object startupWarning = null;
+                    if (!workspaceReady) {
+                        workspaceReady = true;
+                        if (incomingSnapshot != null) activeDocumentId = Convert.ToString(incomingSnapshot["documentId"]);
+                        else if (!String.IsNullOrEmpty(startupFile)) {
+                            try { activeDocumentId = workspace.Add(startupFile).Id; }
+                            catch (IOException error) { startupWarning = new { message = error.Message, path = startupFile }; }
+                            catch (UnauthorizedAccessException) { startupWarning = new { message = "没有读取此文件的权限。", path = startupFile }; }
+                        }
+                        if (activeDocumentId == null && workspace.Documents.Length > 0) activeDocumentId = workspace.Documents[0].Id;
+                        bool placeholder = activeDocumentId == null;
+                        if (placeholder) activeDocumentId = workspace.Add(null).Id;
+                        var opened = incomingSnapshot != null ? new Dictionary<string, object>((Dictionary<string, object>)incomingSnapshot["info"]) :
+                            workspace.Load(activeDocumentId);
+                        opened["id"] = activeDocumentId;
+                        opened["placeholder"] = placeholder;
+                        object openedPathObj;
+                        string openedPath = opened.TryGetValue("path", out openedPathObj) ? openedPathObj as string : null;
+                        try { opened["readingPosition"] = openedPath == null ? null : application.Reading.Read(openedPath); } catch { }
+                        document = opened;
+                        Watch();
+                    }
+                    return (object)(new { settings = settings, document = document, documents = workspace.List(), session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl });
+                });
+            }
+            return initialHelloTask;
+        }
+
         private async Task Initialize() {
             try {
+                var preloadTask = EnsureInitialHelloPayloadAsync();
                 var environment = await application.Environment();
                 if (IsDisposed || Disposing || allowClose) return;
                 await browser.EnsureCoreWebView2Async(environment);
@@ -466,6 +501,10 @@ namespace Inklet {
                 core.PermissionRequested += (sender, args) => { args.State = CoreWebView2PermissionState.Deny; };
                 core.DownloadStarting += (sender, args) => { args.Cancel = true; };
                 core.ProcessFailed += ProcessFailed;
+                try {
+                    string bootSettingsJson = messageJson.Serialize(application.Settings());
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__INKLET_BOOT_SETTINGS__ = " + bootSettingsJson + ";");
+                } catch { }
                 initialized = true;
                 core.Navigate("https://inklet.local/index.html?window=" + WindowId);
             } catch (Exception error) {
@@ -700,6 +739,11 @@ namespace Inklet {
                 return true;
             }
             if (command == "hello") {
+                if (initialHelloTask != null) {
+                    var pending = initialHelloTask;
+                    initialHelloTask = null;
+                    return await pending;
+                }
                 object settings = application.Settings();
                 object document = null;
                 object startupWarning = null;

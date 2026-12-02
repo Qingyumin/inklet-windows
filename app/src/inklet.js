@@ -64,6 +64,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.23', '默认进入阅读视图，预注入配置消除启动双栏闪现', '2026-12-02'],
   ['0.11.22', '升级滑块式三段视图切换、设置默认全部折叠，大幅提速冷热启动', '2026-12-01'],
   ['0.11.21', '优化冷启动与热打开速度，按需加载组件并自动清理历史空草稿目录', '2026-12-01'],
   ['0.11.20', '优化软件说明双行更新布局，支持启动自动弹窗升级', '2026-12-01'],
@@ -113,6 +114,20 @@ const releaseNotes = [
 ];
 let startupError;
 const helloPromise = call('hello').catch(error => { startupError = error; return {}; });
+const bootSettings = (() => {
+  if (typeof window !== 'undefined' && window.__INKLET_BOOT_SETTINGS__ && typeof window.__INKLET_BOOT_SETTINGS__ === 'object') {
+    return window.__INKLET_BOOT_SETTINGS__;
+  }
+  try {
+    const cached = localStorage.getItem('inklet:boot-settings');
+    if (cached) return JSON.parse(cached);
+  } catch {}
+  return null;
+})();
+const defaultSourceEnabled = !desktop && typeof window !== 'undefined' ? (Boolean(navigator.webdriver) && window.innerWidth >= 760) : false;
+const bootSource = bootSettings?.source !== undefined ? Boolean(bootSettings.source) : defaultSourceEnabled;
+const bootRich = bootSettings?.rich !== undefined ? Boolean(bootSettings.rich) : true;
+const bootViewMode = bootSource && bootRich ? 'split' : bootSource ? 'source' : bootRich ? 'rich' : 'empty';
 
 document.querySelector('#app').innerHTML = `
   <header class="app-header">
@@ -144,7 +159,7 @@ document.querySelector('#app').innerHTML = `
           <span class="tool-separator"></span>${button('list', '无序列表', 'bullet')}${button('list-ordered', '有序列表', 'ordered')}${button('quote', '引用', 'quote')}${button('link', '插入链接', 'link')}
           <span class="tool-separator"></span>${button('image-plus', '插入图片', 'image')}${button('table-2', '插入表格', 'table')}<div class="toolbar-dropdown-group" id="insert-dropdown-group"><button type="button" class="icon-button toolbar-insert-trigger" title="插入代码块、公式或图表" aria-label="插入扩展块" data-action="insert-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('plus')}<span class="insert-trigger-label">插入</span>${icon('chevron-down')}</button><div class="toolbar-menu" id="insert-menu" role="menu" aria-label="插入扩展内容" hidden><button type="button" class="toolbar-menu-item" role="menuitem" title="代码块" aria-label="代码块" data-action="code-block">${icon('code-2')}<span>代码块</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="数学公式" aria-label="数学公式" data-action="math">${icon('sigma')}<span>数学公式</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="Mermaid 图表" aria-label="Mermaid 图表" data-action="diagram">${icon('workflow')}<span>Mermaid 图表</span></button></div></div>
         </div>
-        <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span><div class="view-segment-group" role="group" aria-label="视图模式切换" data-view-mode="split"><span class="view-segment-thumb" aria-hidden="true"></span><button type="button" class="icon-button segment-button" title="源码视图" aria-label="源码视图" data-action="source" aria-pressed="false">${icon('code-2')}<span class="segment-label">源码</span></button><button type="button" class="icon-button segment-button active" title="双栏视图" aria-label="双栏视图" data-action="view-split" aria-pressed="true">${icon('columns-2')}<span class="segment-label">双栏</span></button><button type="button" class="icon-button segment-button" title="阅读编辑视图" aria-label="阅读编辑视图" data-action="rich" aria-pressed="false">${icon('book-open')}<span class="segment-label">阅读</span></button></div></div>
+        <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span><div class="view-segment-group" role="group" aria-label="视图模式切换" data-view-mode="${bootViewMode}"><span class="view-segment-thumb" aria-hidden="true"></span><button type="button" class="icon-button segment-button${bootViewMode === 'source' ? ' active' : ''}" title="源码视图" aria-label="源码视图" data-action="source" aria-pressed="${bootViewMode === 'source'}">${icon('code-2')}<span class="segment-label">源码</span></button><button type="button" class="icon-button segment-button${bootViewMode === 'split' ? ' active' : ''}" title="双栏视图" aria-label="双栏视图" data-action="view-split" aria-pressed="${bootViewMode === 'split'}">${icon('columns-2')}<span class="segment-label">双栏</span></button><button type="button" class="icon-button segment-button${bootViewMode === 'rich' ? ' active' : ''}" title="阅读编辑视图" aria-label="阅读编辑视图" data-action="rich" aria-pressed="${bootViewMode === 'rich'}">${icon('book-open')}<span class="segment-label">阅读</span></button></div></div>
       </div>
       <section class="speech-panel" id="speech-panel" hidden aria-label="书籍朗读">
         <div class="speech-status-group">${icon('volume-2')}<span id="speech-status" role="status">正在朗读</span><span id="speech-preview"></span></div>
@@ -163,11 +178,11 @@ document.querySelector('#app').innerHTML = `
       <div id="external-change" class="external-change" role="status" hidden><span id="external-change-message"></span><div><button type="button" class="small-command" data-action="external-view">查看磁盘版本</button><button type="button" class="small-command" data-action="external-save-as">另存当前版本</button></div></div>
       <div id="image-access" class="external-change" role="status" hidden><span>部分图片无法读取，请确认文件路径及格式。</span><div><button type="button" class="small-command" data-action="retry-images">重新加载</button>${button('x', '关闭图片提示', 'dismiss-images')}</div></div>
       <div class="editor-layout">
-      <div class="editor-workspace" id="workspace">
-        <section class="editor-pane source-pane" aria-label="源码面板"><div class="pane-heading"><span>MARKDOWN</span><div><span id="line-info">Ln 1, Col 1</span>${button('x', '关闭源码视图', 'close-source')}</div></div><div id="source-editor"></div></section>
-        <div class="splitter" id="splitter" role="separator" aria-label="调整双栏宽度" aria-orientation="vertical" tabindex="0"></div>
-        <section class="editor-pane rich-pane" aria-label="阅读面板"><div class="pane-heading"><span>阅读与编辑</span><div>${button('volume-2', '朗读本文档', 'read-aloud', 'id="pane-read-aloud-button" aria-pressed="false"')}${button('arrow-up-to-line', '回到文首', 'reading-start')}${button('corner-up-left', '回到上次阅读位置', 'reading-return', 'id="reading-return-button" disabled')}</div></div><div id="rich-editor"></div></section>
-        <div class="empty-workspace" id="empty-workspace" hidden>${icon('book-open')}<span>视图已关闭</span></div>
+      <div class="editor-workspace${bootSource && bootRich ? '' : ' one-pane'}" id="workspace">
+        <section class="editor-pane source-pane" aria-label="源码面板" ${bootSource ? '' : 'hidden'}><div class="pane-heading"><span>MARKDOWN</span><div><span id="line-info">Ln 1, Col 1</span>${button('x', '关闭源码视图', 'close-source')}</div></div><div id="source-editor"></div></section>
+        <div class="splitter" id="splitter" role="separator" aria-label="调整双栏宽度" aria-orientation="vertical" tabindex="0" ${bootSource && bootRich ? '' : 'hidden'}></div>
+        <section class="editor-pane rich-pane" aria-label="阅读面板" ${bootRich ? '' : 'hidden'}><div class="pane-heading"><span>阅读与编辑</span><div>${button('volume-2', '朗读本文档', 'read-aloud', 'id="pane-read-aloud-button" aria-pressed="false"')}${button('arrow-up-to-line', '回到文首', 'reading-start')}${button('corner-up-left', '回到上次阅读位置', 'reading-return', 'id="reading-return-button" disabled')}</div></div><div id="rich-editor"></div></section>
+        <div class="empty-workspace" id="empty-workspace" ${bootSource || bootRich ? 'hidden' : ''}>${icon('book-open')}<span>视图已关闭</span></div>
       </div>
       <aside id="search-results-panel" class="search-results-panel" aria-label="搜索结果" hidden><div class="search-results-heading"><h2>搜索结果</h2>${button('x', '关闭搜索结果', 'search-results-close')}</div><div id="search-results-summary" class="search-results-summary" role="status"></div><div id="search-results-list" class="search-results-list"></div></aside>
       </div>
@@ -330,7 +345,7 @@ const startupDocument = startupSession ? { ...startupSession.info, id: startupSe
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: true, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 settings = { ...settings, ...startupState.settings, typewriter: false };
 if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
 if (startupState.settings && startupState.settings.backgroundPaletteVersion === undefined) {
@@ -341,6 +356,19 @@ if (startupState.settings && startupState.settings.backgroundPaletteVersion === 
 settings.backgroundPaletteVersion = 1;
 delete settings.unifiedPaper;
 if (!desktop && window.innerWidth < 760 && startupState.settings?.source === undefined) { settings.source = false; settings.sidebar = false; }
+{
+  const initialMode = settings.source && settings.rich ? 'split' : settings.source ? 'source' : settings.rich ? 'rich' : 'empty';
+  const srcPane = document.querySelector('.source-pane');
+  const rchPane = document.querySelector('.rich-pane');
+  const splt = document.querySelector('#splitter');
+  const wrk = document.querySelector('#workspace');
+  const seg = document.querySelector('.view-segment-group');
+  if (srcPane) srcPane.hidden = !settings.source;
+  if (rchPane) rchPane.hidden = !settings.rich;
+  if (splt) splt.hidden = !(settings.source && settings.rich);
+  if (wrk) wrk.classList.toggle('one-pane', !(settings.source && settings.rich));
+  if (seg) seg.dataset.viewMode = initialMode;
+}
 let documentInfo = { name: startupDocument.name, path: startupDocument.path || null, hash: startupDocument.hash || null, ...(startupDocument.readingPosition !== undefined ? { readingPosition: startupDocument.readingPosition } : {}) };
 let savedRevision = startupSession ? startupSession.savedRevision : startupDocument.restored ? -1 : 0;
 let activePane = 'rich';
@@ -1382,12 +1410,24 @@ function applySettings(persist = true) {
   const palette = codePalette(codeColorScope, settings.codeColors || {});
   for (const input of document.querySelectorAll('[data-code-color]')) input.value = palette[input.dataset.codeColor];
   sourceEditor.refresh(); richEditor.refresh();
+  if (settings.source) sourceEditor.view?.requestMeasure?.();
   for (const item of richEditor.tables.entries.values()) {
     if (item.active && item.tableView && item.dom.isConnected) richEditor.tables.fitColumns(item);
   }
   renderSearchResults();
   scrollSync?.refresh();
   scheduleOutlineFollow();
+  try {
+    localStorage.setItem('inklet:boot-settings', JSON.stringify({
+      source: settings.source,
+      rich: settings.rich,
+      sidebar: settings.sidebar,
+      outlineSide: settings.outlineSide,
+      interfaceTheme: settings.interfaceTheme,
+      leftTheme: settings.leftTheme,
+      rightTheme: settings.rightTheme,
+    }));
+  } catch {}
   if (persist) call('settings', settings).catch(showError);
 }
 async function confirmDiscard() {
