@@ -394,6 +394,130 @@ public static class FileStoreTests {
             cleanStore.CleanupOrphanDrafts();
             cleanWorkspace.CleanupOrphanFolders();
             Assert(Directory.GetDirectories(Path.Combine(cleanProfileDir, "drafts")).Length == 0 && Directory.GetDirectories(Path.Combine(cleanProfileDir, "workspace")).Length == 0, "background storage cleanup removes orphan empty draft and workspace folders");
+
+            // P1-1: FolderExplorer lazy listing, path-traversal guard, create, rename, delete, and workspace relocation
+            string vaultRoot = Path.Combine(root, "knowledge-vault");
+            Directory.CreateDirectory(vaultRoot);
+            Directory.CreateDirectory(Path.Combine(vaultRoot, ".git"));
+            Directory.CreateDirectory(Path.Combine(vaultRoot, "node_modules"));
+            Directory.CreateDirectory(Path.Combine(vaultRoot, "01-Notes"));
+            File.WriteAllText(Path.Combine(vaultRoot, "README.md"), "# Vault\n");
+            File.WriteAllText(Path.Combine(vaultRoot, "README.md.inklet.json"), "{}");
+            File.WriteAllBytes(Path.Combine(vaultRoot, "logo.png"), new byte[] { 137, 80, 78, 71 });
+            File.WriteAllText(Path.Combine(vaultRoot, "01-Notes", "chapter-1.md"), "# Chapter 1\n");
+
+            var rootListing = FolderExplorer.ListDirectory(vaultRoot);
+            var rootEntries = (object[])rootListing["entries"];
+            Assert(Convert.ToString(rootListing["rootName"]) == "knowledge-vault" && rootEntries.Length == 2, "FolderExplorer lists subfolders and markdown files while ignoring .git, node_modules, .inklet.json, and binary assets");
+            var firstEntry = (Dictionary<string, object>)rootEntries[0];
+            var secondEntry = (Dictionary<string, object>)rootEntries[1];
+            Assert(Convert.ToString(firstEntry["kind"]) == "directory" && Convert.ToString(firstEntry["name"]) == "01-Notes" &&
+                   Convert.ToString(secondEntry["kind"]) == "file" && Convert.ToString(secondEntry["name"]) == "README.md",
+                   "FolderExplorer sorts directories first followed by markdown files");
+
+            bool blockedTraversal = false;
+            try { FolderExplorer.EnsureWithinRoot(vaultRoot, @"..\outside.md"); } catch (IOException) { blockedTraversal = true; }
+            Assert(blockedTraversal, "FolderExplorer blocks path traversal outside the mounted root");
+
+            bool blockedRootDelete = false;
+            try { FolderExplorer.DeleteEntry(vaultRoot, vaultRoot); } catch (IOException) { blockedRootDelete = true; }
+            Assert(blockedRootDelete, "FolderExplorer refuses to delete the mounted root directory itself");
+
+            var createdEntry = FolderExplorer.CreateEntry(vaultRoot, Path.Combine(vaultRoot, "01-Notes"), "draft-idea");
+            string createdFilePath = Convert.ToString(createdEntry["path"]);
+            Assert(File.Exists(createdFilePath) && Path.GetFileName(createdFilePath) == "draft-idea.md" && File.ReadAllText(createdFilePath).StartsWith("# draft-idea"),
+                   "FolderExplorer creates UTF-8 markdown files with automatic .md extension");
+
+            var folderWorkspace = new WorkspaceStore(new FileStore(Path.Combine(root, "folder-ws-profile")));
+            var openChap = folderWorkspace.Add(Path.Combine(vaultRoot, "01-Notes", "chapter-1.md"));
+            folderWorkspace.Load(openChap.Id);
+            var renamedFile = FolderExplorer.RenameEntry(vaultRoot, openChap.Path, "chapter-one");
+            var relocatedDocs = folderWorkspace.RelocatePath(Convert.ToString(renamedFile["oldPath"]), Convert.ToString(renamedFile["path"]));
+            Assert(relocatedDocs.Length == 1 && openChap.Name == "chapter-one.md" && openChap.Path.EndsWith("chapter-one.md") &&
+                   folderWorkspace.Store(openChap.Id).CurrentPath == openChap.Path,
+                   "FolderExplorer rename updates open workspace document and FileStore CurrentPath");
+
+            var renamedFolder = FolderExplorer.RenameEntry(vaultRoot, Path.Combine(vaultRoot, "01-Notes"), "01-Archive");
+            folderWorkspace.RelocatePath(Convert.ToString(renamedFolder["oldPath"]), Convert.ToString(renamedFolder["path"]));
+            Assert(openChap.Path == Path.Combine(vaultRoot, "01-Archive", "chapter-one.md"), "FolderExplorer directory rename relocates nested open documents");
+
+            string[] affectedBeforeDelete = folderWorkspace.FindOpenIdsUnder(Path.Combine(vaultRoot, "01-Archive"));
+            Assert(affectedBeforeDelete.Length == 1 && affectedBeforeDelete[0] == openChap.Id, "WorkspaceStore finds open documents inside a folder slated for deletion");
+            folderWorkspace.Close(affectedBeforeDelete, true);
+            FolderExplorer.DeleteEntry(vaultRoot, Path.Combine(vaultRoot, "01-Archive"));
+            Assert(!Directory.Exists(Path.Combine(vaultRoot, "01-Archive")), "FolderExplorer deletes subfolder cleanly after closing open documents");
+
+            // P2-1: ExportService.ResolvePdfPageSetup (A4/Letter/A3/B5, landscape, margins, header/footer)
+            var defaultPdfSetup = ExportService.ResolvePdfPageSetup(new Dictionary<string, object>(), "默认文档");
+            Assert(defaultPdfSetup.PageSize == "A4" && !defaultPdfSetup.Landscape && Math.Abs(defaultPdfSetup.PageWidth - 8.2677) < 0.01 &&
+                   Math.Abs(defaultPdfSetup.MarginTop - 0.7087) < 0.01 && !defaultPdfSetup.HeaderAndFooter,
+                   "ExportService defaults to A4 portrait with normal 18mm margins and no header/footer");
+
+            var customPdfSetup = ExportService.ResolvePdfPageSetup(new Dictionary<string, object> {
+                { "pageSize", "Letter" },
+                { "orientation", "landscape" },
+                { "margins", "narrow" },
+                { "headerAndFooter", true },
+                { "title", "季度架构评审" }
+            }, "fallback");
+            Assert(customPdfSetup.PageSize == "Letter" && customPdfSetup.Landscape &&
+                   Math.Abs(customPdfSetup.PageWidth - 8.5) < 0.01 && Math.Abs(customPdfSetup.PageHeight - 11.0) < 0.01 &&
+                   Math.Abs(customPdfSetup.MarginLeft - 0.4724) < 0.01 && customPdfSetup.MarginTop >= 0.65 &&
+                   customPdfSetup.HeaderAndFooter && customPdfSetup.HeaderTitle == "季度架构评审",
+                   "ExportService resolves Letter landscape with narrow side margins and bumped top/bottom margins for header/footer");
+
+            var a3PdfSetup = ExportService.ResolvePdfPageSetup(new Dictionary<string, object> { { "pageSize", "A3" }, { "margins", "wide" } }, "A3Doc");
+            Assert(a3PdfSetup.PageSize == "A3" && Math.Abs(a3PdfSetup.PageWidth - 11.6929) < 0.01 && Math.Abs(a3PdfSetup.MarginLeft - 0.9843) < 0.01,
+                   "ExportService resolves A3 dimensions and wide 25mm margins");
+
+            // P2-2: FileStore.ScanOrphanAssets & DeleteOrphanAssets (protecting active + sibling + open dirty sibling references)
+            string assetVaultDir = Path.Combine(root, "p2-asset-vault");
+            Directory.CreateDirectory(assetVaultDir);
+            string mainDocPath = Path.Combine(assetVaultDir, "main.md");
+            string siblingDocPath = Path.Combine(assetVaultDir, "sibling.md");
+            string dirtySiblingPath = Path.Combine(assetVaultDir, "dirty-sibling.md");
+            string inkletAssetsDir = Path.Combine(assetVaultDir, ".inklet-assets");
+            Directory.CreateDirectory(inkletAssetsDir);
+
+            byte[] pngHeader = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13 };
+            File.WriteAllBytes(Path.Combine(inkletAssetsDir, "used-main.png"), pngHeader);
+            File.WriteAllBytes(Path.Combine(inkletAssetsDir, "used-sibling.png"), pngHeader);
+            File.WriteAllBytes(Path.Combine(inkletAssetsDir, "used-dirty.png"), pngHeader);
+            File.WriteAllBytes(Path.Combine(inkletAssetsDir, "orphan-1.png"), pngHeader);
+            File.WriteAllBytes(Path.Combine(inkletAssetsDir, "orphan-2.jpg"), new byte[] { 255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1 });
+            File.WriteAllBytes(Path.Combine(assetVaultDir, "outside-keep.png"), pngHeader);
+
+            File.WriteAllText(mainDocPath, "# Main\n\n![](.inklet-assets/used-main.png)\n");
+            File.WriteAllText(siblingDocPath, "# Sibling\n\n![](.inklet-assets/used-sibling.png)\n");
+            File.WriteAllText(dirtySiblingPath, "# Dirty on disk without ref\n");
+
+            var assetStore = new FileStore(Path.Combine(root, "p2-asset-profile"));
+            assetStore.Open(mainDocPath);
+
+            var scanResult = assetStore.ScanOrphanAssets(
+                "inklet",
+                new[] { ".inklet-assets/used-main.png" },
+                new Dictionary<string, string> { { dirtySiblingPath, "# Unsaved tab\n\n![](.inklet-assets/used-dirty.png)\n" } }
+            );
+            Assert(Convert.ToInt32(scanResult["totalFiles"]) == 5 &&
+                   Convert.ToInt32(scanResult["referencedCount"]) == 3 &&
+                   Convert.ToInt32(scanResult["orphanCount"]) == 2,
+                   "ScanOrphanAssets accurately distinguishes active, saved sibling, and unsaved open sibling references from true orphans");
+
+            bool blockedOutsideDelete = false;
+            try { assetStore.DeleteOrphanAssets("inklet", new[] { "outside-keep.png" }); } catch (IOException) { blockedOutsideDelete = true; }
+            Assert(blockedOutsideDelete && File.Exists(Path.Combine(assetVaultDir, "outside-keep.png")),
+                   "DeleteOrphanAssets rejects deletion outside the managed asset folder");
+
+            var delResult = assetStore.DeleteOrphanAssets("inklet", new[] { ".inklet-assets/orphan-1.png", ".inklet-assets/orphan-2.jpg" });
+            Assert(Convert.ToInt32(delResult["deletedCount"]) == 2 &&
+                   !File.Exists(Path.Combine(inkletAssetsDir, "orphan-1.png")) &&
+                   !File.Exists(Path.Combine(inkletAssetsDir, "orphan-2.jpg")) &&
+                   File.Exists(Path.Combine(inkletAssetsDir, "used-main.png")) &&
+                   File.Exists(Path.Combine(inkletAssetsDir, "used-sibling.png")) &&
+                   File.Exists(Path.Combine(inkletAssetsDir, "used-dirty.png")),
+                   "DeleteOrphanAssets deletes only selected orphan assets while keeping referenced images intact");
+
             Console.WriteLine("INKLET_FILE_TESTS_OK " + checks);
             return 0;
         } catch (Exception error) {

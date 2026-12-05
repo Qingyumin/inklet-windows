@@ -6,7 +6,7 @@ import '@fontsource/literata/600.css';
 import 'prosemirror-view/style/prosemirror.css';
 import 'prosemirror-tables/style/tables.css';
 import './inklet.css';
-import { createIcons, FilePlus2, FolderOpen, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus } from 'lucide';
+import { createIcons, FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus } from 'lucide';
 import { DocumentSession, highlightColors, minimalChange, serializeHighlights, restoreHighlights } from '../../core/document.mjs';
 import { RecoveryWriter } from '../../core/recovery.mjs';
 import { DocumentWorkspace, createDocumentState } from '../../core/workspace.mjs';
@@ -15,18 +15,22 @@ import { SourceEditor } from './source-editor.js';
 import { RichEditor } from './rich-editor.js';
 import { ScrollSynchronizer } from './scroll-sync.js';
 import { ReadingPositionTracker, resolveReadingPosition } from './reading-position.js';
-import { outlineOf, imageInsertion, wordStatistics } from './markdown.js';
+import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument } from './markdown.js';
 import { call, assetUrl, desktop, digest, selectDocument } from './bridge.js';
 import { sample } from './sample.js';
 import { codeLanguages, codeColorDefaults, codeColorLabels, codePalette } from './code-highlighting.js';
 import { headingIntent } from './document-toc.js';
-import { groupSearchMatches, captureSearchCursor, mapSearchCursor, resolveSearchCursor, stepSearchCursor } from './search-engine.js';
+import { groupSearchMatches, captureSearchCursor, mapSearchCursor, resolveSearchCursor, stepSearchCursor, formatReplacement, searchWorkspaceDocuments } from './search-engine.js';
 import { renderMarkup } from './renderers.js';
 import { interfaceFamilies, interfaceThemes, paperFamilies, paperThemes as themes, paneCodeColors } from './appearance.js';
 import { isImagePlaceholder } from './image-references.js';
+import DOMPurify from 'dompurify';
 import { SpeechController, speechVoices, speechPitches, speechStopModes, renderSpeechVoiceOptions, defaultSpeechVoice, defaultSpeechRate, defaultSpeechPitch, normalizeSpeechVoice, normalizeSpeechRate, normalizeSpeechPitch } from './speech-reader.js';
+import { smartPasteMarkdown, isPositionInsideCodeFence } from './smart-paste.js';
+import { renderRichFragmentHtml, rasterizeShareCardToPng } from './rich-share.js';
+import { rankCommandPaletteItems } from './command-palette.js';
 
-const iconSet = { FilePlus2, FolderOpen, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus };
+const iconSet = { FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus };
 const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 const button = (name, label, action, extra = '') => `<button type="button" class="icon-button" title="${label}" aria-label="${label}" data-action="${action}" ${extra}>${icon(name)}</button>`;
 const swatchNames = { yellow: '淡黄', green: '浅绿', blue: '天蓝', pink: '浅粉', orange: '淡橙' };
@@ -64,7 +68,8 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
-  ['0.11.24', '选中快插与斜杠菜单、5色Callout与交互任务列表、图片工具栏与资产归档、脚注悬停与上下标高亮、多文档标签栏与目录思维导图、代码块增强与富文本/长图卡片导出，统一全弹窗视觉并修复热更新重启锁', '2026-12-02'],
+  ['0.11.25', '智能粘贴目录树、表格胶囊、命令面板与版式导出', '2026-12-05'],
+  ['0.11.24', '选中快插斜杠菜单、高亮块与图片工具栏、多标签栏', '2026-12-02'],
   ['0.11.23', '默认进入阅读视图，预注入配置消除启动双栏闪现', '2026-12-02'],
   ['0.11.22', '升级滑块式三段视图切换并收起设置面板分类', '2026-12-01'],
   ['0.11.21', '优化冷启动与热打开速度并清理空草稿目录', '2026-12-01'],
@@ -137,7 +142,7 @@ document.querySelector('#app').innerHTML = `
     <div class="header-actions">
       ${button('file-plus-2', '新建', 'new')}${button('folder-open', '打开文件', 'open')}${button('save', '保存', 'save')}${button('save-all', '另存为', 'save-as')}
       ${button('download', '导出文档', 'print')}
-      <span class="tool-separator"></span>${button('search', '查找与替换', 'search')}${button('settings-2', '阅读设置', 'settings')}
+      <span class="tool-separator"></span>${button('search', '查找与替换', 'search')}${button('terminal', '命令面板 (Ctrl+Shift+P)', 'command-palette', 'aria-haspopup="dialog" aria-controls="command-palette-dialog"')}${button('settings-2', '阅读设置', 'settings')}
       <button type="button" class="update-pill-button" id="update-pill-button" data-action="open-update-modal" hidden title="发现新版本，点击打开一键在线更新"><span class="update-pill-dot" aria-hidden="true"></span><span id="update-pill-text">发现新版</span></button>
       ${button('info', '软件说明', 'about', 'aria-haspopup="dialog" aria-controls="about-dialog"')}
     </div>
@@ -145,7 +150,7 @@ document.querySelector('#app').innerHTML = `
   <div class="app-body">
     <aside class="sidebar" id="document-sidebar" aria-label="文档导航">
       <div class="sidebar-heading workspace-tabs"><div class="nav-tabs" role="tablist" aria-label="文档导航视图"><button type="button" role="tab" data-tab="workspace">工作空间 <span id="workspace-count">0</span></button><button type="button" role="tab" data-tab="outline">目录</button><button type="button" role="tab" data-tab="marks">标记 <span id="mark-count">0</span></button></div>${button('panel-left-close', '收起文档导航', 'sidebar')}</div>
-      <div id="workspace-panel"><div class="workspace-commands">${button('folder-open', '打开多个文件', 'open')}${button('save-all', '保存全部文件', 'save-workspace')}${button('arrow-up-right', '在独立窗口中打开当前文件', 'detach-file', 'id="detach-file-button"')}${button('x', '关闭全部文件', 'close-workspace')}</div><div id="workspace-files" role="list" aria-label="已打开文件"></div></div>
+      <div id="workspace-panel"><div class="workspace-commands">${button('folder-open', '打开多个文件', 'open')}${button('folder-plus', '打开文件夹目录', 'open-folder', 'id="open-folder-button"')}${button('save-all', '保存全部文件', 'save-workspace')}${button('arrow-up-right', '在独立窗口中打开当前文件', 'detach-file', 'id="detach-file-button"')}${button('x', '关闭全部文件', 'close-workspace')}</div><div class="workspace-search-bar"><div class="workspace-search-row">${icon('search')}<input type="search" id="workspace-search-input" class="workspace-search-input" placeholder="跨文档全文检索..." aria-label="跨文档全文检索" autocomplete="off"><button type="button" id="workspace-case-toggle" class="text-toggle workspace-mini-toggle" title="区分大小写" aria-label="跨文档区分大小写" aria-pressed="false">Aa</button><button type="button" id="workspace-regex-toggle" class="text-toggle workspace-mini-toggle" title="正则表达式" aria-label="跨文档正则表达式" aria-pressed="false">.*</button></div><div id="workspace-search-status" class="workspace-search-status" role="status" hidden></div></div><div id="workspace-search-results" class="workspace-search-results" role="list" aria-label="跨文档搜索结果" hidden></div><section id="mounted-folder-section" class="mounted-folder-section" aria-label="文件夹目录树" hidden><div class="mounted-folder-bar"><button type="button" class="mounted-folder-title-btn" id="mounted-folder-toggle" aria-expanded="true" title="展开/收起文件夹目录"><span class="mounted-folder-caret">${icon('chevron-down')}</span><span class="mounted-folder-title-icon">${icon('folder-open')}</span><span id="mounted-folder-name" class="mounted-folder-name"></span></button><div class="mounted-folder-actions">${button('file-plus-2', '在文件夹中新建文档', 'folder-new-file')}${button('folder-plus', '新建子文件夹', 'folder-new-dir')}${button('refresh-cw', '刷新目录树', 'folder-refresh')}${button('x', '关闭文件夹', 'close-folder')}</div></div><div id="mounted-folder-tree" class="mounted-folder-tree" role="tree" aria-label="文件夹文件列表"></div></section><div id="workspace-files" role="list" aria-label="已打开文件"></div></div>
       <button class="current-file" id="active-file-label" data-action="document" hidden><span>${icon('file-text')}</span><span id="sidebar-file"></span></button>
       <div class="outline-filter-bar" id="outline-filter-bar" hidden><input type="search" id="outline-filter-input" class="outline-filter-input" placeholder="筛选章节..." aria-label="筛选章节" autocomplete="off"><button type="button" class="icon-button outline-mindmap-btn" data-action="open-mindmap" title="章节结构思维导图" aria-label="章节结构思维导图">${icon('workflow')}</button></div>
       <nav id="outline" aria-label="文档目录" hidden></nav><div id="marks-list" hidden></div>
@@ -173,7 +178,7 @@ document.querySelector('#app').innerHTML = `
         </div>
       </section>
       <section class="search-panel" id="search-panel" hidden aria-label="查找与替换">
-        <div class="search-line"><button type="button" class="icon-button search-replace-toggle" data-action="toggle-replace" title="展开或收起替换" aria-label="展开或收起替换" aria-expanded="true">${icon('chevron-down')}</button>${icon('search')}<input id="search-input" aria-label="查找内容" placeholder="查找" autocomplete="off"><button id="case-toggle" class="text-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button><span id="search-count">0 处</span>${button('chevron-up', '上一个匹配', 'previous')}${button('chevron-down', '下一个匹配', 'next')}${button('x', '关闭查找', 'search-close')}</div>
+        <div class="search-line"><button type="button" class="icon-button search-replace-toggle" data-action="toggle-replace" title="展开或收起替换" aria-label="展开或收起替换" aria-expanded="true">${icon('chevron-down')}</button>${icon('search')}<input id="search-input" aria-label="查找内容" placeholder="查找" autocomplete="off"><button id="case-toggle" class="text-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button><button id="whole-toggle" class="text-toggle" title="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button><button id="regex-toggle" class="text-toggle" title="使用正则表达式 (支持 $1 捕获组替换)" aria-label="正则表达式" aria-pressed="false">.*</button><span id="search-count">0 处</span>${button('chevron-up', '上一个匹配', 'previous')}${button('chevron-down', '下一个匹配', 'next')}${button('x', '关闭查找', 'search-close')}</div>
         <div class="search-line search-replace-line" id="search-replace-line"><input id="replace-input" aria-label="替换内容" placeholder="替换为"><button class="small-command" data-action="replace">替换</button><button class="small-command" data-action="replace-all">全部替换</button><small id="search-time"></small></div>
       </section>
       <div id="external-change" class="external-change" role="status" hidden><span id="external-change-message"></span><div><button type="button" class="small-command" data-action="external-view">查看磁盘版本</button><button type="button" class="small-command" data-action="external-save-as">另存当前版本</button></div></div>
@@ -187,7 +192,7 @@ document.querySelector('#app').innerHTML = `
       </div>
       <aside id="search-results-panel" class="search-results-panel" aria-label="搜索结果" hidden><div class="search-results-heading"><h2>搜索结果</h2>${button('x', '关闭搜索结果', 'search-results-close')}</div><div id="search-results-summary" class="search-results-summary" role="status"></div><div id="search-results-list" class="search-results-list"></div></aside>
       </div>
-      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div>${__INKLET_DONATION__ ? '<div class="copyright-text"><span>© 2026 泰安市岱岳区清云智数企业管理咨询工作室</span><span>版权所有 · 保留所有权利</span></div>' : ''}<div class="status-right"><span id="word-count"></span><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
+      <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div><div class="status-right"><button type="button" id="word-count" class="word-count-trigger" data-action="toggle-word-stats" aria-expanded="false" aria-controls="word-stats-popover"></button><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
     </main>
   </div>
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史记录</h2><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
@@ -261,9 +266,15 @@ document.querySelector('#app').innerHTML = `
         <label class="checkbox-setting"><input id="search-results-input" type="checkbox">显示搜索结果侧栏</label>
         <label class="checkbox-setting"><input id="ctrl-wheel-input" type="checkbox">Ctrl + 滚轮调整字号</label>
         <label class="checkbox-setting" id="separate-windows-setting"><input id="separate-windows-input" type="checkbox">打开 MD 时使用独立窗口</label>
+        <label class="checkbox-setting"><input id="source-line-numbers-input" type="checkbox">显示源码行号与代码折叠</label>
+        <label class="checkbox-setting"><input id="source-spellcheck-input" type="checkbox">开启源码英文拼写检查</label>
         <label class="checkbox-setting"><input id="compress-input" type="checkbox">插入图片时压缩至最长边 1920 px</label>
         <label class="checkbox-setting"><input id="embed-images-input" type="checkbox">保存时内嵌图片到 MD</label>
         <label class="select-setting" for="image-folder-input">本地图片归档目录<select id="image-folder-input"><option value="inklet">.inklet-assets（隐藏目录 · 默认）</option><option value="assets">assets（通用资源目录）</option><option value="doc-assets">&lt;文档名&gt;.assets（按文档独立目录）</option></select></label>
+        <div class="settings-inline-row asset-maintenance-row">
+          <button type="button" class="small-command" data-action="extract-embedded-images" title="将当前文档中的 data:image Base64 图片提取到本地归档目录">提取内嵌图片到本地</button>
+          <button type="button" class="small-command" data-action="scan-orphan-assets" title="扫描并清理本地归档目录中未被任何同级文档引用的孤立图片">清理未引用图片…</button>
+        </div>
         <div class="settings-inline-row"><button type="button" class="small-command shortcut-settings-button" data-action="shortcuts">自定义快捷键</button><div class="system-settings" ${desktop ? '' : 'hidden'}><button type="button" class="small-command" data-action="default-app">${icon('arrow-up-right')} Markdown 默认打开方式</button></div></div>
       </div>
     </details>
@@ -300,7 +311,21 @@ document.querySelector('#app').innerHTML = `
   <dialog id="embed-warning-dialog" class="history-error-dialog" aria-labelledby="embed-warning-title"><form method="dialog"><div class="dialog-heading"><h2 id="embed-warning-title">开启图片内嵌保存</h2><button class="icon-button" value="cancel" aria-label="取消开启">${icon('x')}</button></div><div class="history-error-content"><p>开启后，保存或另存为会把本地图片写进 MD。建议先另存副本，保留原始引用。</p><p>Base64数据通常比原图片增加约三分之一体积，源码更长，部分Markdown软件和GitHub页面可能不显示。SVG及BMP会转成PNG，SVG不再保留矢量缩放特性。</p><p>明确占位引用会保留原文。缺图、无法转换或图片内嵌超限时，会提示并由你选择保留引用后保存；文档本身超限或写入失败仍会停止。关闭开关不会还原已内嵌的图片；含图片的段落可能规范化Markdown写法。</p></div><div class="dialog-footer"><button class="small-command" value="cancel">取消</button><button class="primary-command" value="enable">了解并开启</button></div></form></dialog>
   <dialog id="save-images-dialog" class="history-error-dialog" aria-labelledby="save-images-title"><form method="dialog"><div class="dialog-heading"><h2 id="save-images-title">部分图片未能内嵌</h2><button class="icon-button" value="cancel" aria-label="取消保存">${icon('x')}</button></div><div class="history-error-content"><p>继续保存会保留以下图片的原引用，正文不会丢弃；其他可读取的图片仍会内嵌。移走原图片后，这些引用可能无法显示。</p><ul id="save-image-issues"></ul></div><div class="dialog-footer"><button class="small-command" value="cancel">返回检查</button><button class="primary-command" value="save">保留原引用并保存</button></div></form></dialog>
   <dialog id="shortcuts-dialog" class="shortcuts-dialog" aria-labelledby="shortcuts-title"><form method="dialog"><div class="dialog-heading"><h2 id="shortcuts-title">自定义快捷键</h2><button class="icon-button" aria-label="关闭快捷键设置">${icon('x')}</button></div><div class="shortcuts-content" id="shortcuts-list"></div><p id="shortcut-error" role="alert"></p><div class="dialog-footer"><button type="button" class="small-command" data-action="shortcuts-reset">恢复默认</button><button type="button" class="primary-command" data-action="shortcuts-save">保存快捷键</button></div></form></dialog>
-  <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title"><form id="export-form"><div class="dialog-heading"><h2 id="export-title">导出文档</h2><button type="button" class="icon-button" data-action="export-close" aria-label="关闭导出">${icon('x')}</button></div><div class="export-content"><label class="select-setting" for="export-format">文件格式<select id="export-format"><option value="pdf">PDF</option><option value="html">HTML</option><option value="docx">Word (.docx)</option></select></label><div class="export-quick-actions"><button type="button" class="small-command" data-action="copy-doc-rich">复制全文为富文本</button><button type="button" class="small-command" data-action="open-share-card">生成分享长图卡片</button></div><p id="export-status" role="status"></p></div><div class="dialog-footer"><button type="button" class="small-command" data-action="export-close">取消</button><button type="submit" class="primary-command" id="export-submit">导出</button></div></form></dialog>
+  <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title"><form id="export-form"><div class="dialog-heading"><h2 id="export-title">导出文档</h2><button type="button" class="icon-button" data-action="export-close" aria-label="关闭导出">${icon('x')}</button></div><div class="export-content">
+    <label class="select-setting" for="export-format">文件格式<select id="export-format"><option value="pdf">PDF</option><option value="html">HTML</option><option value="docx">Word (.docx)</option></select></label>
+    <div id="export-page-options" class="export-page-options">
+      <div class="export-page-grid">
+        <label class="select-setting" for="export-page-size">纸张幅面<select id="export-page-size"><option value="A4">A4（210 × 297 mm）</option><option value="Letter">Letter（8.5 × 11 in）</option><option value="A3">A3（297 × 420 mm）</option><option value="B5">B5（176 × 250 mm）</option></select></label>
+        <label class="select-setting" for="export-orientation">排版方向<select id="export-orientation"><option value="portrait">纵向（Portrait）</option><option value="landscape">横向（Landscape）</option></select></label>
+      </div>
+      <label class="select-setting" for="export-margins">页面边距<select id="export-margins"><option value="narrow">紧凑边距（12 mm）</option><option value="normal">标准边距（18 mm）</option><option value="wide">宽阔留白（25 mm）</option></select></label>
+      <label class="checkbox-setting" id="export-header-footer-row"><input id="export-header-footer" type="checkbox">显示 PDF 页眉标题与底部页码</label>
+    </div>
+    <label class="checkbox-setting"><input id="export-auto-toc" type="checkbox">自动在文档首部插入章节目录（TOC）</label>
+    <div class="export-quick-actions"><button type="button" class="small-command" data-action="copy-doc-rich">复制全文为富文本</button><button type="button" class="small-command" data-action="open-share-card">生成分享长图卡片</button></div>
+    <p id="export-status" role="status"></p>
+  </div><div class="dialog-footer"><button type="button" class="small-command" data-action="export-close">取消</button><button type="submit" class="primary-command" id="export-submit">导出</button></div></form></dialog>
+  <dialog id="asset-cleanup-dialog" class="asset-cleanup-dialog" aria-labelledby="asset-cleanup-title"><form method="dialog"><div class="dialog-heading"><h2 id="asset-cleanup-title">本地图片资源清理</h2><button type="button" class="icon-button" data-action="asset-cleanup-close" aria-label="关闭资源清理">${icon('x')}</button></div><div class="asset-cleanup-content"><p id="asset-cleanup-summary" class="asset-cleanup-summary"></p><div id="asset-cleanup-list" class="asset-cleanup-list" role="list"></div></div><div class="dialog-footer"><button type="button" class="small-command" data-action="asset-cleanup-close">取消</button><button type="button" class="primary-command danger-primary" id="asset-cleanup-confirm" data-action="asset-cleanup-confirm">确认清理孤立图片</button></div></form></dialog>
   <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title"><form method="dialog">
     <div class="dialog-heading"><h2 id="about-title">软件说明</h2><button class="icon-button" aria-label="关闭软件说明">${icon('x')}</button></div>
     <div class="about-content">
@@ -364,19 +389,74 @@ document.querySelector('#app').innerHTML = `
   <dialog id="diagram-dialog" class="diagram-dialog" aria-labelledby="diagram-title"><div class="dialog-heading"><h2 id="diagram-title">图表</h2><div class="diagram-view-controls">${button('zoom-out', '缩小图表', 'diagram-zoom-out')}<output id="diagram-zoom">100%</output>${button('zoom-in', '放大图表', 'diagram-zoom-in')}${button('maximize', '适应宽度', 'diagram-fit')}<span class="tool-separator"></span>${button('code-2', '编辑图表源码', 'diagram-source')}${button('x', '关闭图表', 'diagram-close')}</div></div><div id="diagram-viewport" class="diagram-viewport" tabindex="0" aria-label="图表浏览区"><div id="diagram-stage"></div></div></dialog>
   <dialog id="mindmap-dialog" class="mindmap-dialog" aria-labelledby="mindmap-title"><div class="dialog-heading"><h2 id="mindmap-title">章节结构思维导图</h2><div class="diagram-view-controls"><span class="mindmap-stats" id="mindmap-stats"></span><button type="button" class="icon-button" data-mindmap-zoom="out" title="缩小导图" aria-label="缩小导图">${icon('zoom-out')}</button><button type="button" class="small-command mindmap-zoom-reset" data-mindmap-zoom="reset" id="mindmap-zoom-label" title="重置缩放">100%</button><button type="button" class="icon-button" data-mindmap-zoom="in" title="放大导图" aria-label="放大导图">${icon('zoom-in')}</button><span class="tool-separator"></span><button type="button" class="icon-button" data-action="close-mindmap" title="关闭思维导图" aria-label="关闭思维导图">${icon('x')}</button></div></div><div id="mindmap-viewport" class="mindmap-viewport" tabindex="0" aria-label="思维导图浏览区"><div id="mindmap-stage" class="mindmap-stage"></div></div></dialog>
   <dialog id="share-card-dialog" class="share-card-dialog" aria-labelledby="share-card-title"><div class="dialog-heading"><h2 id="share-card-title">生成分享长图卡片</h2><div class="share-card-theme-group" role="group" aria-label="卡片主题"><button type="button" class="small-command share-card-theme-btn active" data-card-theme-option="jade" aria-pressed="true">竹青纸笺</button><button type="button" class="small-command share-card-theme-btn" data-card-theme-option="warm" aria-pressed="false">暖米宣纸</button><button type="button" class="small-command share-card-theme-btn" data-card-theme-option="dark" aria-pressed="false">玄墨夜读</button><span class="tool-separator"></span><button type="button" class="icon-button" data-action="share-card-close" aria-label="关闭分享卡片">${icon('x')}</button></div></div><div class="share-card-viewport"><article class="share-card-sheet" id="share-card-sheet" data-card-theme="jade"><header class="share-card-header"><span class="share-card-doc-title" id="share-card-doc-title"></span><time class="share-card-date" id="share-card-date"></time></header><div class="share-card-body" id="share-card-body"></div><footer class="share-card-footer"><span class="share-card-brand">Inklet 墨点 · 沉浸式读写工作台</span><span class="share-card-wordcount" id="share-card-wordcount"></span></footer></article></div><div class="dialog-footer"><button type="button" class="small-command" data-action="share-card-copy-rich">复制卡片富文本</button><button type="button" class="primary-command" data-action="share-card-download">导出高清 PNG 卡片</button></div></dialog>
-  <div class="table-tools" id="table-tools" hidden aria-label="表格操作">${button('rows-3', '下方插入行', 'row-add')}${button('columns-2', '右侧插入列', 'column-add')}${button('trash-2', '删除当前行', 'row-delete')}${button('x', '删除当前列', 'column-delete')}</div>
+  <dialog id="command-palette-dialog" class="command-palette-dialog" aria-labelledby="command-palette-title">
+    <div class="command-palette-header">
+      <span class="command-palette-icon" aria-hidden="true">${icon('terminal')}</span>
+      <input type="search" id="command-palette-input" class="command-palette-input" placeholder="输入命令、排版动作，或输入 # 跳转章节标题…" aria-label="搜索命令或章节" autocomplete="off" spellcheck="false">
+      <kbd class="command-palette-esc">Esc</kbd>
+      <button type="button" class="icon-button" data-action="command-palette-close" aria-label="关闭命令面板">${icon('x')}</button>
+    </div>
+    <div id="command-palette-list" class="command-palette-list" role="listbox" aria-label="可用命令列表"></div>
+    <div class="command-palette-footer" id="command-palette-title">
+      <span><kbd>↑↓</kbd> 选择 · <kbd>Enter</kbd> 执行 · 输入 <kbd>#</kbd> 筛选大纲章节</span>
+      <span id="command-palette-count"></span>
+    </div>
+  </dialog>
+  <div id="word-stats-popover" class="word-stats-popover" role="region" aria-label="字数与阅读时长统计" hidden>
+    <div class="word-stats-header">
+      <strong>文档字数与阅读统计</strong>
+      <button type="button" class="icon-button" data-action="close-word-stats" aria-label="关闭字数统计">${icon('x')}</button>
+    </div>
+    <div id="word-stats-selection-banner" class="word-stats-selection-banner" hidden></div>
+    <div class="word-stats-grid" id="word-stats-grid"></div>
+    <div class="word-stats-footer" id="word-stats-footer"></div>
+  </div>
+  <div id="folder-context-menu" class="folder-context-menu" role="menu" aria-label="文件夹节点菜单" hidden>
+    <button type="button" role="menuitem" data-folder-menu="open">${icon('file-text')}<span>打开文档</span></button>
+    <button type="button" role="menuitem" data-folder-menu="new-file">${icon('file-plus-2')}<span>新建 Markdown 文档</span></button>
+    <button type="button" role="menuitem" data-folder-menu="new-dir">${icon('folder-plus')}<span>新建子文件夹</span></button>
+    <div class="folder-context-divider"></div>
+    <button type="button" role="menuitem" data-folder-menu="rename">${icon('pencil')}<span>重命名…</span></button>
+    <button type="button" role="menuitem" data-folder-menu="reveal">${icon('external-link')}<span>在资源管理器中显示</span></button>
+    <div class="folder-context-divider"></div>
+    <button type="button" role="menuitem" class="danger" data-folder-menu="delete">${icon('trash-2')}<span>删除…</span></button>
+  </div>
+  <div class="table-tools" id="table-tools" role="toolbar" hidden aria-label="表格操作">
+    <div class="table-tools-group" role="group" aria-label="列对齐">
+      ${button('align-left', '当前列左对齐', 'table-align-left', 'data-table-align="left" aria-pressed="false"')}
+      ${button('align-center', '当前列居中对齐', 'table-align-center', 'data-table-align="center" aria-pressed="false"')}
+      ${button('align-right', '当前列右对齐', 'table-align-right', 'data-table-align="right" aria-pressed="false"')}
+    </div>
+    <span class="tool-separator"></span>
+    <div class="table-tools-group" role="group" aria-label="插入行列">
+      <button type="button" class="table-tool-pill" data-action="row-add-before" title="上方插入行" aria-label="上方插入行">↑+行</button>
+      <button type="button" class="table-tool-pill" data-action="row-add" title="下方插入行" aria-label="下方插入行">↓+行</button>
+      <button type="button" class="table-tool-pill" data-action="column-add-before" title="左侧插入列" aria-label="左侧插入列">←+列</button>
+      <button type="button" class="table-tool-pill" data-action="column-add" title="右侧插入列" aria-label="右侧插入列">→+列</button>
+    </div>
+    <span class="tool-separator"></span>
+    <div class="table-tools-group" role="group" aria-label="复制表格">
+      <button type="button" class="table-tool-pill" data-action="table-copy-tsv" title="复制为 TSV（可直接粘贴到 Excel / 飞书表格）" aria-label="复制表格为 TSV">${icon('copy')}<span>TSV</span></button>
+      <button type="button" class="table-tool-pill" data-action="table-copy-csv" title="复制为标准 CSV" aria-label="复制表格为 CSV">CSV</button>
+    </div>
+    <span class="tool-separator"></span>
+    <div class="table-tools-group" role="group" aria-label="删除行列与表格">
+      <button type="button" class="table-tool-pill danger" data-action="row-delete" title="删除当前行" aria-label="删除当前行">-行</button>
+      <button type="button" class="table-tool-pill danger" data-action="column-delete" title="删除当前列" aria-label="删除当前列">-列</button>
+      ${button('trash-2', '删除整张表格', 'table-delete', 'class="icon-button danger-icon"')}
+    </div>
+  </div>
   <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple hidden>
   <div id="toast" role="status" hidden></div>
 `;
 createIcons({ icons: iconSet, attrs: { 'stroke-width': 1.7 } });
-if (__INKLET_DONATION__) import('./donation.js').then(module => module.mountDonation()).catch(error => console.error('Donation interface unavailable', error));
 const startupState = await helloPromise;
 const startupSession = startupState.session || null;
 const startupDocument = startupSession ? { ...startupSession.info, id: startupSession.documentId, text: startupSession.session.source } : startupState.document || (desktop ? { name: '未命名.md', text: '' } : { name: '写作手记.md', text: sample });
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 settings = { ...settings, ...startupState.settings, typewriter: false };
 if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
 if (startupState.settings && startupState.settings.backgroundPaletteVersion === undefined) {
@@ -507,7 +587,7 @@ const common = {
 };
 const sourceEditor = new SourceEditor(find('#source-editor'), { ...common, matches: matchesForSource, change: changes => {
   for (const change of [...changes].reverse()) changeDocument(change, 'source');
-}, codeColors: () => paneCodeColors(settings.leftTheme, settings.codeColors), dark: () => themes[settings.leftTheme]?.family === 'dark' });
+}, codeColors: () => paneCodeColors(settings.leftTheme, settings.codeColors), dark: () => themes[settings.leftTheme]?.family === 'dark', lineNumbers: () => settings.sourceLineNumbers !== false, spellcheck: () => settings.sourceSpellcheck === true });
 let activeImageTarget = null;
 let imageToolsHideTimer = null;
 function hideImageTools() {
@@ -862,7 +942,139 @@ function renderWorkspace() {
     list.append(buildWorkspaceFileRow(entry));
   }
   if (!entries.length) { const empty = document.createElement('p'); empty.className = 'workspace-empty'; empty.textContent = '暂无打开文件'; list.append(empty); }
+  if (find('#workspace-search-input')?.value?.trim()) scheduleWorkspaceSearch();
   createIcons({ icons: iconSet });
+}
+
+let workspaceSearchTimer = null;
+let workspaceSearchRequestId = 0;
+const workspaceTextCache = new Map();
+
+async function resolveWorkspaceEntryText(entry) {
+  if (!entry) return '';
+  if (entry.id === recoveryDocumentId) return documentSession.source;
+  if (entry.state?.session) return entry.state.session.source;
+  const cached = workspaceTextCache.get(entry.id);
+  if (cached && cached.used === entry.used && cached.path === entry.info?.path) return cached.text;
+  try {
+    if (entry.stored) {
+      const saved = await call('readSession', { documentId: entry.id });
+      const text = typeof saved?.session?.source === 'string' ? saved.session.source : '';
+      workspaceTextCache.set(entry.id, { used: entry.used, path: entry.info?.path, text });
+      return text;
+    }
+    const loaded = await call('loadDocument', { documentId: entry.id });
+    const text = typeof loaded?.text === 'string' ? loaded.text : '';
+    workspaceTextCache.set(entry.id, { used: entry.used, path: entry.info?.path, text });
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+async function runWorkspaceSearchNow() {
+  const input = find('#workspace-search-input');
+  const resultsEl = find('#workspace-search-results');
+  const statusEl = find('#workspace-search-status');
+  const filesEl = find('#workspace-files');
+  if (!input || !resultsEl || !statusEl || !filesEl) return;
+  const query = input.value;
+  if (!query.trim()) {
+    resultsEl.hidden = true;
+    resultsEl.replaceChildren();
+    statusEl.hidden = true;
+    statusEl.textContent = '';
+    filesEl.hidden = false;
+    input.classList.remove('search-input-invalid');
+    return;
+  }
+  const reqId = ++workspaceSearchRequestId;
+  const sensitive = find('#workspace-case-toggle')?.getAttribute('aria-pressed') === 'true';
+  const regex = find('#workspace-regex-toggle')?.getAttribute('aria-pressed') === 'true';
+  const entries = workspaceEntries();
+  const docs = [];
+  for (const entry of entries) {
+    const text = await resolveWorkspaceEntryText(entry);
+    if (reqId !== workspaceSearchRequestId) return;
+    docs.push({ id: entry.id, name: entry.info.name, path: entry.info.path, text });
+  }
+  const searchRes = searchWorkspaceDocuments(docs, query, { sensitive, regex, perDocLimit: 40 });
+  if (reqId !== workspaceSearchRequestId) return;
+  resultsEl.replaceChildren();
+  filesEl.hidden = true;
+  resultsEl.hidden = false;
+  statusEl.hidden = false;
+
+  if (searchRes.error) {
+    input.classList.add('search-input-invalid');
+    statusEl.textContent = '正则表达式无效';
+    return;
+  }
+  input.classList.remove('search-input-invalid');
+  statusEl.textContent = searchRes.totalMatches > 0
+    ? `${searchRes.groups.length} 个文档 · 共 ${searchRes.totalMatches} 处匹配`
+    : '未找到匹配内容';
+
+  if (!searchRes.groups.length) {
+    const empty = document.createElement('p');
+    empty.className = 'workspace-empty';
+    empty.textContent = '已打开的文档中无匹配项';
+    resultsEl.append(empty);
+    return;
+  }
+
+  for (const group of searchRes.groups) {
+    const groupBox = document.createElement('div');
+    groupBox.className = 'workspace-hit-group';
+    groupBox.dataset.hitDocId = group.id;
+    const header = document.createElement('div');
+    header.className = 'workspace-hit-header';
+    const docName = document.createElement('span');
+    docName.className = 'workspace-hit-docname';
+    docName.textContent = group.name;
+    const badge = document.createElement('span');
+    badge.className = 'workspace-folder-badge';
+    badge.textContent = String(group.count);
+    header.append(docName, badge);
+    groupBox.append(header);
+
+    for (const hit of group.hits) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'workspace-hit-item';
+      btn.dataset.workspaceHitDoc = group.id;
+      btn.dataset.workspaceHitFrom = String(hit.from);
+      btn.dataset.workspaceHitTo = String(hit.to);
+      const lineBadge = document.createElement('span');
+      lineBadge.className = 'workspace-hit-line';
+      lineBadge.textContent = `L${hit.lineNumber}`;
+      const snippet = document.createElement('span');
+      snippet.className = 'workspace-hit-snippet';
+      const pre = document.createElement('span');
+      pre.textContent = hit.prefix;
+      const mark = document.createElement('mark');
+      mark.textContent = hit.highlight;
+      const suf = document.createElement('span');
+      suf.textContent = hit.suffix;
+      snippet.append(pre, mark, suf);
+      btn.append(lineBadge, snippet);
+      groupBox.append(btn);
+    }
+    resultsEl.append(groupBox);
+  }
+}
+
+function scheduleWorkspaceSearch() {
+  clearTimeout(workspaceSearchTimer);
+  const query = find('#workspace-search-input')?.value || '';
+  if (!query.trim()) {
+    runWorkspaceSearchNow();
+    return;
+  }
+  workspaceSearchTimer = setTimeout(() => {
+    workspaceSearchTimer = null;
+    runWorkspaceSearchNow();
+  }, 60);
 }
 
 let mindmapZoom = 1;
@@ -954,85 +1166,24 @@ function openOutlineMindmap() {
 }
 
 let shareCardMarkdown = '';
+let shareCardIsFullDocument = false;
 let shareCardTheme = 'jade';
+let shareCardRenderId = 0;
+let shareCardRenderedHtml = '';
 
-function formatInlineRichFragment(text) {
-  let s = escapeMindmapXml(text);
-  s = s.replace(/`([^`\n]+)`/g, '<code style="background:#e8f0ec;color:#1d5c47;padding:2px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:0.9em;">$1</code>');
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-weight:700;color:#183a2f;">$1</strong>');
-  s = s.replace(/\*([^*\n]+)\*/g, '<em style="font-style:italic;">$1</em>');
-  s = s.replace(/~~([^~\n]+)~~/g, '<del style="color:#74817d;">$1</del>');
-  s = s.replace(/==([^=\n]+)==/g, '<mark style="background:#fef08a;color:#1e293b;padding:1px 4px;border-radius:3px;">$1</mark>');
-  s = s.replace(/\^([^^\s\n]+)\^/g, '<sup style="font-size:0.76em;">$1</sup>');
-  s = s.replace(/~([^~\s\n]+)~/g, '<sub style="font-size:0.76em;">$1</sub>');
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" style="color:#286d5a;text-decoration:underline;">$1</a>');
-  return s;
-}
-
-function buildInlineRichHtml(markdownInput) {
-  const raw = String(markdownInput || documentSession.source || '').trim();
-  const lines = raw.split(/\r?\n/);
-  const blocks = [];
-  let inCode = false;
-  let codeLines = [];
-  for (const line of lines) {
-    if (line.trimStart().startsWith('```')) {
-      if (inCode) {
-        blocks.push(`<pre style="margin:14px 0;padding:12px 14px;background:#1e293b;color:#f8fafc;border-radius:8px;font-family:Consolas,monospace;font-size:13.5px;line-height:1.6;overflow-x:auto;"><code>${escapeMindmapXml(codeLines.join('\n'))}</code></pre>`);
-        codeLines = [];
-        inCode = false;
-      } else {
-        inCode = true;
-      }
-      continue;
-    }
-    if (inCode) {
-      codeLines.push(line);
-      continue;
-    }
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const hMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-    if (hMatch) {
-      const level = hMatch[1].length;
-      const sizes = { 1: '22px', 2: '19px', 3: '17px', 4: '15.5px' };
-      blocks.push(`<h${level} style="color:#1b4d3e;font-weight:700;font-size:${sizes[level]};margin:18px 0 10px;line-height:1.4;border-left:4px solid #286d5a;padding-left:10px;">${formatInlineRichFragment(hMatch[2])}</h${level}>`);
-      continue;
-    }
-    if (trimmed.startsWith('>')) {
-      const quoteBody = trimmed.replace(/^>\s*/, '');
-      const calloutMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i.exec(quoteBody);
-      if (calloutMatch) {
-        const kind = calloutMatch[1].toUpperCase();
-        const title = calloutMatch[2] || kind;
-        blocks.push(`<blockquote data-rich-callout="${kind.toLowerCase()}" style="margin:12px 0;padding:10px 14px;border-left:4px solid #286d5a;background:#eef6f2;border-radius:7px;color:#1b4d3e;font-weight:600;">${formatInlineRichFragment(title)}</blockquote>`);
-      } else {
-        blocks.push(`<blockquote style="margin:12px 0;padding:10px 14px;border-left:3.5px solid #286d5a;background:#f2f7f4;border-radius:6px;color:#3d524c;">${formatInlineRichFragment(quoteBody)}</blockquote>`);
-      }
-      continue;
-    }
-    const taskMatch = /^[-*+]\s+\[([ xX])\]\s+(.+)$/.exec(trimmed);
-    if (taskMatch) {
-      const checked = taskMatch[1].toLowerCase() === 'x';
-      blocks.push(`<p style="margin:6px 0;line-height:1.8;"><span style="display:inline-block;margin-right:6px;color:#286d5a;font-weight:700;">${checked ? '☑' : '☐'}</span>${formatInlineRichFragment(taskMatch[2])}</p>`);
-      continue;
-    }
-    const listMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
-    if (listMatch) {
-      blocks.push(`<p style="margin:6px 0;padding-left:14px;line-height:1.8;">• ${formatInlineRichFragment(listMatch[1])}</p>`);
-      continue;
-    }
-    blocks.push(`<p style="margin:10px 0;line-height:1.85;color:#243330;">${formatInlineRichFragment(trimmed)}</p>`);
-  }
-  if (inCode && codeLines.length) {
-    blocks.push(`<pre style="margin:14px 0;padding:12px 14px;background:#1e293b;color:#f8fafc;border-radius:8px;font-family:Consolas,monospace;font-size:13.5px;line-height:1.6;"><code>${escapeMindmapXml(codeLines.join('\n'))}</code></pre>`);
-  }
-  return `<section class="inklet-rich-copy" style="font-family:'Literata','Noto Serif SC','Microsoft YaHei',serif;color:#243330;line-height:1.85;font-size:16px;">${blocks.join('')}</section>`;
+async function buildAstRichHtml(markdownInput, theme = 'jade') {
+  const raw = String(markdownInput ?? documentSession.source ?? '').trim();
+  return renderRichFragmentHtml(raw, {
+    theme,
+    codeColors: settings.codeColors || {},
+    readAsset: path => call('readAsset', { path }),
+    resolveUrl: path => assetUrl(path, documentInfo.path),
+  });
 }
 
 async function copyMarkdownAsRichText(markdownInput) {
   const raw = String(markdownInput || documentSession.source || '').trim();
-  const html = buildInlineRichHtml(raw);
+  const html = await buildAstRichHtml(raw, 'jade');
   window.__lastCopiedRichHtml = html;
   window.__lastCopiedPlainText = raw;
   try {
@@ -1053,7 +1204,8 @@ async function copyMarkdownAsRichText(markdownInput) {
   return html;
 }
 
-function renderShareCardPreview() {
+async function renderShareCardPreview() {
+  const reqId = ++shareCardRenderId;
   const sheet = find('#share-card-sheet');
   sheet.dataset.cardTheme = shareCardTheme;
   for (const btn of document.querySelectorAll('[data-card-theme-option]')) {
@@ -1065,71 +1217,687 @@ function renderShareCardPreview() {
   find('#share-card-doc-title').textContent = title;
   const now = new Date();
   find('#share-card-date').textContent = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  find('#share-card-body').innerHTML = buildInlineRichHtml(shareCardMarkdown);
-  const charCount = String(shareCardMarkdown || '').replace(/\s+/g, '').length;
-  find('#share-card-wordcount').textContent = `精选摘录 · ${charCount} 字`;
+  const stats = wordStatistics(parseDocument(String(shareCardMarkdown || '')).doc);
+  find('#share-card-wordcount').textContent = `${shareCardIsFullDocument ? '全文长图' : '精选摘录'} · ${stats.total} 字`;
+  const renderedHtml = await buildAstRichHtml(shareCardMarkdown, shareCardTheme);
+  if (reqId !== shareCardRenderId) return;
+  shareCardRenderedHtml = renderedHtml;
+  find('#share-card-body').innerHTML = renderedHtml;
 }
 
-function openShareCardDialog(markdownInput) {
+async function openShareCardDialog(markdownInput) {
   const selectedMd = String(markdownInput || '').trim();
-  shareCardMarkdown = selectedMd || documentSession.source.trim().slice(0, 800);
-  renderShareCardPreview();
+  shareCardIsFullDocument = !selectedMd;
+  shareCardMarkdown = selectedMd || documentSession.source.trim();
   const exportDialog = find('#export-dialog');
   if (exportDialog?.open) exportDialog.close();
   const dialog = find('#share-card-dialog');
   if (!dialog.open) dialog.showModal();
+  await renderShareCardPreview();
 }
 
-function exportShareCardPng() {
-  const palettes = {
-    jade: { bg: '#f4f8f5', card: '#ffffff', border: '#cde0d6', title: '#1b4d3e', text: '#243330', muted: '#647870', accent: '#286d5a' },
-    warm: { bg: '#f8f3e8', card: '#fffdf8', border: '#e5d8c3', title: '#5c3d1e', text: '#362b1e', muted: '#85725c', accent: '#9a6324' },
-    dark: { bg: '#131a18', card: '#1c2623', border: '#2e403b', title: '#8ce0c3', text: '#e2ece9', muted: '#8fa39d', accent: '#48b893' },
-  };
-  const pal = palettes[shareCardTheme] || palettes.jade;
-  const plainLines = String(shareCardMarkdown || '').replace(/^#{1,6}\s+/gm, '').replace(/[*_~`=]/g, '').split(/\r?\n/).filter(Boolean);
-  const wrappedLines = [];
-  for (const paragraph of plainLines) {
-    for (let i = 0; i < paragraph.length; i += 28) {
-      wrappedLines.push(paragraph.slice(i, i + 28));
+async function exportShareCardPng() {
+  const downloadBtn = find('[data-action="share-card-download"]');
+  if (downloadBtn) downloadBtn.disabled = true;
+  try {
+    if (!shareCardRenderedHtml) {
+      await renderShareCardPreview();
+    }
+    const title = (documentInfo.name || '未命名手稿').replace(/\.md$/i, '');
+    const dateText = find('#share-card-date')?.textContent || '';
+    const wordCountText = find('#share-card-wordcount')?.textContent || '';
+    const result = await rasterizeShareCardToPng({
+      sheetElement: find('#share-card-sheet'),
+      theme: shareCardTheme,
+      title,
+      dateText,
+      wordCountText,
+      bodyHtml: shareCardRenderedHtml,
+      scale: 2,
+    });
+    const dataUrl = result.dataUrl;
+    window.__lastExportedCardDataUrl = dataUrl;
+    window.__lastExportedCardSize = { width: result.width, height: result.height };
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `${(documentInfo.name || '手稿').replace(/\.md$/i, '')}-分享卡片.png`;
+    link.click();
+    toast('已导出高清 PNG 分享卡片');
+  } finally {
+    if (downloadBtn) downloadBtn.disabled = false;
+  }
+}
+
+// --- P1-1: Native & Mock Folder Explorer Tree + Context Menu ---
+let mountedFolderState = {
+  rootPath: null,
+  rootName: '',
+  sectionCollapsed: false,
+  expandedDirs: new Set(),
+  cache: new Map(),
+};
+let folderContextMenuTarget = null;
+
+function normalizePathKey(p) {
+  return String(p || '').replaceAll('\\', '/').replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase();
+}
+
+function hydrateMountedFolder(listing) {
+  if (!listing || !listing.rootPath) return;
+  mountedFolderState.rootPath = listing.rootPath;
+  mountedFolderState.rootName = listing.rootName || listing.rootPath.split(/[\\/]/).filter(Boolean).pop() || listing.rootPath;
+  mountedFolderState.expandedDirs.clear();
+  mountedFolderState.cache.clear();
+  mountedFolderState.expandedDirs.add(normalizePathKey(listing.rootPath));
+  mountedFolderState.cache.set(normalizePathKey(listing.path || listing.rootPath), listing.entries || []);
+  renderMountedFolderTree();
+}
+
+async function openMountedFolder(explicitPath = '') {
+  const args = explicitPath ? { path: explicitPath } : {};
+  const listing = await call('openFolder', args);
+  if (!listing) return;
+  hydrateMountedFolder(listing);
+  setNavigationTab('workspace');
+  if (!settings.sidebar) { settings.sidebar = true; applySettings(); }
+  toast(`已打开文件夹：${mountedFolderState.rootName}`);
+}
+
+async function closeMountedFolder() {
+  await call('closeFolder').catch(() => {});
+  mountedFolderState.rootPath = null;
+  mountedFolderState.rootName = '';
+  mountedFolderState.expandedDirs.clear();
+  mountedFolderState.cache.clear();
+  closeFolderContextMenu();
+  renderMountedFolderTree();
+}
+
+async function refreshFolderDirectory(dirPath = mountedFolderState.rootPath) {
+  if (!mountedFolderState.rootPath || !dirPath) return;
+  const listing = await call('listDirectory', { path: dirPath });
+  if (listing) {
+    mountedFolderState.cache.set(normalizePathKey(listing.path || dirPath), listing.entries || []);
+  }
+}
+
+async function refreshAllExpandedFolderDirectories() {
+  if (!mountedFolderState.rootPath) return;
+  await refreshFolderDirectory(mountedFolderState.rootPath);
+  for (const key of [...mountedFolderState.expandedDirs]) {
+    if (key === normalizePathKey(mountedFolderState.rootPath)) continue;
+    let foundActual = null;
+    for (const entries of mountedFolderState.cache.values()) {
+      for (const item of entries) {
+        if (item.kind === 'directory' && normalizePathKey(item.path) === key) {
+          foundActual = item.path;
+          break;
+        }
+      }
+      if (foundActual) break;
+    }
+    if (foundActual) {
+      await refreshFolderDirectory(foundActual).catch(() => {
+        mountedFolderState.expandedDirs.delete(key);
+        mountedFolderState.cache.delete(key);
+      });
     }
   }
-  const visibleLines = wrappedLines.slice(0, 22);
-  const scale = 2;
-  const width = 680;
-  const height = Math.max(360, 180 + visibleLines.length * 32);
-  const canvas = document.createElement('canvas');
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-  ctx.fillStyle = pal.bg;
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = pal.card;
-  ctx.strokeStyle = pal.border;
-  ctx.lineWidth = 1.5;
-  ctx.fillRect(28, 28, width - 56, height - 56);
-  ctx.strokeRect(28, 28, width - 56, height - 56);
-  ctx.fillStyle = pal.accent;
-  ctx.fillRect(28, 28, 6, height - 56);
-  ctx.fillStyle = pal.title;
-  ctx.font = 'bold 20px "Microsoft YaHei", sans-serif';
-  ctx.fillText((documentInfo.name || '未命名手稿').replace(/\.md$/i, ''), 56, 72);
-  ctx.fillStyle = pal.text;
-  ctx.font = '15px "Microsoft YaHei", serif';
-  visibleLines.forEach((ln, idx) => {
-    ctx.fillText(ln, 56, 118 + idx * 30);
+  renderMountedFolderTree();
+}
+
+async function toggleMountedSubfolder(dirPath) {
+  const key = normalizePathKey(dirPath);
+  if (mountedFolderState.expandedDirs.has(key)) {
+    mountedFolderState.expandedDirs.delete(key);
+    renderMountedFolderTree();
+    return;
+  }
+  if (!mountedFolderState.cache.has(key)) {
+    await refreshFolderDirectory(dirPath);
+  }
+  mountedFolderState.expandedDirs.add(key);
+  renderMountedFolderTree();
+}
+
+function renderMountedFolderTree() {
+  const section = find('#mounted-folder-section');
+  const tree = find('#mounted-folder-tree');
+  if (!section || !tree) return;
+  if (!mountedFolderState.rootPath) {
+    section.hidden = true;
+    tree.replaceChildren();
+    return;
+  }
+  section.hidden = false;
+  find('#mounted-folder-name').textContent = mountedFolderState.rootName;
+  find('#mounted-folder-toggle').title = mountedFolderState.rootPath;
+  find('#mounted-folder-toggle').setAttribute('aria-expanded', String(!mountedFolderState.sectionCollapsed));
+  find('#mounted-folder-toggle').classList.toggle('collapsed', mountedFolderState.sectionCollapsed);
+  tree.hidden = mountedFolderState.sectionCollapsed;
+  tree.replaceChildren();
+  if (mountedFolderState.sectionCollapsed) return;
+
+  const activeDocKey = documentInfo.path ? normalizePathKey(documentInfo.path) : '';
+  const rootEntries = mountedFolderState.cache.get(normalizePathKey(mountedFolderState.rootPath)) || [];
+  if (!rootEntries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'mounted-folder-empty';
+    empty.textContent = '文件夹暂无 Markdown 文档，点击右上角 + 新建';
+    tree.append(empty);
+    createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.7 } });
+    return;
+  }
+
+  const renderNodes = (entries, depth, container) => {
+    for (const item of entries) {
+      const itemKey = normalizePathKey(item.path);
+      const isDir = item.kind === 'directory';
+      const isExpanded = isDir && mountedFolderState.expandedDirs.has(itemKey);
+      const isActiveFile = !isDir && activeDocKey && itemKey === activeDocKey;
+
+      const row = document.createElement('div');
+      row.className = 'folder-tree-row' + (isActiveFile ? ' active' : '');
+      row.dataset.treePath = item.path;
+      row.dataset.treeKind = item.kind;
+      row.dataset.treeName = item.name;
+      row.style.setProperty('--tree-depth', String(depth));
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'folder-tree-item';
+      mainBtn.setAttribute('role', 'treeitem');
+      if (isDir) {
+        mainBtn.dataset.folderTreeDir = item.path;
+        mainBtn.setAttribute('aria-expanded', String(isExpanded));
+      } else {
+        mainBtn.dataset.folderTreeFile = item.path;
+        if (isActiveFile) mainBtn.setAttribute('aria-current', 'page');
+      }
+      mainBtn.title = item.path;
+      const caretHtml = isDir
+        ? `<span class="folder-tree-caret${isExpanded ? ' expanded' : ''}">${icon('chevron-right')}</span>`
+        : '<span class="folder-tree-caret-spacer"></span>';
+      const itemIcon = isDir ? icon('folder-open') : icon('file-text');
+      mainBtn.innerHTML = `${caretHtml}<span class="folder-tree-icon">${itemIcon}</span><span class="folder-tree-label"></span>`;
+      mainBtn.querySelector('.folder-tree-label').textContent = item.name;
+
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'icon-button folder-tree-more';
+      moreBtn.dataset.folderTreeMenu = item.path;
+      moreBtn.title = `操作 ${item.name}`;
+      moreBtn.setAttribute('aria-label', `操作 ${item.name}`);
+      moreBtn.innerHTML = icon('more-horizontal');
+
+      row.append(mainBtn, moreBtn);
+      container.append(row);
+
+      if (isDir && isExpanded) {
+        const subEntries = mountedFolderState.cache.get(itemKey) || [];
+        const subGroup = document.createElement('div');
+        subGroup.className = 'folder-tree-children';
+        subGroup.setAttribute('role', 'group');
+        if (subEntries.length) {
+          renderNodes(subEntries, depth + 1, subGroup);
+        } else {
+          const subEmpty = document.createElement('div');
+          subEmpty.className = 'folder-tree-subempty';
+          subEmpty.style.setProperty('--tree-depth', String(depth + 1));
+          subEmpty.textContent = '（空文件夹）';
+          subGroup.append(subEmpty);
+        }
+        container.append(subGroup);
+      }
+    }
+  };
+
+  renderNodes(rootEntries, 0, tree);
+  createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.7 } });
+}
+
+function closeFolderContextMenu() {
+  const menu = find('#folder-context-menu');
+  if (menu) menu.hidden = true;
+}
+
+function openFolderContextMenuAt(targetInfo, clientX, clientY) {
+  folderContextMenuTarget = targetInfo;
+  const menu = find('#folder-context-menu');
+  if (!menu) return;
+  const isDir = targetInfo.kind === 'directory';
+  const openBtn = menu.querySelector('[data-folder-menu="open"]');
+  if (openBtn) openBtn.hidden = isDir;
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(window.innerWidth - rect.width - 8, clientX));
+  const top = Math.max(8, Math.min(window.innerHeight - rect.height - 8, clientY));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+function promptFolderOperation({ title, label, initialValue = '', placeholder = '', confirmText = '确定', isDelete = false, message = '', onConfirm }) {
+  find('#edit-title').textContent = title;
+  const contentEl = find('#edit-content');
+  if (isDelete) {
+    contentEl.innerHTML = `<p class="folder-dialog-warning"></p>`;
+    contentEl.querySelector('.folder-dialog-warning').textContent = message;
+  } else {
+    contentEl.innerHTML = `<label class="editor-label" for="folder-entry-input"></label><input type="text" id="folder-entry-input" class="folder-entry-input" spellcheck="false" autocomplete="off">`;
+    contentEl.querySelector('label').textContent = label;
+    const input = contentEl.querySelector('#folder-entry-input');
+    input.value = initialValue;
+    input.placeholder = placeholder;
+  }
+  const submit = find('#edit-dialog [type="submit"]');
+  if (submit) {
+    submit.hidden = false;
+    submit.textContent = confirmText;
+  }
+  dialogApply = async () => {
+    const val = isDelete ? '' : (find('#folder-entry-input')?.value || '').trim();
+    if (!isDelete && !val) {
+      toast('请输入有效名称。', true);
+      return;
+    }
+    try {
+      await onConfirm(val);
+    } catch (error) {
+      showError(error);
+    } finally {
+      if (submit) submit.textContent = '确定';
+    }
+  };
+  find('#edit-dialog').showModal();
+  const inp = find('#folder-entry-input');
+  if (inp) {
+    inp.focus();
+    const dotIdx = inp.value.lastIndexOf('.');
+    if (dotIdx > 0) inp.setSelectionRange(0, dotIdx);
+    else inp.select();
+  }
+}
+
+async function openFileFromFolderTree(filePath) {
+  const opened = await call('openPath', { path: filePath });
+  if (opened) {
+    if (workspaceEnabled) await addOpenedDocuments(opened);
+    else await loadDocument(opened);
+    renderMountedFolderTree();
+  }
+}
+
+function promptCreateFolderEntry(parentDir, kind = 'file') {
+  if (!mountedFolderState.rootPath) {
+    toast('请先打开一个本地文件夹。', true);
+    return;
+  }
+  const targetParent = parentDir || mountedFolderState.rootPath;
+  const isDir = kind === 'directory';
+  promptFolderOperation({
+    title: isDir ? '新建子文件夹' : '新建 Markdown 文档',
+    label: isDir ? '文件夹名称' : '文档名称（自动补全 .md）',
+    initialValue: isDir ? '新建目录' : '新建手稿.md',
+    placeholder: isDir ? '例如：02-读书笔记' : '例如：设计思考.md',
+    confirmText: '创建',
+    onConfirm: async value => {
+      const res = await call('createFolderEntry', { parentPath: targetParent, name: value, kind });
+      mountedFolderState.expandedDirs.add(normalizePathKey(targetParent));
+      await refreshAllExpandedFolderDirectories();
+      if (res?.opened) {
+        if (workspaceEnabled) await addOpenedDocuments(res.opened);
+        else await loadDocument(res.opened);
+        renderMountedFolderTree();
+      }
+      toast(isDir ? `已创建文件夹：${res?.entry?.name || value}` : `已新建文档：${res?.entry?.name || value}`);
+    },
   });
-  ctx.fillStyle = pal.muted;
-  ctx.font = '12px "Microsoft YaHei", sans-serif';
-  ctx.fillText('Inklet 墨点 · 沉浸式读写工作台', 56, height - 48);
-  const dataUrl = canvas.toDataURL('image/png');
-  window.__lastExportedCardDataUrl = dataUrl;
-  const link = document.createElement('a');
-  link.href = dataUrl;
-  link.download = `${(documentInfo.name || '手稿').replace(/\.md$/i, '')}-分享卡片.png`;
-  link.click();
-  toast('已导出高清 PNG 分享卡片');
+}
+
+function promptRenameFolderEntry(targetInfo) {
+  if (!mountedFolderState.rootPath || !targetInfo?.path) return;
+  promptFolderOperation({
+    title: targetInfo.kind === 'directory' ? '重命名文件夹' : '重命名文档',
+    label: '新名称',
+    initialValue: targetInfo.name || '',
+    confirmText: '重命名',
+    onConfirm: async value => {
+      if (value === targetInfo.name) return;
+      const res = await call('renameFolderEntry', { path: targetInfo.path, newName: value });
+      const relocated = Array.isArray(res?.relocated) ? res.relocated : [];
+      for (const rel of relocated) {
+        const entry = workspace.entries.get(rel.id);
+        if (entry) {
+          entry.info = { ...entry.info, name: rel.name, path: rel.path };
+          if (entry.state?.info) {
+            entry.state.info = { ...entry.state.info, name: rel.name, path: rel.path };
+          }
+        }
+        if (rel.id === recoveryDocumentId) {
+          documentInfo = { ...documentInfo, name: rel.name, path: rel.path };
+        }
+      }
+      if (targetInfo.kind === 'directory') {
+        const oldKey = normalizePathKey(targetInfo.path);
+        const newKey = normalizePathKey(res?.entry?.path || '');
+        if (mountedFolderState.expandedDirs.has(oldKey) && newKey) {
+          mountedFolderState.expandedDirs.delete(oldKey);
+          mountedFolderState.expandedDirs.add(newKey);
+        }
+        mountedFolderState.cache.delete(oldKey);
+      }
+      workspaceListSignature = '';
+      renderWorkspace();
+      updateStatus();
+      await refreshAllExpandedFolderDirectories();
+      toast(`已重命名为：${res?.entry?.name || value}`);
+    },
+  });
+}
+
+function promptDeleteFolderEntry(targetInfo) {
+  if (!mountedFolderState.rootPath || !targetInfo?.path) return;
+  const isDir = targetInfo.kind === 'directory';
+  promptFolderOperation({
+    title: isDir ? '删除文件夹' : '删除文档',
+    isDelete: true,
+    confirmText: '确认删除',
+    message: isDir
+      ? `确定要永久删除文件夹「${targetInfo.name}」及其内部文件吗？已打开的关联标签页将一并关闭。`
+      : `确定要永久删除文档「${targetInfo.name}」吗？此操作不可撤销。`,
+    onConfirm: async () => {
+      const res = await call('deleteFolderEntry', { path: targetInfo.path });
+      const closedIds = Array.isArray(res?.closedIds) ? res.closedIds : [];
+      if (closedIds.length) {
+        for (const id of closedIds) {
+          workspace.entries.delete(id);
+        }
+        if (closedIds.includes(recoveryDocumentId)) {
+          const remaining = workspaceEntries();
+          if (remaining.length) {
+            await switchDocument(remaining[0].id);
+          } else {
+            const fresh = await call('new', { placeholder: true });
+            await loadDocument(fresh, false);
+          }
+        }
+        workspaceListSignature = '';
+        renderWorkspace();
+      }
+      mountedFolderState.expandedDirs.delete(normalizePathKey(targetInfo.path));
+      mountedFolderState.cache.delete(normalizePathKey(targetInfo.path));
+      await refreshAllExpandedFolderDirectories();
+      toast(`已删除：${targetInfo.name}`);
+    },
+  });
+}
+
+// --- P1-2: Floating #table-tools Positioning & TSV/CSV Copy ---
+function syncTableToolsState() {
+  const bar = find('#table-tools');
+  if (!bar) return;
+  if (activePane !== 'rich' || !settings.rich || find('dialog[open]')) {
+    bar.hidden = true;
+    return;
+  }
+  const ctx = richEditor.findActiveTableContext();
+  if (!ctx) {
+    bar.hidden = true;
+    return;
+  }
+  let tableDom = null;
+  try {
+    const domAt = richEditor.view.domAtPos(ctx.tableStart);
+    tableDom = (domAt.node.nodeType === 1 ? domAt.node : domAt.node.parentElement)?.closest('table');
+  } catch {}
+  if (!tableDom) {
+    tableDom = document.getSelection()?.anchorNode?.parentElement?.closest('#rich-editor table');
+  }
+  if (!tableDom) {
+    bar.hidden = true;
+    return;
+  }
+  const activeAlign = richEditor.activeTableColumnAlign() || 'left';
+  for (const btn of bar.querySelectorAll('[data-table-align]')) {
+    const isPressed = btn.dataset.tableAlign === activeAlign;
+    btn.classList.toggle('active', isPressed);
+    btn.setAttribute('aria-pressed', String(isPressed));
+  }
+  bar.hidden = false;
+  const paneRect = find('#rich-editor').getBoundingClientRect();
+  const tableRect = tableDom.getBoundingClientRect();
+  if (tableRect.bottom < paneRect.top + 24 || tableRect.top > paneRect.bottom - 24) {
+    bar.hidden = true;
+    return;
+  }
+  const barWidth = bar.offsetWidth || 380;
+  const barHeight = bar.offsetHeight || 38;
+  const preferredTop = tableRect.top - barHeight - 8;
+  const top = preferredTop >= Math.max(64, paneRect.top + 6)
+    ? preferredTop
+    : Math.min(window.innerHeight - barHeight - 44, Math.max(paneRect.top + 8, tableRect.top + 6));
+  const centerLeft = tableRect.left + (tableRect.width - barWidth) / 2;
+  const left = Math.max(12, Math.min(window.innerWidth - barWidth - 12, centerLeft));
+  bar.style.left = `${Math.round(left)}px`;
+  bar.style.top = `${Math.round(top)}px`;
+}
+
+async function copyActiveTable(kind = 'tsv') {
+  const content = richEditor.exportActiveTable(kind);
+  if (!content) {
+    toast('未检测到活动表格', true);
+    return;
+  }
+  window.__lastCopiedTableText = content;
+  window.__lastCopiedTableKind = kind;
+  try {
+    await navigator.clipboard?.writeText?.(content);
+  } catch {}
+  toast(kind === 'csv' ? '已复制表格为 CSV' : '已复制表格为 TSV（可直接粘贴到 Excel）');
+}
+
+// --- P1-3: Global Command Palette + Word & Reading Statistics Popover ---
+let recentCommandPaletteIds = [];
+try {
+  const savedRecent = JSON.parse(localStorage.getItem('inklet:recent-commands') || '[]');
+  if (Array.isArray(savedRecent)) recentCommandPaletteIds = savedRecent.slice(0, 8);
+} catch {}
+let commandPaletteActiveIndex = 0;
+let commandPaletteCurrentItems = [];
+
+function buildCommandPaletteCatalog() {
+  const scMap = Object.fromEntries(shortcutCommands.map(cmd => [cmd.id, shortcutFor(cmd, settings.shortcuts || {})]));
+  const items = [
+    { id: 'cmd:new', category: '文件与目录', label: '新建文档', shortcut: scMap['new'] || 'Ctrl+N', icon: 'file-plus-2', keywords: 'new file create 新建 草稿', run: () => action('new') },
+    { id: 'cmd:open', category: '文件与目录', label: '打开本地文件…', shortcut: scMap['open'] || 'Ctrl+O', icon: 'folder-open', keywords: 'open file 打开文档', run: () => action('open') },
+    { id: 'cmd:open-folder', category: '文件与目录', label: '打开本地文件夹目录…', shortcut: '', icon: 'folder-plus', keywords: 'open folder directory vault 打开文件夹 目录树 知识库', run: () => action('open-folder') },
+    { id: 'cmd:save', category: '文件与目录', label: '保存当前文档', shortcut: scMap['save'] || 'Ctrl+S', icon: 'save', keywords: 'save 保存', run: () => action('save') },
+    { id: 'cmd:save-as', category: '文件与目录', label: '另存为…', shortcut: scMap['save-as'] || 'Ctrl+Shift+S', icon: 'save-all', keywords: 'save as 另存为', run: () => action('save-as') },
+    { id: 'cmd:reveal-explorer', category: '文件与目录', label: '在资源管理器中显示当前文档', shortcut: '', icon: 'external-link', keywords: 'reveal explorer folder 打开所在文件夹 资源管理器', run: () => call('revealInExplorer', { path: documentInfo.path || mountedFolderState.rootPath || '' }) },
+    { id: 'cmd:view-rich', category: '视图与专注', label: '切换至纯阅读编辑视图', shortcut: '', icon: 'book-open', keywords: 'rich view reader 阅读模式 单栏', run: () => action('rich') },
+    { id: 'cmd:view-split', category: '视图与专注', label: '切换至双栏对照视图', shortcut: '', icon: 'columns-2', keywords: 'split dual pane 双栏 源码对照', run: () => action('view-split') },
+    { id: 'cmd:view-source', category: '视图与专注', label: '切换至纯 Markdown 源码视图', shortcut: '', icon: 'code-2', keywords: 'source markdown code 源码模式', run: () => action('source') },
+    { id: 'cmd:sidebar', category: '视图与专注', label: settings.sidebar ? '隐藏左侧文档导航栏' : '展开左侧文档导航栏', shortcut: scMap['sidebar'] || 'Ctrl+Shift+O', icon: 'panel-left-open', keywords: 'sidebar outline workspace 侧边栏 大纲 目录', run: () => action('sidebar') },
+    { id: 'cmd:focus', category: '视图与专注', label: settings.focus ? '退出专注模式' : '开启专注模式', shortcut: scMap['focus'] || 'F8', icon: 'focus', keywords: 'focus zen 专注 沉浸', run: () => action('focus') },
+    { id: 'cmd:typewriter', category: '视图与专注', label: settings.typewriter ? '关闭打字机居中滚动' : '开启打字机居中滚动', shortcut: scMap['typewriter'] || 'F9', icon: 'align-center', keywords: 'typewriter 打字机 居中', run: () => action('typewriter') },
+    { id: 'cmd:mindmap', category: '视图与专注', label: '打开章节结构思维导图', shortcut: '', icon: 'workflow', keywords: 'mindmap outline graph 思维导图 脑图 结构图', run: () => action('open-mindmap') },
+    { id: 'cmd:word-stats', category: '视图与专注', label: '查看详细字数与阅读时长统计', shortcut: '', icon: 'file-text', keywords: 'word count statistics reading time 字数统计 阅读时间', run: () => openWordStatsPopover(true) },
+    { id: 'cmd:search', category: '搜索与编辑', label: '在当前文档中查找与替换', shortcut: scMap['search'] || 'Ctrl+F', icon: 'search', keywords: 'find search replace regex 查找 替换 正则', run: () => action('search') },
+    { id: 'cmd:workspace-search', category: '搜索与编辑', label: '跨文档工作空间全文检索', shortcut: '', icon: 'search', keywords: 'workspace global search 跨文档 全文搜索', run: () => { if (!settings.sidebar) { settings.sidebar = true; applySettings(); } setNavigationTab('workspace'); find('#workspace-search-input')?.focus(); } },
+    { id: 'cmd:format-h1', category: '排版与插入', label: '设为一级标题 (H1)', shortcut: '', icon: 'heading-1', keywords: 'h1 heading 1 一级标题', run: () => action('heading-1') },
+    { id: 'cmd:format-h2', category: '排版与插入', label: '设为二级标题 (H2)', shortcut: '', icon: 'heading-2', keywords: 'h2 heading 2 二级标题', run: () => action('heading-2') },
+    { id: 'cmd:format-h3', category: '排版与插入', label: '设为三级标题 (H3)', shortcut: '', icon: 'heading-3', keywords: 'h3 heading 3 三级标题', run: () => action('heading-3') },
+    { id: 'cmd:insert-table', category: '排版与插入', label: '插入 Markdown 表格…', shortcut: '', icon: 'table-2', keywords: 'table insert 插入表格', run: () => action('table') },
+    { id: 'cmd:insert-code', category: '排版与插入', label: '插入代码块…', shortcut: '', icon: 'code-2', keywords: 'code block fence 代码块', run: () => action('code-block') },
+    { id: 'cmd:insert-math', category: '排版与插入', label: '插入 LaTeX 数学公式块…', shortcut: '', icon: 'sigma', keywords: 'math latex formula 数学公式', run: () => action('math') },
+    { id: 'cmd:insert-diagram', category: '排版与插入', label: '插入 Mermaid 流程图…', shortcut: '', icon: 'workflow', keywords: 'mermaid diagram chart 流程图 时序图', run: () => action('diagram') },
+    { id: 'cmd:export', category: '导出与分享', label: '导出文档 (PDF / HTML / Word)…', shortcut: scMap['print'] || 'Ctrl+P', icon: 'download', keywords: 'export pdf html docx word print 导出 打印', run: () => action('print') },
+    { id: 'cmd:copy-rich', category: '导出与分享', label: '复制全文为公众号/飞书内联富文本', shortcut: '', icon: 'copy', keywords: 'copy rich html wechat feishu 富文本 公众号 飞书', run: () => copyMarkdownAsRichText(documentSession.source) },
+    { id: 'cmd:share-card', category: '导出与分享', label: '生成高清分享长图卡片…', shortcut: '', icon: 'image-plus', keywords: 'share card png poster 分享长图 卡片 海报', run: () => openShareCardDialog(documentSession.source.slice(Math.min(selection.from, selection.to), Math.max(selection.from, selection.to))) },
+    { id: 'cmd:extract-embedded', category: '工具与设置', label: '提取文档内嵌 Base64 图片到本地归档目录', shortcut: '', icon: 'image-plus', keywords: 'extract base64 embedded image 提取 内嵌图片 本地目录', run: () => handleExtractEmbeddedImages() },
+    { id: 'cmd:clean-orphan-assets', category: '工具与设置', label: '扫描并清理本地归档目录未引用图片…', shortcut: '', icon: 'trash-2', keywords: 'orphan clean unused assets 清理 孤立 未引用 图片资源', run: () => handleScanOrphanAssets() },
+    { id: 'cmd:toggle-line-numbers', category: '工具与设置', label: settings.sourceLineNumbers !== false ? '隐藏源码编辑器行号' : '显示源码编辑器行号', shortcut: '', icon: 'code-2', keywords: 'line numbers gutter 源码 行号', run: () => { settings.sourceLineNumbers = settings.sourceLineNumbers === false; applySettings(); toast(settings.sourceLineNumbers ? '已显示源码行号' : '已隐藏源码行号'); } },
+    { id: 'cmd:toggle-spellcheck', category: '工具与设置', label: settings.sourceSpellcheck ? '关闭源码英文拼写检查' : '开启源码英文拼写检查', shortcut: '', icon: 'file-text', keywords: 'spellcheck 拼写检查 源码', run: () => { settings.sourceSpellcheck = !settings.sourceSpellcheck; applySettings(); toast(settings.sourceSpellcheck ? '已开启源码拼写检查' : '已关闭源码拼写检查'); } },
+    { id: 'cmd:read-aloud', category: '工具与设置', label: '语音朗读当前文档', shortcut: '', icon: 'volume-2', keywords: 'tts speech read aloud 朗读 语音', run: () => action('read-aloud') },
+    { id: 'cmd:settings', category: '工具与设置', label: '打开阅读与排版设置', shortcut: '', icon: 'settings-2', keywords: 'settings theme font 外观 主题 字体 设置', run: () => action('settings') },
+    { id: 'cmd:shortcuts', category: '工具与设置', label: '自定义键盘快捷键…', shortcut: '', icon: 'terminal', keywords: 'shortcuts keybindings 快捷键', run: () => action('shortcuts') },
+    { id: 'cmd:history', category: '工具与设置', label: '最近打开文档历史记录', shortcut: '', icon: 'history', keywords: 'recent history 历史记录 最近打开', run: () => action('open-history') },
+    { id: 'cmd:about', category: '工具与设置', label: '关于 Inklet 墨点与检查更新', shortcut: scMap['about'] || 'F1', icon: 'info', keywords: 'about version update 关于 版本 检查更新', run: () => action('about') },
+  ];
+
+  if (mountedFolderState.rootPath) {
+    items.splice(3, 0,
+      { id: 'cmd:folder-new-file', category: '文件与目录', label: `在「${mountedFolderState.rootName}」中新建文档…`, shortcut: '', icon: 'file-plus-2', keywords: 'folder new markdown 在文件夹中新建文档', run: () => promptCreateFolderEntry(mountedFolderState.rootPath, 'file') },
+      { id: 'cmd:folder-refresh', category: '文件与目录', label: '刷新文件夹目录树', shortcut: '', icon: 'refresh-cw', keywords: 'folder refresh reload 刷新目录', run: () => refreshAllExpandedFolderDirectories() }
+    );
+  }
+
+  const headings = outlineOf(richEditor.parsed);
+  headings.forEach((h, idx) => {
+    items.push({
+      id: `heading:${idx}:${h.from}`,
+      category: '大纲跳转',
+      label: `H${h.level} · ${h.text || '（无标题）'}`,
+      shortcut: '跳转',
+      icon: 'book-open',
+      keywords: `# heading outline 章节 标题 ${h.text || ''}`,
+      isHeading: true,
+      run: () => {
+        if (settings.rich) richEditor.navigateHeading(headingIntent(headings, idx));
+        else reveal(h.from, h.from);
+      },
+    });
+  });
+
+  return items;
+}
+
+function renderCommandPaletteList() {
+  const input = find('#command-palette-input');
+  const listEl = find('#command-palette-list');
+  const countEl = find('#command-palette-count');
+  if (!input || !listEl) return;
+
+  const catalog = buildCommandPaletteCatalog();
+  commandPaletteCurrentItems = rankCommandPaletteItems(catalog, input.value, recentCommandPaletteIds);
+  if (commandPaletteActiveIndex >= commandPaletteCurrentItems.length) {
+    commandPaletteActiveIndex = 0;
+  }
+  countEl.textContent = `${commandPaletteCurrentItems.length} 项`;
+  listEl.replaceChildren();
+
+  if (!commandPaletteCurrentItems.length) {
+    const empty = document.createElement('div');
+    empty.className = 'command-palette-empty';
+    empty.textContent = '未找到匹配的命令或章节标题';
+    listEl.append(empty);
+    return;
+  }
+
+  commandPaletteCurrentItems.slice(0, 60).forEach((item, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'command-palette-item' + (idx === commandPaletteActiveIndex ? ' active' : '');
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === commandPaletteActiveIndex));
+    btn.dataset.paletteIndex = String(idx);
+    btn.dataset.paletteId = item.id;
+    btn.innerHTML = `
+      <span class="command-palette-item-icon">${icon(item.icon || 'terminal')}</span>
+      <span class="command-palette-item-main">
+        <span class="command-palette-item-cat"></span>
+        <span class="command-palette-item-label"></span>
+      </span>
+      ${item.shortcut ? `<kbd class="command-palette-item-kbd"></kbd>` : ''}
+    `;
+    btn.querySelector('.command-palette-item-cat').textContent = item.category;
+    btn.querySelector('.command-palette-item-label').textContent = item.label;
+    if (item.shortcut) btn.querySelector('.command-palette-item-kbd').textContent = item.shortcut;
+    listEl.append(btn);
+  });
+  createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.7 } });
+  listEl.querySelector('.command-palette-item.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function openCommandPalette(initialQuery = '') {
+  const dialog = find('#command-palette-dialog');
+  const input = find('#command-palette-input');
+  if (!dialog || !input) return;
+  closeWordStatsPopover();
+  closeFolderContextMenu();
+  for (const openDlg of document.querySelectorAll('dialog[open]')) {
+    if (openDlg !== dialog) openDlg.close();
+  }
+  input.value = initialQuery;
+  commandPaletteActiveIndex = 0;
+  renderCommandPaletteList();
+  if (!dialog.open) dialog.showModal();
+  input.focus();
+  if (initialQuery) input.setSelectionRange(initialQuery.length, initialQuery.length);
+}
+
+function executeCommandPaletteItem(index = commandPaletteActiveIndex) {
+  const item = commandPaletteCurrentItems[index];
+  if (!item) return;
+  const dialog = find('#command-palette-dialog');
+  if (dialog?.open) dialog.close();
+  if (!item.isHeading) {
+    recentCommandPaletteIds = [item.id, ...recentCommandPaletteIds.filter(id => id !== item.id)].slice(0, 8);
+    try { localStorage.setItem('inklet:recent-commands', JSON.stringify(recentCommandPaletteIds)); } catch {}
+  }
+  Promise.resolve(item.run?.()).catch(showError);
+}
+
+function renderWordStatsPopover() {
+  const pop = find('#word-stats-popover');
+  if (!pop || pop.hidden) return;
+  const stats = detailedDocumentStatistics(documentSession.source, richEditor.parsed?.doc, selection);
+  const banner = find('#word-stats-selection-banner');
+  if (stats.selection) {
+    banner.hidden = false;
+    banner.textContent = `当前选中：${stats.selection.total.toLocaleString()} 字（汉字 ${stats.selection.han.toLocaleString()} · 英文词 ${stats.selection.englishWords.toLocaleString()} · 含空格字符 ${stats.selection.charsWithSpaces.toLocaleString()}）`;
+  } else {
+    banner.hidden = true;
+    banner.textContent = '';
+  }
+  const metrics = [
+    ['总字数', `${stats.total.toLocaleString()} 字`],
+    ['预计阅读', stats.readingMinutes === 0 ? '0 分钟' : `约 ${stats.readingMinutes} 分钟`],
+    ['中文字符', stats.han.toLocaleString()],
+    ['英文单词', stats.englishWords.toLocaleString()],
+    ['西文字母 / 数字', `${stats.letters.toLocaleString()} / ${stats.numbers.toLocaleString()}`],
+    ['预计朗读', stats.speakingMinutes === 0 ? '0 分钟' : `约 ${stats.speakingMinutes} 分钟`],
+    ['字符（不计空白）', stats.charsWithoutSpaces.toLocaleString()],
+    ['字符（含空白）', stats.charsWithSpaces.toLocaleString()],
+    ['自然段落 / 行数', `${stats.paragraphs.toLocaleString()} 段 / ${stats.lines.toLocaleString()} 行`],
+    ['章节标题 / 表格', `${stats.headings.toLocaleString()} 节 / ${stats.tables.toLocaleString()} 表`],
+  ];
+  const grid = find('#word-stats-grid');
+  grid.innerHTML = metrics.map(([k, v]) => `<div class="word-stats-cell"><span class="word-stats-label">${k}</span><strong class="word-stats-value">${v}</strong></div>`).join('');
+  find('#word-stats-footer').textContent = '按中文 350 字/分钟默读、200 字/分钟演讲估算';
+}
+
+function closeWordStatsPopover() {
+  const pop = find('#word-stats-popover');
+  const trigger = find('#word-count');
+  if (pop && !pop.hidden) {
+    pop.hidden = true;
+    trigger?.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function openWordStatsPopover(forceOpen = null) {
+  const pop = find('#word-stats-popover');
+  const trigger = find('#word-count');
+  if (!pop || !trigger) return;
+  const shouldOpen = forceOpen !== null ? forceOpen : pop.hidden;
+  if (!shouldOpen) {
+    closeWordStatsPopover();
+    return;
+  }
+  pop.hidden = false;
+  trigger.setAttribute('aria-expanded', 'true');
+  renderWordStatsPopover();
 }
 
 function setNavigationTab(tab) {
@@ -1386,6 +2154,7 @@ function updateWordCount(doc) {
   const counts = wordStatistics(doc);
   find('#word-count').textContent = counts.total.toLocaleString() + ' 字';
   find('#word-count').title = `汉字 ${counts.han.toLocaleString()} · 字母 ${counts.letters.toLocaleString()} · 数字 ${counts.numbers.toLocaleString()}`;
+  if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
 }
 function updateStatus() {
   find('#file-name').textContent = documentInfo.name;
@@ -1421,6 +2190,7 @@ function changed() {
   clearTimeout(outlineTimer);
   outlineTimer = setTimeout(updateNavigation, 180);
   if (!find('#search-panel').hidden && find('#search-input').value) scheduleSearch(true);
+  if (find('#workspace-search-input')?.value?.trim()) scheduleWorkspaceSearch();
   recoveryWriter?.schedule();
 }
 const slashCommands = [
@@ -1660,8 +2430,8 @@ function setSelection(from, to) {
       toolbar.style.top = Math.max(72, anchor.top - 52) + 'px';
     } catch { toolbar.hidden = true; }
   }, 130);
-  const table = document.getSelection()?.anchorNode?.parentElement?.closest('table');
-  find('#table-tools').hidden = !(activePane === 'rich' && table);
+  syncTableToolsState();
+  if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
 }
 function paint(color) {
   if (!documentSession.paint(selection.from, selection.to, color, settings.opacity)) return;
@@ -2013,10 +2783,20 @@ function applySettings(persist = true) {
   find('#separate-windows-input').checked = settings.separateWindows === true;
   find('#separate-windows-setting').hidden = !multipleWindows;
   find('#detach-file-button').hidden = !multipleWindows;
+  if (find('#source-line-numbers-input')) find('#source-line-numbers-input').checked = settings.sourceLineNumbers !== false;
+  if (find('#source-spellcheck-input')) find('#source-spellcheck-input').checked = settings.sourceSpellcheck === true;
   find('#compress-input').checked = settings.compress;
   find('#embed-images-input').checked = settings.embedImages === true;
   settings.imageFolderMode = ['inklet', 'assets', 'doc-assets'].includes(settings.imageFolderMode) ? settings.imageFolderMode : 'inklet';
   if (find('#image-folder-input')) find('#image-folder-input').value = settings.imageFolderMode;
+  settings.exportPageSize = ['A4', 'Letter', 'A3', 'B5'].includes(settings.exportPageSize) ? settings.exportPageSize : 'A4';
+  settings.exportOrientation = settings.exportOrientation === 'landscape' ? 'landscape' : 'portrait';
+  settings.exportMargins = ['narrow', 'normal', 'wide'].includes(settings.exportMargins) ? settings.exportMargins : 'normal';
+  if (find('#export-page-size')) find('#export-page-size').value = settings.exportPageSize;
+  if (find('#export-orientation')) find('#export-orientation').value = settings.exportOrientation;
+  if (find('#export-margins')) find('#export-margins').value = settings.exportMargins;
+  if (find('#export-header-footer')) find('#export-header-footer').checked = settings.exportHeaderFooter === true;
+  if (find('#export-auto-toc')) find('#export-auto-toc').checked = settings.exportAutoToc === true;
   if (find('#auto-update-input')) find('#auto-update-input').checked = settings.autoCheckUpdate !== false;
   settings.speechVoice = normalizeSpeechVoice(settings.speechVoice);
   settings.speechRate = normalizeSpeechRate(settings.speechRate);
@@ -2427,6 +3207,7 @@ function insert(text, replace = true) {
 function format(action) {
   if (activePane === 'rich' && richEditor.format(action)) {
     updateSelectionToolsState();
+    syncTableToolsState();
     return;
   }
   const selected = documentSession.source.slice(selection.from, selection.to);
@@ -2503,6 +3284,143 @@ function format(action) {
   }
   if (action.endsWith('-add') || action.endsWith('-delete')) toast('请先将光标放入表格。');
 }
+function formatByteSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+let pendingOrphanScan = null;
+
+async function handleExtractEmbeddedImages() {
+  if (incomingTransfer || detaching || draggingFile || workspaceBusy || closingWorkspace || imageImportBusy) return;
+  imageImportBusy = true;
+  try {
+    richEditor.flush();
+    const beforeSource = documentSession.source;
+    const { extractEmbeddedImages } = await import('./embedded-images.js');
+    const result = await extractEmbeddedImages(beforeSource, {
+      folderMode: settings.imageFolderMode || 'inklet',
+      importImage: payload => call('importImage', payload),
+    });
+    if (!result.extracted) {
+      if (result.issues.length) {
+        showError(new Error(`提取内嵌图片失败：${result.issues[0].message}`));
+      } else {
+        toast('当前文档没有可提取的内嵌 Base64 图片');
+      }
+      return;
+    }
+    const diff = minimalChange(beforeSource, result.source);
+    if (diff.from !== diff.to || diff.insert.length > 0) {
+      changeDocument(diff, 'command');
+      richEditor.load(documentSession.source);
+    }
+    toast(`已提取 ${result.extracted} 张内嵌图片至本地归档目录`);
+  } catch (error) {
+    showError(error);
+  } finally {
+    imageImportBusy = false;
+  }
+}
+
+async function handleScanOrphanAssets() {
+  try {
+    richEditor.flush();
+    if (!documentInfo.path) {
+      toast('请先保存当前 Markdown 文档，再扫描本地归档目录');
+      return;
+    }
+    const activeReferences = [];
+    richEditor.parsed.doc.descendants(node => {
+      if (node.type.name === 'image' && node.attrs.src && !node.attrs.src.startsWith('data:') && !isImagePlaceholder(node.attrs.src)) {
+        activeReferences.push(node.attrs.src);
+      }
+    });
+    const openSiblingSources = {};
+    for (const entry of workspaceEntries()) {
+      if (entry.id === recoveryDocumentId) continue;
+      const entryPath = entry.info?.path;
+      if (entryPath && entry.state?.session?.source !== undefined) {
+        openSiblingSources[entryPath] = entry.state.session.source;
+      }
+    }
+    const scan = await call('scanOrphanAssets', {
+      folderMode: settings.imageFolderMode || 'inklet',
+      references: activeReferences,
+      openSiblingSources,
+    });
+    pendingOrphanScan = {
+      folderMode: settings.imageFolderMode || 'inklet',
+      folder: scan.folder,
+      orphans: Array.isArray(scan.orphans) ? scan.orphans : [],
+      orphanBytes: Number(scan.orphanBytes) || 0,
+      totalFiles: Number(scan.totalFiles) || 0,
+      referencedCount: Number(scan.referencedCount) || 0,
+    };
+    const dialog = find('#asset-cleanup-dialog');
+    const summaryEl = find('#asset-cleanup-summary');
+    const listEl = find('#asset-cleanup-list');
+    const confirmBtn = find('#asset-cleanup-confirm');
+    if (!dialog || !summaryEl || !listEl || !confirmBtn) return;
+
+    listEl.innerHTML = '';
+    if (pendingOrphanScan.orphans.length === 0) {
+      summaryEl.textContent = `归档目录「${pendingOrphanScan.folder}」共检测到 ${pendingOrphanScan.totalFiles} 张图片，全部处于被引用状态，无需清理。`;
+      confirmBtn.hidden = true;
+    } else {
+      summaryEl.textContent = `归档目录「${pendingOrphanScan.folder}」共 ${pendingOrphanScan.totalFiles} 张图片，发现 ${pendingOrphanScan.orphans.length} 张未被当前及同目录文档引用的孤立图片（合计 ${formatByteSize(pendingOrphanScan.orphanBytes)}）：`;
+      confirmBtn.hidden = false;
+      confirmBtn.disabled = false;
+      for (const item of pendingOrphanScan.orphans) {
+        const row = document.createElement('label');
+        row.className = 'asset-cleanup-item';
+        row.setAttribute('role', 'listitem');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.dataset.orphanPath = item.path;
+        const pathSpan = document.createElement('span');
+        pathSpan.className = 'asset-cleanup-path';
+        pathSpan.textContent = item.path;
+        const sizeSpan = document.createElement('span');
+        sizeSpan.className = 'asset-cleanup-size';
+        sizeSpan.textContent = formatByteSize(item.size);
+        row.append(cb, pathSpan, sizeSpan);
+        listEl.append(row);
+      }
+    }
+    if (!dialog.open) dialog.showModal();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+async function handleConfirmDeleteOrphans() {
+  const dialog = find('#asset-cleanup-dialog');
+  if (!pendingOrphanScan || !dialog) return;
+  const selectedPaths = [...dialog.querySelectorAll('input[data-orphan-path]:checked')].map(el => el.dataset.orphanPath).filter(Boolean);
+  if (!selectedPaths.length) {
+    toast('未勾选需要清理的图片');
+    return;
+  }
+  const confirmBtn = find('#asset-cleanup-confirm');
+  if (confirmBtn) confirmBtn.disabled = true;
+  try {
+    const res = await call('deleteOrphanAssets', {
+      folderMode: pendingOrphanScan.folderMode,
+      paths: selectedPaths,
+    });
+    pendingOrphanScan = null;
+    dialog.close();
+    toast(`已清理 ${res.deletedCount} 张未引用图片（释放 ${formatByteSize(res.freedBytes)}）`);
+  } catch (error) {
+    if (confirmBtn) confirmBtn.disabled = false;
+    showError(error);
+  }
+}
+
 function reloadDocumentImages() {
   find('#image-access').hidden = true;
   for (const image of find('#rich-editor').querySelectorAll('img[data-image-source]')) {
@@ -2542,10 +3460,66 @@ async function importImages(files) {
   }
   } finally { imageImportBusy = false; resumeDocumentSwitch(); }
 }
+let plainTextPasteUntil = 0;
+async function pastePlainTextNow() {
+  try {
+    const raw = await navigator.clipboard?.readText?.();
+    if (typeof raw === 'string' && raw.length > 0) {
+      insert(raw.replace(/\r\n/g, '\n'), true);
+      toast('已按纯文本粘贴');
+      return true;
+    }
+  } catch {}
+  return false;
+}
 function pasteImages(event) {
   const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
-  if (!files.length) return false;
-  event.preventDefault(); importImages(files).catch(showError); return true;
+  if (files.length) {
+    event.preventDefault();
+    importImages(files).catch(showError);
+    return true;
+  }
+  const clipboard = event.clipboardData;
+  if (!clipboard) return false;
+  const forcePlain = performance.now() < plainTextPasteUntil;
+  plainTextPasteUntil = 0;
+  const plain = clipboard.getData('text/plain') || '';
+  if (forcePlain) {
+    if (!plain) return false;
+    event.preventDefault();
+    insert(plain.replace(/\r\n/g, '\n'), true);
+    toast('已按纯文本粘贴');
+    return true;
+  }
+  const from = Math.min(selection.from, selection.to);
+  if (isPositionInsideCodeFence(documentSession.source, from)) return false;
+  if (activePane === 'rich') {
+    const $from = richEditor.view?.state?.selection?.$from;
+    if ($from?.parent?.type?.name === 'code_block') return false;
+  }
+  const rawHtml = clipboard.getData('text/html') || '';
+  const sanitizedHtml = rawHtml
+    ? DOMPurify.sanitize(rawHtml, {
+        FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'canvas', 'meta', 'link', 'template'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+      })
+    : '';
+  const smart = smartPasteMarkdown({ html: sanitizedHtml, plain });
+  if (!smart.converted || !smart.markdown) return false;
+  event.preventDefault();
+  const isBlockPaste = smart.kind === 'table' || smart.kind === 'tsv' || smart.markdown.includes('\n');
+  let toInsert = smart.markdown;
+  if (isBlockPaste) {
+    const beforeChar = from > 0 ? documentSession.source[from - 1] : '\n';
+    const to = Math.max(selection.from, selection.to);
+    const afterChar = to < documentSession.source.length ? documentSession.source[to] : '\n';
+    const prefix = beforeChar === '\n' ? '' : '\n\n';
+    const suffix = afterChar === '\n' ? '' : '\n\n';
+    toInsert = prefix + toInsert + suffix;
+  }
+  insert(toInsert, true);
+  toast(smart.kind === 'tsv' || smart.kind === 'table' ? '已智能转换为 Markdown 表格' : '已智能粘贴为 Markdown 格式');
+  return true;
 }
 function dropFiles(event) {
   const files = [...(event.dataTransfer?.files || [])];
@@ -2653,14 +3627,40 @@ function invalidateSearch(clearPainted = true, preserveSelection = false) {
   if (painted) refreshSearchPresentation();
   renderSearchResults();
 }
+function currentSearchOptions() {
+  return {
+    sensitive: find('#case-toggle')?.getAttribute('aria-pressed') === 'true',
+    whole: find('#whole-toggle')?.getAttribute('aria-pressed') === 'true',
+    regex: find('#regex-toggle')?.getAttribute('aria-pressed') === 'true',
+  };
+}
+function setSearchRegexInvalid(errorMessage) {
+  const input = find('#search-input');
+  const countEl = find('#search-count');
+  if (errorMessage) {
+    input?.classList.add('search-input-invalid');
+    input?.setAttribute('aria-invalid', 'true');
+    if (input) input.title = '正则表达式语法错误：' + errorMessage;
+    if (countEl) {
+      countEl.textContent = '正则无效';
+      countEl.classList.add('search-count-error');
+    }
+  } else {
+    input?.classList.remove('search-input-invalid');
+    input?.removeAttribute('aria-invalid');
+    if (input) input.title = '';
+    countEl?.classList.remove('search-count-error');
+  }
+}
 function runSearchWorkerNow() {
   if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
   reportSearchState();
-  ensureSearchWorker().postMessage({ type: 'search', id: searchId, revision: documentSession.revision, query: find('#search-input').value, options: { sensitive: find('#case-toggle').getAttribute('aria-pressed') === 'true' } });
+  ensureSearchWorker().postMessage({ type: 'search', id: searchId, revision: documentSession.revision, query: find('#search-input').value, options: currentSearchOptions() });
 }
 function scheduleSearch(preserveSelection = false) {
   const keep = preserveSelection === true;
   clearTimeout(searchTimer); searchTimer = null; searchId++;
+  setSearchRegexInvalid(null);
   searching = !find('#search-panel').hidden && !!find('#search-input').value;
   invalidateSearch(!searching, keep);
   if (!searching) { reportSearchState(); return; }
@@ -2672,6 +3672,22 @@ function scheduleSearch(preserveSelection = false) {
 }
 function receiveSearchResults(event) {
   if (find('#search-panel').hidden || event.data.id !== searchId || event.data.revision !== documentSession.revision) return;
+  if (event.data.error) {
+    results = [];
+    paintedResults = [];
+    totalResults = 0;
+    selectedResult = -1;
+    resultsRevision = documentSession.revision;
+    searching = false;
+    setSearchRegexInvalid(event.data.error);
+    find('#search-time').textContent = '';
+    for (const action of ['previous', 'next', 'replace', 'replace-all']) find(`#search-panel [data-action="${action}"]`).disabled = true;
+    refreshSearchPresentation();
+    renderSearchResults();
+    reportSearchState();
+    return;
+  }
+  setSearchRegexInvalid(null);
   results = event.data.matches.slice(0, 5000).filter(match => Number.isInteger(match.from) && Number.isInteger(match.to) && match.from >= 0 && match.to > match.from && match.to <= documentSession.source.length);
   paintedResults = results;
   totalResults = event.data.count;
@@ -2735,15 +3751,23 @@ function replaceCurrent() {
   if (selectedResult < 0 || searchCursor?.consumed) nextMatch(1);
   const match = results[selectedResult];
   if (!match) return;
-  changeDocument({ ...match, insert: find('#replace-input').value }, 'command');
+  const query = find('#search-input').value;
+  const opts = currentSearchOptions();
+  const insertText = formatReplacement(documentSession.source, match, find('#replace-input').value, query, opts);
+  changeDocument({ ...match, insert: insertText }, 'command');
 }
 async function replaceAll() {
   if (!results.length || resultsRevision !== documentSession.revision) return;
   if (totalResults > results.length) { toast('匹配数量超过 5000，请缩小查找范围后替换。', true); return; }
   const replacement = find('#replace-input').value;
+  const query = find('#search-input').value;
+  const opts = currentSearchOptions();
   const count = results.length;
   const previous = documentSession.source;
-  if (documentSession.replaceBatch(results.map(match => ({ ...match, insert: replacement })))) {
+  if (documentSession.replaceBatch(results.map(match => ({
+    ...match,
+    insert: formatReplacement(previous, match, replacement, query, opts),
+  })))) {
     sourceEditor.replace(minimalChange(previous, documentSession.source));
     richEditor.load(documentSession.source);
     searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
@@ -2975,10 +3999,25 @@ async function action(name) {
   if (name === 'open-mindmap') { openOutlineMindmap(); return; }
   if (name === 'close-mindmap') { find('#mindmap-dialog').close(); return; }
   if (name === 'copy-doc-rich') { find('#export-dialog').close(); await copyMarkdownAsRichText(documentSession.source); return; }
-  if (name === 'open-share-card') { openShareCardDialog(documentSession.source.slice(Math.min(selection.from, selection.to), Math.max(selection.from, selection.to))); return; }
+  if (name === 'open-share-card') { await openShareCardDialog(documentSession.source.slice(Math.min(selection.from, selection.to), Math.max(selection.from, selection.to))); return; }
   if (name === 'share-card-close') { find('#share-card-dialog').close(); return; }
   if (name === 'share-card-copy-rich') { await copyMarkdownAsRichText(shareCardMarkdown); return; }
-  if (name === 'share-card-download') { exportShareCardPng(); return; }
+  if (name === 'share-card-download') { await exportShareCardPng(); return; }
+  if (name === 'command-palette') { openCommandPalette(''); return; }
+  if (name === 'command-palette-close') { find('#command-palette-dialog')?.close(); return; }
+  if (name === 'toggle-word-stats') { openWordStatsPopover(null); return; }
+  if (name === 'close-word-stats') { closeWordStatsPopover(); return; }
+  if (name === 'open-folder') { await openMountedFolder(); return; }
+  if (name === 'close-folder') { await closeMountedFolder(); return; }
+  if (name === 'folder-refresh') { await refreshAllExpandedFolderDirectories(); toast('目录树已刷新'); return; }
+  if (name === 'folder-new-file') { promptCreateFolderEntry(mountedFolderState.rootPath, 'file'); return; }
+  if (name === 'folder-new-dir') { promptCreateFolderEntry(mountedFolderState.rootPath, 'directory'); return; }
+  if (name === 'table-copy-tsv') { await copyActiveTable('tsv'); return; }
+  if (name === 'table-copy-csv') { await copyActiveTable('csv'); return; }
+  if (name === 'extract-embedded-images') { await handleExtractEmbeddedImages(); return; }
+  if (name === 'scan-orphan-assets') { await handleScanOrphanAssets(); return; }
+  if (name === 'asset-cleanup-close') { pendingOrphanScan = null; find('#asset-cleanup-dialog')?.close(); return; }
+  if (name === 'asset-cleanup-confirm') { await handleConfirmDeleteOrphans(); return; }
   if (name === 'diagram-close') { find('#diagram-dialog').close(); return; }
   if (name === 'diagram-source') { const edit = diagramEdit; find('#diagram-dialog').close(); edit?.(); return; }
   if (['diagram-zoom-in', 'diagram-zoom-out', 'diagram-fit'].includes(name)) {
@@ -3182,6 +4221,47 @@ find('#outline-filter-input')?.addEventListener('input', event => {
   outlineFilterQuery = event.target.value;
   applyOutlineVisibility();
 });
+find('#command-palette-input')?.addEventListener('input', () => {
+  commandPaletteActiveIndex = 0;
+  renderCommandPaletteList();
+});
+find('#command-palette-input')?.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    if (commandPaletteCurrentItems.length) {
+      commandPaletteActiveIndex = (commandPaletteActiveIndex + 1) % commandPaletteCurrentItems.length;
+      renderCommandPaletteList();
+    }
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (commandPaletteCurrentItems.length) {
+      commandPaletteActiveIndex = (commandPaletteActiveIndex - 1 + commandPaletteCurrentItems.length) % commandPaletteCurrentItems.length;
+      renderCommandPaletteList();
+    }
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    executeCommandPaletteItem(commandPaletteActiveIndex);
+  }
+});
+find('#command-palette-dialog')?.addEventListener('click', event => {
+  if (event.target === find('#command-palette-dialog')) {
+    find('#command-palette-dialog').close();
+  }
+});
+find('#mounted-folder-toggle')?.addEventListener('click', () => {
+  mountedFolderState.sectionCollapsed = !mountedFolderState.sectionCollapsed;
+  renderMountedFolderTree();
+});
+find('#mounted-folder-tree')?.addEventListener('contextmenu', event => {
+  const row = event.target.closest('.folder-tree-row');
+  if (!row) return;
+  event.preventDefault();
+  openFolderContextMenuAt({
+    path: row.dataset.treePath,
+    kind: row.dataset.treeKind,
+    name: row.dataset.treeName,
+  }, event.clientX, event.clientY);
+});
 const dialogFocusTriggers = new WeakMap();
 if (typeof HTMLDialogElement !== 'undefined') {
   const originalShowModal = HTMLDialogElement.prototype.showModal;
@@ -3208,6 +4288,7 @@ find('#image-tools').addEventListener('pointerleave', event => {
 });
 find('#rich-editor').addEventListener('scroll', () => {
   if (activeImageTarget && !find('#image-tools').hidden) syncImageToolsState();
+  if (!find('#table-tools').hidden) syncTableToolsState();
   find('#footnote-popover').hidden = true;
 }, { passive: true });
 let footnoteHideTimer = null;
@@ -3240,6 +4321,68 @@ find('#rich-editor').addEventListener('mouseout', event => {
 });
 document.addEventListener('click', event => {
   if (!event.target.closest('.toolbar-dropdown-group')) closeToolbarMenus();
+  if (!event.target.closest('#folder-context-menu, [data-folder-tree-menu]')) closeFolderContextMenu();
+  if (!event.target.closest('#word-stats-popover, #word-count')) closeWordStatsPopover();
+
+  const paletteItemBtn = event.target.closest('[data-palette-index]');
+  if (paletteItemBtn) {
+    event.preventDefault();
+    executeCommandPaletteItem(Number(paletteItemBtn.dataset.paletteIndex));
+    return;
+  }
+
+  const folderMenuAction = event.target.closest('[data-folder-menu]');
+  if (folderMenuAction && folderContextMenuTarget) {
+    event.preventDefault();
+    const act = folderMenuAction.dataset.folderMenu;
+    const target = { ...folderContextMenuTarget };
+    closeFolderContextMenu();
+    if (act === 'open' && target.kind === 'file') {
+      openFileFromFolderTree(target.path).catch(showError);
+    } else if (act === 'new-file') {
+      const parentDir = target.kind === 'directory' ? target.path : target.path.replace(/[\\/][^\\/]+$/, '');
+      promptCreateFolderEntry(parentDir, 'file');
+    } else if (act === 'new-dir') {
+      const parentDir = target.kind === 'directory' ? target.path : target.path.replace(/[\\/][^\\/]+$/, '');
+      promptCreateFolderEntry(parentDir, 'directory');
+    } else if (act === 'rename') {
+      promptRenameFolderEntry(target);
+    } else if (act === 'delete') {
+      promptDeleteFolderEntry(target);
+    } else if (act === 'reveal') {
+      call('revealInExplorer', { path: target.path }).catch(showError);
+    }
+    return;
+  }
+
+  const folderMoreBtn = event.target.closest('[data-folder-tree-menu]');
+  if (folderMoreBtn) {
+    event.preventDefault();
+    const row = folderMoreBtn.closest('.folder-tree-row');
+    if (row) {
+      const rect = folderMoreBtn.getBoundingClientRect();
+      openFolderContextMenuAt({
+        path: row.dataset.treePath,
+        kind: row.dataset.treeKind,
+        name: row.dataset.treeName,
+      }, rect.left, rect.bottom + 4);
+    }
+    return;
+  }
+
+  const folderDirBtn = event.target.closest('[data-folder-tree-dir]');
+  if (folderDirBtn) {
+    event.preventDefault();
+    toggleMountedSubfolder(folderDirBtn.dataset.folderTreeDir).catch(showError);
+    return;
+  }
+
+  const folderFileBtn = event.target.closest('[data-folder-tree-file]');
+  if (folderFileBtn) {
+    event.preventDefault();
+    openFileFromFolderTree(folderFileBtn.dataset.folderTreeFile).catch(showError);
+    return;
+  }
   const fnRefBadge = event.target.closest('[data-footnote-ref]');
   if (fnRefBadge) {
     event.preventDefault();
@@ -3323,7 +4466,7 @@ document.addEventListener('click', event => {
     } else if (selAct === 'share-card') {
       const rawMd = documentSession.source.slice(Math.min(selection.from, selection.to), Math.max(selection.from, selection.to)) || (activePane === 'rich' && richEditor.selectedPlainText) || '';
       find('#selection-tools').hidden = true;
-      openShareCardDialog(rawMd);
+      openShareCardDialog(rawMd).catch(showError);
     } else if (selAct === 'link') {
       find('#selection-tools').hidden = true;
       action('link').catch(showError);
@@ -3358,6 +4501,22 @@ document.addEventListener('click', event => {
   if (tab) {
     setNavigationTab(tab.dataset.tab);
   }
+  const workspaceHit = event.target.closest('[data-workspace-hit-doc]');
+  if (workspaceHit) {
+    const docId = workspaceHit.dataset.workspaceHitDoc;
+    const hitFrom = Number(workspaceHit.dataset.workspaceHitFrom);
+    const hitTo = Number(workspaceHit.dataset.workspaceHitTo);
+    (async () => {
+      if (docId !== recoveryDocumentId) {
+        const switched = await switchDocument(docId);
+        if (!switched) return;
+      }
+      if (Number.isInteger(hitFrom) && Number.isInteger(hitTo) && hitTo > hitFrom) {
+        reveal(hitFrom, hitTo);
+      }
+    })().catch(showError);
+    return;
+  }
   const openFile = event.target.closest('[data-document-open], [data-tab-open]');
   if (openFile) switchDocument(openFile.dataset.documentOpen || openFile.dataset.tabOpen).catch(showError);
   const closeFile = event.target.closest('[data-document-close], [data-tab-close]');
@@ -3391,7 +4550,7 @@ document.addEventListener('click', event => {
   const cardThemeBtn = event.target.closest('[data-card-theme-option]');
   if (cardThemeBtn) {
     shareCardTheme = cardThemeBtn.dataset.cardThemeOption;
-    renderShareCardPreview();
+    renderShareCardPreview().catch(showError);
     return;
   }
 });
@@ -3419,22 +4578,43 @@ find('#diagram-viewport').addEventListener('pointermove', event => {
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) find('#diagram-viewport').addEventListener(event, () => { diagramDrag = null; });
 find('#edit-form').addEventListener('submit', event => { event.preventDefault(); dialogApply?.(); find('#edit-dialog').close(); });
 find('#edit-dialog').addEventListener('close', () => { const submit = find('#edit-dialog [type="submit"]'); if (submit) submit.hidden = false; });
+function syncExportDialogVisibility() {
+  const format = find('#export-format')?.value || 'pdf';
+  const pageOptionsEl = find('#export-page-options');
+  const hfRow = find('#export-header-footer-row');
+  if (pageOptionsEl) pageOptionsEl.hidden = format === 'html';
+  if (hfRow) hfRow.hidden = format !== 'pdf';
+}
 function resetExportConfirmation() {
   exportImageConfirmation = null;
   find('#export-status').textContent = '';
   find('#export-submit').textContent = '导出';
+  syncExportDialogVisibility();
 }
 find('#export-dialog').addEventListener('close', () => { exportController?.abort(); resetExportConfirmation(); });
 find('#export-format').addEventListener('change', resetExportConfirmation);
+find('#export-page-size')?.addEventListener('change', event => { settings.exportPageSize = event.target.value; applySettings(); });
+find('#export-orientation')?.addEventListener('change', event => { settings.exportOrientation = event.target.value; applySettings(); });
+find('#export-margins')?.addEventListener('change', event => { settings.exportMargins = event.target.value; applySettings(); });
+find('#export-header-footer')?.addEventListener('change', event => { settings.exportHeaderFooter = event.target.checked; applySettings(); });
+find('#export-auto-toc')?.addEventListener('change', event => { settings.exportAutoToc = event.target.checked; applySettings(); });
 find('#export-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (exportController) return;
   exportController = new AbortController();
   const controller = exportController;
   const format = find('#export-format').value;
+  const pageOptions = {
+    pageSize: find('#export-page-size')?.value || settings.exportPageSize || 'A4',
+    orientation: find('#export-orientation')?.value || settings.exportOrientation || 'portrait',
+    margins: find('#export-margins')?.value || settings.exportMargins || 'normal',
+    headerAndFooter: find('#export-header-footer')?.checked ?? Boolean(settings.exportHeaderFooter),
+    autoToc: find('#export-auto-toc')?.checked ?? Boolean(settings.exportAutoToc),
+  };
   const text = documentSession.source;
   const name = documentInfo.name;
   const path = documentInfo.path;
+  const cleanTitle = name.replace(/\.(md|markdown|txt)$/i, '');
   const confirmed = exportImageConfirmation?.source === text && exportImageConfirmation.path === path && exportImageConfirmation.format === format;
   find('#export-submit').disabled = true;
   find('#export-format').disabled = true;
@@ -3444,15 +4624,28 @@ find('#export-form').addEventListener('submit', async event => {
     const { prepareExport, createWord, captureReadingTypography } = await import('./export-document.js');
     const typography = format === 'docx' ? await captureReadingTypography(richEditor.view.dom) : undefined;
     const snapshot = await prepareExport(text, {
-      title: name.replace(/\.(md|markdown|txt)$/i, ''), colors: settings.codeColors || {},
+      title: cleanTitle, colors: settings.codeColors || {},
       typography,
+      pageOptions,
       allowMissingImages: confirmed ? new Set(exportImageConfirmation.issues.map(issue => issue.path)) : false,
       signal: controller.signal, readAsset: path => call('readAsset', { path }),
       onProgress: (current, total) => { find('#export-status').textContent = `正在生成图片与图表 ${current}/${total}`; },
     });
     controller.signal.throwIfAborted();
     find('#export-status').textContent = '正在生成 ' + format.toUpperCase() + '...';
-    const payload = format === 'docx' ? { format, name, data: await createWord(snapshot) } : { format, name, html: snapshot.html };
+    const payload = format === 'docx'
+      ? { format, name, data: await createWord(snapshot) }
+      : {
+          format,
+          name,
+          title: cleanTitle,
+          html: snapshot.html,
+          pageSize: pageOptions.pageSize,
+          orientation: pageOptions.orientation,
+          margins: pageOptions.margins,
+          headerAndFooter: pageOptions.headerAndFooter,
+          autoToc: pageOptions.autoToc,
+        };
     controller.signal.throwIfAborted();
     const result = await call('export', payload);
     if (result) { find('#export-dialog').close(); toast('已导出 ' + format.toUpperCase()); }
@@ -3519,6 +4712,8 @@ find('#workspace').addEventListener('wheel', event => {
   wheelZoomAt = now;
   action(event.deltaY < 0 ? 'zoom-in' : 'zoom-out').catch(showError);
 }, { passive: false, capture: true });
+find('#source-line-numbers-input')?.addEventListener('change', event => { settings.sourceLineNumbers = event.target.checked; applySettings(); });
+find('#source-spellcheck-input')?.addEventListener('change', event => { settings.sourceSpellcheck = event.target.checked; applySettings(); });
 find('#compress-input').addEventListener('change', event => { settings.compress = event.target.checked; applySettings(); });
 find('#image-folder-input')?.addEventListener('change', event => { settings.imageFolderMode = event.target.value; applySettings(); });
 find('#embed-images-input').addEventListener('change', event => {
@@ -3598,7 +4793,27 @@ find('#speech-bar-rate').addEventListener('change', event => {
 });
 find('#search-input').addEventListener('input', scheduleSearch);
 find('#search-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); nextMatch(event.shiftKey ? -1 : 1); } if (event.key === 'Escape') toggleSearch(false); });
-find('#case-toggle').addEventListener('click', event => { const target = event.currentTarget; target.setAttribute('aria-pressed', String(target.getAttribute('aria-pressed') !== 'true')); scheduleSearch(); });
+for (const toggleSelector of ['#case-toggle', '#whole-toggle', '#regex-toggle']) {
+  find(toggleSelector)?.addEventListener('click', event => {
+    const target = event.currentTarget;
+    target.setAttribute('aria-pressed', String(target.getAttribute('aria-pressed') !== 'true'));
+    scheduleSearch();
+  });
+}
+find('#workspace-search-input')?.addEventListener('input', scheduleWorkspaceSearch);
+find('#workspace-search-input')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.currentTarget.value = '';
+    scheduleWorkspaceSearch();
+  }
+});
+for (const wsToggle of ['#workspace-case-toggle', '#workspace-regex-toggle']) {
+  find(wsToggle)?.addEventListener('click', event => {
+    const target = event.currentTarget;
+    target.setAttribute('aria-pressed', String(target.getAttribute('aria-pressed') !== 'true'));
+    scheduleWorkspaceSearch();
+  });
+}
 function renderShortcuts(overrides) {
   find('#shortcuts-list').replaceChildren();
   find('#shortcut-error').textContent = '';
@@ -3657,6 +4872,8 @@ document.addEventListener('keydown', event => {
       return;
     }
     if (!find('#slash-menu').hidden) { closeSlashMenu(); return; }
+    if (!find('#folder-context-menu').hidden) { closeFolderContextMenu(); return; }
+    if (!find('#word-stats-popover').hidden) { closeWordStatsPopover(); return; }
     if (!find('#selection-tools').hidden) find('#selection-tools').hidden = true;
   }
   if (event.target.closest('dialog')) return;
@@ -3672,9 +4889,17 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (workspaceBusy || closingWorkspace) return;
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'v' && !event.target.closest('input, textarea, select')) {
+    plainTextPasteUntil = performance.now() + 500;
+  }
+  const command = commandFromEvent(event, settings.shortcuts || {});
+  if (command === 'command-palette') {
+    event.preventDefault(); event.stopPropagation();
+    action('command-palette').catch(showError);
+    return;
+  }
   const formInput = event.target.closest('input, textarea, select');
   if (formInput) return;
-  const command = commandFromEvent(event, settings.shortcuts || {});
   if (command) {
     event.preventDefault(); event.stopPropagation();
     action(command).catch(showError);
@@ -3777,6 +5002,9 @@ window.addEventListener('beforeunload', event => { if (!desktop && [...workspace
 applySettings(false); updateStatus(); updateNavigation(); setNavigationTab(navigationTab);
 if (incomingTransfer) { find('#app').inert = true; find('#app').dataset.windowTransfer = 'receiving'; }
 Promise.resolve(startupState).then(async response => {
+  if (response.mountedFolder?.rootPath) {
+    hydrateMountedFolder(response.mountedFolder);
+  }
   if (response.recovery) {
     readOnlyRecovery = response.recovery;
     find('#edit-title').textContent = '恢复未保存的文档';
@@ -3834,6 +5062,11 @@ if (import.meta.env.DEV) window.inkletTest = {
   add: data => addOpenedDocuments(data),
   switch: id => switchDocument(id),
   close: ids => closeDocuments(ids),
+  mountMockFolder: async vault => {
+    window.__INKLET_MOCK_FOLDER__ = vault;
+    await openMountedFolder(vault?.rootPath || '');
+  },
+  openCommandPalette: query => openCommandPalette(query || ''),
   get workspace() { return workspace; },
   get source() { return documentSession.source; },
   get marks() { return documentSession.highlights; },

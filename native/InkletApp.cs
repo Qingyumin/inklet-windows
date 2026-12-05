@@ -19,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.24.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.24.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.25.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.25.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -303,6 +303,7 @@ namespace Inklet {
         private readonly HashSet<string> externalChanges = new HashSet<string>();
         private readonly System.Windows.Forms.Timer externalTimer = new System.Windows.Forms.Timer { Interval = 450 };
         private int watchGeneration;
+        private string mountedFolderPath;
         private readonly SemaphoreSlim messages;
         private readonly System.Web.Script.Serialization.JavaScriptSerializer messageJson = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024, RecursionLimit = 128 };
         private readonly string windowIdentity;
@@ -789,7 +790,22 @@ namespace Inklet {
                     document = opened;
                     Watch();
                 }
-                return new { settings = settings, document = document, documents = workspace.List(), session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl };
+                if (mountedFolderPath == null) {
+                    var settingsDict = settings as Dictionary<string, object>;
+                    object lastFolderObj;
+                    if (settingsDict != null && settingsDict.TryGetValue("lastOpenedFolder", out lastFolderObj) && lastFolderObj is string) {
+                        string candidateFolder = (string)lastFolderObj;
+                        if (!String.IsNullOrWhiteSpace(candidateFolder) && Directory.Exists(candidateFolder)) {
+                            try { mountedFolderPath = FolderExplorer.NormalizeRoot(candidateFolder); } catch { mountedFolderPath = null; }
+                        }
+                    }
+                }
+                object initialFolderPayload = null;
+                if (!String.IsNullOrEmpty(mountedFolderPath)) {
+                    try { initialFolderPayload = await Task.Run(() => FolderExplorer.ListDirectory(mountedFolderPath)); }
+                    catch { mountedFolderPath = null; }
+                }
+                return new { settings = settings, document = document, documents = workspace.List(), mountedFolder = initialFolderPayload, session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl };
             }
             if (command == "settings") {
                 application.SaveSettings(args, this);
@@ -842,6 +858,111 @@ namespace Inklet {
                     return application.OpenPaths(this, dialog.FileNames);
                 }
             }
+            if (command == "openPath") {
+                string targetPath = StringValue(args, "path");
+                if (String.IsNullOrWhiteSpace(targetPath)) throw new IOException("文件路径不能为空。");
+                if (!String.IsNullOrEmpty(mountedFolderPath)) {
+                    targetPath = FolderExplorer.EnsureWithinRoot(mountedFolderPath, targetPath, false);
+                } else {
+                    targetPath = Path.GetFullPath(targetPath);
+                }
+                return application.OpenPaths(this, new[] { targetPath });
+            }
+            if (command == "openFolder") {
+                string explicitPath = StringValue(args, "path");
+                if (String.IsNullOrWhiteSpace(explicitPath)) {
+                    using (var dialog = new FolderBrowserDialog {
+                        Description = "选择要在 Inklet 墨点中打开的 Markdown 文件夹",
+                        ShowNewFolderButton = true,
+                        SelectedPath = !String.IsNullOrEmpty(mountedFolderPath) && Directory.Exists(mountedFolderPath) ? mountedFolderPath : ""
+                    }) {
+                        if (dialog.ShowDialog(this) != DialogResult.OK || String.IsNullOrWhiteSpace(dialog.SelectedPath)) return null;
+                        explicitPath = dialog.SelectedPath;
+                    }
+                }
+                string normalized = await Task.Run(() => FolderExplorer.NormalizeRoot(explicitPath));
+                var listing = await Task.Run(() => FolderExplorer.ListDirectory(normalized));
+                mountedFolderPath = normalized;
+                var nextSettings = application.Settings() as Dictionary<string, object> ?? new Dictionary<string, object>();
+                nextSettings["lastOpenedFolder"] = normalized;
+                application.SaveSettings(nextSettings, this);
+                return listing;
+            }
+            if (command == "closeFolder") {
+                mountedFolderPath = null;
+                var nextSettings = application.Settings() as Dictionary<string, object> ?? new Dictionary<string, object>();
+                nextSettings["lastOpenedFolder"] = null;
+                application.SaveSettings(nextSettings, this);
+                return true;
+            }
+            if (command == "listDirectory") {
+                if (String.IsNullOrEmpty(mountedFolderPath)) throw new IOException("当前尚未打开任何文件夹。");
+                string dirPath = StringValue(args, "path", mountedFolderPath);
+                int maxEntries = CountValue(args, "maxEntries");
+                if (maxEntries <= 0) maxEntries = 500;
+                return await Task.Run(() => FolderExplorer.ListDirectory(mountedFolderPath, dirPath, maxEntries));
+            }
+            if (command == "createFolderEntry") {
+                if (String.IsNullOrEmpty(mountedFolderPath)) throw new IOException("请先打开一个文件夹。");
+                string parentDir = StringValue(args, "parentPath", mountedFolderPath);
+                string entryName = StringValue(args, "name");
+                string kind = StringValue(args, "kind", "file");
+                string content = args.ContainsKey("content") && args["content"] is string ? (string)args["content"] : null;
+                var created = await Task.Run(() => FolderExplorer.CreateEntry(mountedFolderPath, parentDir, entryName, kind, content));
+                object openResult = null;
+                if (String.Equals(Convert.ToString(created["kind"]), "file", StringComparison.OrdinalIgnoreCase) && (!args.ContainsKey("open") || BooleanValue(args, "open"))) {
+                    openResult = application.OpenPaths(this, new[] { Convert.ToString(created["path"]) });
+                }
+                return new { entry = created, opened = openResult };
+            }
+            if (command == "renameFolderEntry") {
+                if (String.IsNullOrEmpty(mountedFolderPath)) throw new IOException("请先打开一个文件夹。");
+                string targetPath = StringValue(args, "path");
+                string newName = StringValue(args, "newName");
+                var renamed = await Task.Run(() => FolderExplorer.RenameEntry(mountedFolderPath, targetPath, newName));
+                string oldFull = Convert.ToString(renamed["oldPath"]);
+                string newFull = Convert.ToString(renamed["path"]);
+                var relocated = workspace.RelocatePath(oldFull, newFull);
+                Watch();
+                return new { entry = renamed, relocated = relocated };
+            }
+            if (command == "deleteFolderEntry") {
+                if (String.IsNullOrEmpty(mountedFolderPath)) throw new IOException("请先打开一个文件夹。");
+                string targetPath = StringValue(args, "path");
+                string checkedPath = FolderExplorer.EnsureWithinRoot(mountedFolderPath, targetPath, false);
+                string[] affectedIds = workspace.FindOpenIdsUnder(checkedPath);
+                if (affectedIds.Length > 0) {
+                    workspace.Close(affectedIds, true);
+                    if (affectedIds.Contains(activeDocumentId)) activeDocumentId = null;
+                }
+                var deleted = await Task.Run(() => FolderExplorer.DeleteEntry(mountedFolderPath, checkedPath));
+                Watch();
+                return new { deleted = deleted, closedIds = affectedIds };
+            }
+            if (command == "revealInExplorer") {
+                string targetPath = StringValue(args, "path");
+                if (String.IsNullOrWhiteSpace(targetPath)) {
+                    if (!String.IsNullOrEmpty(documentId)) {
+                        try { targetPath = workspace.Get(documentId).Path; } catch { }
+                    }
+                    if (String.IsNullOrWhiteSpace(targetPath)) targetPath = mountedFolderPath;
+                } else if (!String.IsNullOrEmpty(mountedFolderPath)) {
+                    try { targetPath = FolderExplorer.EnsureWithinRoot(mountedFolderPath, targetPath, true); }
+                    catch { targetPath = Path.GetFullPath(targetPath); }
+                } else {
+                    targetPath = Path.GetFullPath(targetPath);
+                }
+                if (String.IsNullOrWhiteSpace(targetPath)) throw new IOException("当前草稿尚未保存到本地磁盘。");
+                if (File.Exists(targetPath)) {
+                    Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + targetPath + "\"") { UseShellExecute = true });
+                    return true;
+                }
+                if (Directory.Exists(targetPath)) {
+                    Process.Start(new ProcessStartInfo("explorer.exe", "\"" + targetPath + "\"") { UseShellExecute = true });
+                    return true;
+                }
+                throw new FileNotFoundException("目标路径不存在。", targetPath);
+            }
             if (command == "save") {
                 workspace.EnsureWritable(documentId);
                 working = true;
@@ -862,6 +983,29 @@ namespace Inklet {
                 } finally { working = false; }
             }
             if (command == "importImage") { workspace.EnsureWritable(documentId); return workspace.Store(documentId).ImportImage(StringValue(args, "data"), StringValue(args, "mime"), StringValue(args, "folderMode")); }
+            if (command == "scanOrphanAssets") {
+                var targetStore = workspace.Store(documentId);
+                string folderMode = StringValue(args, "folderMode", "inklet");
+                var activeRefs = args.ContainsKey("references") && args["references"] is IEnumerable
+                    ? ((IEnumerable)args["references"]).Cast<object>().Select(Convert.ToString).ToArray()
+                    : new string[0];
+                var openDocsMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (args.ContainsKey("openSiblingSources") && args["openSiblingSources"] is IDictionary<string, object>) {
+                    foreach (var kv in (IDictionary<string, object>)args["openSiblingSources"]) {
+                        if (!String.IsNullOrWhiteSpace(kv.Key) && kv.Value != null) openDocsMap[kv.Key] = Convert.ToString(kv.Value);
+                    }
+                }
+                return await Task.Run(() => targetStore.ScanOrphanAssets(folderMode, activeRefs, openDocsMap));
+            }
+            if (command == "deleteOrphanAssets") {
+                workspace.EnsureWritable(documentId);
+                var targetStore = workspace.Store(documentId);
+                string folderMode = StringValue(args, "folderMode", "inklet");
+                var paths = args.ContainsKey("paths") && args["paths"] is IEnumerable
+                    ? ((IEnumerable)args["paths"]).Cast<object>().Select(Convert.ToString).ToArray()
+                    : new string[0];
+                return await Task.Run(() => targetStore.DeleteOrphanAssets(folderMode, paths));
+            }
             if (command == "readAsset") return workspace.Store(documentId).ReadImage(StringValue(args, "path"));
             if (command == "readExternal") return await Task.Run(() => workspace.Store(documentId).ReadExternal(StringValue(args, "path")));
             if (command == "acceptExternal") {

@@ -124,6 +124,11 @@ namespace Inklet {
             LineEnding = snapshot.Ending;
         }
 
+        public void RelocatePath(string newPath) {
+            CurrentPath = String.IsNullOrEmpty(newPath) ? null : Path.GetFullPath(newPath);
+            pendingExternal = null;
+        }
+
         public Dictionary<string, object> Open(string path) {
             DiskSnapshot snapshot = ReadSnapshot(path);
             AdoptSnapshot(snapshot);
@@ -216,15 +221,7 @@ namespace Inklet {
                 mime == "image/bmp" ? bytes[0] == 66 && bytes[1] == 77 :
                 Encoding.ASCII.GetString(bytes, 0, 4) == "RIFF" && Encoding.ASCII.GetString(bytes, 8, 4) == "WEBP";
             if (!valid) throw new IOException("图片内容与格式不一致。");
-            string folder = ".inklet-assets";
-            if (String.Equals(folderMode, "assets", StringComparison.OrdinalIgnoreCase)) {
-                folder = "assets";
-            } else if (String.Equals(folderMode, "doc-assets", StringComparison.OrdinalIgnoreCase)) {
-                string baseName = String.IsNullOrEmpty(CurrentPath) ? "assets" : Path.GetFileNameWithoutExtension(CurrentPath);
-                char[] invalid = Path.GetInvalidFileNameChars();
-                string safeName = new string((baseName ?? "assets").Where(ch => !invalid.Contains(ch)).ToArray()).Trim();
-                folder = String.IsNullOrEmpty(safeName) ? "assets" : (safeName + ".assets");
-            }
+            string folder = ResolveManagedAssetFolderName(folderMode, CurrentPath);
             string relative = folder + "/" + Hash(bytes).Substring(0, 24) + extensions[mime];
             string destination = ResolveAsset(SourceDirectory, relative);
             if (!File.Exists(destination)) AtomicWrite(destination, bytes);
@@ -409,6 +406,166 @@ namespace Inklet {
             if (recovery.TryGetValue("lineEnding", out value)) LineEnding = Convert.ToString(value) == "\r\n" ? "\r\n" : "\n";
             if (recovery.TryGetValue("hasBom", out value) && value is bool) HasBom = (bool)value;
         }
+        public static string ResolveManagedAssetFolderName(string folderMode, string documentPath) {
+            if (String.Equals(folderMode, "assets", StringComparison.OrdinalIgnoreCase)) return "assets";
+            if (String.Equals(folderMode, "doc-assets", StringComparison.OrdinalIgnoreCase)) {
+                string baseName = String.IsNullOrEmpty(documentPath) ? "assets" : Path.GetFileNameWithoutExtension(documentPath);
+                char[] invalid = Path.GetInvalidFileNameChars();
+                string safeName = new string((baseName ?? "assets").Where(ch => !invalid.Contains(ch)).ToArray()).Trim();
+                return String.IsNullOrEmpty(safeName) ? "assets" : (safeName + ".assets");
+            }
+            return ".inklet-assets";
+        }
+
+        private static readonly HashSet<string> SupportedAssetExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"
+        };
+
+        public Dictionary<string, object> ScanOrphanAssets(string folderMode, IEnumerable<string> activeReferences, IDictionary<string, string> unsavedOpenDocsByPath = null) {
+            if (String.IsNullOrEmpty(CurrentPath) || !File.Exists(CurrentPath)) {
+                throw new IOException("请先保存当前 Markdown 文档，再执行资源目录扫描。");
+            }
+            string docDir = Path.GetDirectoryName(CurrentPath);
+            string folderName = ResolveManagedAssetFolderName(folderMode, CurrentPath);
+            string assetDir = ResolveAsset(docDir, folderName);
+            if (!Directory.Exists(assetDir)) {
+                return new Dictionary<string, object> {
+                    { "folder", folderName },
+                    { "totalFiles", 0 },
+                    { "referencedCount", 0 },
+                    { "orphanCount", 0 },
+                    { "orphanBytes", 0L },
+                    { "orphans", new object[0] }
+                };
+            }
+            var referencedFullPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (activeReferences != null) {
+                foreach (string rawRef in activeReferences) {
+                    if (String.IsNullOrWhiteSpace(rawRef)) continue;
+                    try {
+                        string resolved = ResolveImagePath(rawRef.Trim());
+                        referencedFullPaths.Add(resolved);
+                    } catch { }
+                }
+            }
+            var siblingRawContents = new List<string>();
+            var markdownExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".md", ".markdown", ".mdown", ".mkd", ".txt" };
+            foreach (string siblingFile in Directory.GetFiles(docDir)) {
+                if (String.Equals(siblingFile, CurrentPath, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!markdownExtensions.Contains(Path.GetExtension(siblingFile))) continue;
+                try {
+                    string content = null;
+                    if (unsavedOpenDocsByPath != null) {
+                        foreach (var kv in unsavedOpenDocsByPath) {
+                            if (String.Equals(kv.Key, siblingFile, StringComparison.OrdinalIgnoreCase)) {
+                                content = kv.Value;
+                                break;
+                            }
+                        }
+                    }
+                    if (content == null) {
+                        var fi = new FileInfo(siblingFile);
+                        if (fi.Length <= 16 * 1024 * 1024) content = File.ReadAllText(siblingFile, Encoding.UTF8);
+                    }
+                    if (!String.IsNullOrEmpty(content)) {
+                        siblingRawContents.Add(content);
+                        try { siblingRawContents.Add(Uri.UnescapeDataString(content)); } catch { }
+                    }
+                } catch { }
+            }
+
+            var orphans = new List<object>();
+            int totalFiles = 0;
+            int referencedCount = 0;
+            long orphanBytes = 0;
+            string normalizedDocDir = Path.GetFullPath(docDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+            foreach (string file in Directory.GetFiles(assetDir)) {
+                string ext = Path.GetExtension(file);
+                if (!SupportedAssetExtensions.Contains(ext)) continue;
+                var info = new FileInfo(file);
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                totalFiles++;
+                string fullFile = Path.GetFullPath(file);
+                string relPath = fullFile.Substring(normalizedDocDir.Length).Replace(Path.DirectorySeparatorChar, '/');
+                string fileName = Path.GetFileName(fullFile);
+
+                bool isReferenced = referencedFullPaths.Contains(fullFile);
+                if (!isReferenced && siblingRawContents.Count > 0) {
+                    foreach (string sibContent in siblingRawContents) {
+                        if (sibContent.IndexOf(relPath, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            sibContent.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0) {
+                            isReferenced = true;
+                            break;
+                        }
+                    }
+                }
+                if (isReferenced) {
+                    referencedCount++;
+                } else {
+                    orphanBytes += info.Length;
+                    orphans.Add(new Dictionary<string, object> {
+                        { "path", relPath },
+                        { "name", fileName },
+                        { "size", info.Length }
+                    });
+                }
+            }
+
+            return new Dictionary<string, object> {
+                { "folder", folderName },
+                { "totalFiles", totalFiles },
+                { "referencedCount", referencedCount },
+                { "orphanCount", orphans.Count },
+                { "orphanBytes", orphanBytes },
+                { "orphans", orphans.ToArray() }
+            };
+        }
+
+        public Dictionary<string, object> DeleteOrphanAssets(string folderMode, IEnumerable<string> relativePathsToDelete) {
+            if (String.IsNullOrEmpty(CurrentPath) || !File.Exists(CurrentPath)) {
+                throw new IOException("请先保存当前 Markdown 文档，再执行资源清理。");
+            }
+            string docDir = Path.GetDirectoryName(CurrentPath);
+            string folderName = ResolveManagedAssetFolderName(folderMode, CurrentPath);
+            string assetDir = ResolveAsset(docDir, folderName);
+            string assetDirPrefix = Path.GetFullPath(assetDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            int deletedCount = 0;
+            long freedBytes = 0;
+            var deletedPaths = new List<string>();
+
+            if (Directory.Exists(assetDir) && relativePathsToDelete != null) {
+                foreach (string rel in relativePathsToDelete) {
+                    if (String.IsNullOrWhiteSpace(rel)) continue;
+                    string full = ResolveAsset(docDir, rel);
+                    if (!full.StartsWith(assetDirPrefix, StringComparison.OrdinalIgnoreCase)) {
+                        throw new IOException("仅允许清理当前归档目录内的未引用图片资源：" + rel);
+                    }
+                    if (!SupportedAssetExtensions.Contains(Path.GetExtension(full))) {
+                        throw new IOException("不允许删除非图片类型文件：" + rel);
+                    }
+                    if (File.Exists(full)) {
+                        var fi = new FileInfo(full);
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        long len = fi.Length;
+                        File.Delete(full);
+                        deletedCount++;
+                        freedBytes += len;
+                        deletedPaths.Add(rel.Replace('\\', '/'));
+                    }
+                }
+                try {
+                    if (!Directory.EnumerateFileSystemEntries(assetDir).Any()) Directory.Delete(assetDir, false);
+                } catch { }
+            }
+            return new Dictionary<string, object> {
+                { "folder", folderName },
+                { "deletedCount", deletedCount },
+                { "freedBytes", freedBytes },
+                { "deletedPaths", deletedPaths.ToArray() }
+            };
+        }
+
         public void CleanupOrphanDrafts() {
             string draftsRoot = Path.Combine(DataDirectory, "drafts");
             if (!Directory.Exists(draftsRoot)) return;

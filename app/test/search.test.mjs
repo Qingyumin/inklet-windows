@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { searchText, groupSearchMatches, captureSearchCursor, mapSearchCursor, resolveSearchCursor, stepSearchCursor } from '../src/search-engine.js';
+import { searchText, groupSearchMatches, captureSearchCursor, mapSearchCursor, resolveSearchCursor, stepSearchCursor, formatReplacement, searchWorkspaceDocuments } from '../src/search-engine.js';
 
 test('search returns real positions, case selection and whole words', () => {
   assert.deepEqual(searchText('Alpha alpha alphabet', 'alpha').matches.map(match => match.from), [0, 6, 12]);
@@ -80,4 +80,41 @@ test('search cursor continues from current match number after document edits ins
   assert.equal(cursor.consumed, true);
   assert.equal(stepSearchCursor(cursor, searchDeleted.matches.length, 1), 2);
   assert.equal(stepSearchCursor(cursor, searchDeleted.matches.length, -1), 1);
+});
+
+test('regex search, invalid regex guard, and capture group replacement work accurately', () => {
+  const source = 'Order-2025-001 and Order-2026-042 in queue';
+  const regexRes = searchText(source, 'Order-(\\d{4})-(\\d{3})', { regex: true });
+  assert.equal(regexRes.error, null);
+  assert.equal(regexRes.count, 2);
+
+  const rep0 = formatReplacement(source, regexRes.matches[0], 'ORD/$1#$2', 'Order-(\\d{4})-(\\d{3})', { regex: true });
+  assert.equal(rep0, 'ORD/2025#001');
+
+  // Invalid regex reports error cleanly without throwing
+  const invalidRes = searchText(source, 'Order-([0-9+', { regex: true });
+  assert.ok(invalidRes.error);
+  assert.equal(invalidRes.count, 0);
+  assert.deepEqual(invalidRes.matches, []);
+
+  // Zero-length regex does not infinite-loop
+  const zeroLenRes = searchText('abc', '^', { regex: true });
+  assert.equal(zeroLenRes.error, null);
+});
+
+test('searchWorkspaceDocuments aggregates multi-document matches with line numbers and snippets', () => {
+  const docs = [
+    { id: 'doc-1', name: 'architecture.md', path: 'C:\\docs\\architecture.md', text: '# Intro\nCore pipeline v1\nDone' },
+    { id: 'doc-2', name: 'changelog.md', path: 'C:\\docs\\changelog.md', text: 'Nothing here' },
+    { id: 'doc-3', name: 'roadmap.md', path: 'C:\\docs\\roadmap.md', text: 'Upgrade pipeline v2\nVerify pipeline v3' },
+  ];
+  const res = searchWorkspaceDocuments(docs, 'pipeline v\\d', { regex: true });
+  assert.equal(res.error, null);
+  assert.equal(res.totalMatches, 3);
+  assert.equal(res.groups.length, 2);
+  assert.equal(res.groups[0].id, 'doc-1');
+  assert.equal(res.groups[0].hits[0].lineNumber, 2);
+  assert.equal(res.groups[0].hits[0].highlight, 'pipeline v1');
+  assert.equal(res.groups[1].id, 'doc-3');
+  assert.equal(res.groups[1].count, 2);
 });

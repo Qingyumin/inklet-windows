@@ -9,7 +9,42 @@ import { renderMarkup } from './renderers.js';
 import { codeSpans, codePalette, colorForClass, prepareCodeHighlighting } from './code-highlighting.js';
 import { isImagePlaceholder, readableImagePath } from './image-references.js';
 
-const exportCss = `@page{size:A4;margin:18mm}*{box-sizing:border-box}body{margin:0;color:#26332b;background:white;font-family:"Noto Serif SC","SimSun",serif;font-size:17px;line-height:1.9}main{max-width:800px;margin:0 auto;padding:30px}h1,h2,h3,h4{line-height:1.5;page-break-after:avoid}h1{font-size:28px}h2{font-size:23px;margin-top:1.6em}h3{font-size:20px}p{margin:1em 0;overflow-wrap:anywhere}strong{font-weight:700}a{color:#286b91}blockquote{margin:1.3em 0;border-left:3px solid #9aaf9d;padding-left:18px;color:#566f5b}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;margin:20px 0}td,th{border:1px solid #bdcebf;padding:8px 10px;vertical-align:top}th{background:#eef3ed}td p,th p{margin:0}.front-matter-properties{table-layout:fixed;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;break-inside:avoid}.front-matter-properties th{width:28%;text-align:left}.front-matter-properties td{white-space:pre-wrap;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px;line-height:1.65;background:#f3f6f2;border:1px solid #d6dfd3;padding:16px;border-radius:4px;break-inside:avoid}code{font-family:Consolas,monospace}img{max-width:100%;height:auto}svg{max-width:100%;height:auto}.math-block,.diagram-block{text-align:center;margin:20px 0;break-inside:avoid}.math-inline{display:inline-block;vertical-align:middle}.math-inline img{vertical-align:middle;max-height:2.8em}.export-graphic{display:block;margin:0 auto}li p{margin:.2em 0}@media print{main{max-width:none;padding:0}body{font-size:11pt}pre{font-size:9pt}thead{display:table-header-group}a{color:inherit}}`;
+const PAGE_SIZE_CSS = {
+  A4: { portrait: 'A4 portrait', landscape: 'A4 landscape', widthTwips: 11906, heightTwips: 16838 },
+  Letter: { portrait: 'letter portrait', landscape: 'letter landscape', widthTwips: 12240, heightTwips: 15840 },
+  A3: { portrait: 'A3 portrait', landscape: 'A3 landscape', widthTwips: 16838, heightTwips: 23811 },
+  B5: { portrait: '176mm 250mm', landscape: '250mm 176mm', widthTwips: 9978, heightTwips: 14173 },
+};
+const MARGIN_MM = { narrow: 12, normal: 18, wide: 25 };
+const MARGIN_TWIPS = { narrow: 680, normal: 1020, wide: 1418 };
+
+export function buildExportPageCss(pageOptions = {}) {
+  const sizeKey = PAGE_SIZE_CSS[pageOptions.pageSize] ? pageOptions.pageSize : 'A4';
+  const orientation = pageOptions.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const marginMm = MARGIN_MM[pageOptions.margins] || MARGIN_MM.normal;
+  const pageSizeRule = PAGE_SIZE_CSS[sizeKey][orientation];
+  const headerFooterCss = (pageOptions.headerAndFooter || pageOptions.headerFooter)
+    ? `@page{@bottom-center{content:counter(page) " / " counter(pages);font-size:9pt;color:#6c7b71}}`
+    : '';
+  return `@page{size:${pageSizeRule};margin:${marginMm}mm}${headerFooterCss}`;
+}
+
+export function resolveWordPageSection(pageOptions = {}) {
+  const sizeKey = PAGE_SIZE_CSS[pageOptions.pageSize] ? pageOptions.pageSize : 'A4';
+  const spec = PAGE_SIZE_CSS[sizeKey];
+  const landscape = pageOptions.orientation === 'landscape';
+  const margin = MARGIN_TWIPS[pageOptions.margins] || MARGIN_TWIPS.normal;
+  return {
+    size: {
+      width: landscape ? spec.heightTwips : spec.widthTwips,
+      height: landscape ? spec.widthTwips : spec.heightTwips,
+      orientation: landscape ? 'landscape' : 'portrait',
+    },
+    margin: { top: margin, bottom: margin, left: margin, right: margin },
+  };
+}
+
+const exportBaseCss = `*{box-sizing:border-box}body{margin:0;color:#26332b;background:white;font-family:"Noto Serif SC","SimSun",serif;font-size:17px;line-height:1.9}main{max-width:800px;margin:0 auto;padding:30px}h1,h2,h3,h4{line-height:1.5;page-break-after:avoid}h1{font-size:28px}h2{font-size:23px;margin-top:1.6em}h3{font-size:20px}p{margin:1em 0;overflow-wrap:anywhere}strong{font-weight:700}a{color:#286b91}blockquote{margin:1.3em 0;border-left:3px solid #9aaf9d;padding-left:18px;color:#566f5b}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;margin:20px 0}td,th{border:1px solid #bdcebf;padding:8px 10px;vertical-align:top}th{background:#eef3ed}td p,th p{margin:0}.front-matter-properties{table-layout:fixed;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;break-inside:avoid}.front-matter-properties th{width:28%;text-align:left}.front-matter-properties td{white-space:pre-wrap;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px;line-height:1.65;background:#f3f6f2;border:1px solid #d6dfd3;padding:16px;border-radius:4px;break-inside:avoid}code{font-family:Consolas,monospace}img{max-width:100%;height:auto}svg{max-width:100%;height:auto}.math-block,.diagram-block{text-align:center;margin:20px 0;break-inside:avoid}.math-inline{display:inline-block;vertical-align:middle}.math-inline img{vertical-align:middle;max-height:2.8em}.export-graphic{display:block;margin:0 auto}li p{margin:.2em 0}.export-auto-toc{margin:0 0 26px;padding:16px 20px;border:1px solid #d6dfd3;border-radius:8px;background:#f8faf7}.export-auto-toc-title{margin:0 0 10px;font-size:16px;font-weight:700;color:#26332b;letter-spacing:.02em}@media print{main{max-width:none;padding:0}body{font-size:11pt}pre{font-size:9pt}thead{display:table-header-group}a{color:inherit}}`;
 const graphicKey = (kind, value) => kind + '\0' + value;
 const navigationCss = '.document-toc-list{list-style:none;padding:0;margin:16px 0}.document-toc-list li{margin-block:5px}.document-toc-list a{text-decoration:none;overflow-wrap:anywhere}.document-pagebreak{break-after:page;page-break-after:always;height:0;margin:0;border:0}.image-placeholder{display:block;padding:18px;border:1px dashed #9aaf9d;border-radius:4px;text-align:center;overflow-wrap:anywhere}';
 const noteCss = 'blockquote{padding:14px 18px;border:1px solid #d3e0e6;border-left:3px solid #819eae;border-radius:6px;background:#edf4f6;color:#405766;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-size:.92em;line-height:1.85}blockquote>:first-child{margin-top:0}blockquote>:last-child{margin-bottom:0}blockquote strong{color:#29495b}blockquote blockquote{background:transparent;font-size:inherit;border-top:0;border-right:0;border-bottom:0;border-radius:0}.callout-block{padding:14px 18px;border-radius:8px;border:1px solid #dbe5f0;border-left:4px solid #3b82f6;background:#f4f8fd;color:#2c3e50}.callout-header{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px;font-size:.96em}.callout-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#ffffffb8;border:1px solid currentColor;opacity:.85}.callout-note{border-color:#cfe0f5;border-left-color:#3b82f6;background:#f2f7fd;color:#1e3a5f}.callout-tip{border-color:#cce8d6;border-left-color:#22c55e;background:#f1faf4;color:#1b4d32}.callout-important{border-color:#dfd4f7;border-left-color:#8b5cf6;background:#f6f3fd;color:#3d246c}.callout-warning{border-color:#f5e1bd;border-left-color:#f59e0b;background:#fdf8ee;color:#664211}.callout-caution{border-color:#f5cece;border-left-color:#ef4444;background:#fdf2f2;color:#691e1e}.task-list-item{list-style:none;margin-left:-1.2em}.task-list-item-checked{color:#6d7f73;text-decoration:line-through}.task-export-box{display:inline-block;margin-right:6px;font-weight:700;text-decoration:none}';
@@ -123,7 +158,7 @@ function colorCode(element, text, language, colors) {
   if (offset < text.length) element.append(document.createTextNode(text.slice(offset)));
 }
 
-export async function prepareExport(source, { title = '文档', colors = {}, typography, readAsset, allowMissingImages = false, signal, onProgress = () => {} } = {}) {
+export async function prepareExport(source, { title = '文档', colors = {}, typography, readAsset, allowMissingImages = false, signal, onProgress = () => {}, pageOptions = {} } = {}) {
   const parsed = parseDocument(source);
   const body = document.createElement('main');
   body.append(DOMSerializer.fromSchema(schema).serializeFragment(parsed.doc.content));
@@ -155,7 +190,23 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   for (const link of body.querySelectorAll('a[href^="#"]')) {
     try { const id = htmlAnchors.get(decodeURIComponent(link.getAttribute('href').slice(1))); if (id) link.setAttribute('href', '#' + id); } catch {}
   }
-  for (const element of body.querySelectorAll('nav[data-toc]')) renderTableOfContents(element, headings);
+  const existingTocElements = [...body.querySelectorAll('nav[data-toc]')];
+  for (const element of existingTocElements) renderTableOfContents(element, headings);
+  const autoToc = Boolean(pageOptions?.autoToc);
+  if (autoToc && headings.length > 0 && existingTocElements.length === 0) {
+    const tocSection = document.createElement('nav');
+    tocSection.className = 'document-toc export-auto-toc';
+    tocSection.setAttribute('data-toc', 'auto');
+    tocSection.setAttribute('aria-label', '文档目录');
+    renderTableOfContents(tocSection, headings);
+    const tocHeading = document.createElement('p');
+    tocHeading.className = 'export-auto-toc-title';
+    tocHeading.textContent = '目录';
+    tocSection.prepend(tocHeading);
+    const frontMatterEl = body.querySelector(':scope > table[data-front-matter]');
+    if (frontMatterEl) frontMatterEl.after(tocSection);
+    else body.prepend(tocSection);
+  }
   for (const bq of body.querySelectorAll('blockquote')) {
     const firstP = bq.firstElementChild;
     if (!firstP || firstP.tagName !== 'P') continue;
@@ -369,9 +420,10 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
     rootStyle.getPropertyValue('--quote-font').trim() && `blockquote{font-family:${rootStyle.getPropertyValue('--quote-font').trim()}}`,
     rootStyle.getPropertyValue('--code-font').trim() && `pre,code{font-family:${rootStyle.getPropertyValue('--code-font').trim()}}`,
   ].filter(Boolean).join('') : '';
+  const pageCss = buildExportPageCss(pageOptions);
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
-  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${exportCss}${navigationCss}${noteCss}${customFonts}</style></head><body><main>${sanitized}</main></body></html>`;
-  return { title, doc: parsed.doc, html, images, missingImages, graphics, colors, typography };
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}</style></head><body><main>${sanitized}</main></body></html>`;
+  return { title, doc: parsed.doc, html, images, missingImages, graphics, colors, typography, pageOptions };
 }
 
 export async function createWord(snapshot) {
@@ -524,11 +576,26 @@ export async function createWord(snapshot) {
     });
     return output;
   };
-  const children = blocks(snapshot.doc);
+  const children = [];
+  let hasExplicitToc = false;
+  snapshot.doc.descendants(node => { if (node.type.name === 'toc') hasExplicitToc = true; });
+  if (snapshot.pageOptions?.autoToc && headings.length > 0 && !hasExplicitToc) {
+    children.push(new Paragraph({ children: [new TextRun({ text: '目录', bold: true, size: Math.round(bodyType.fontSize * 1.65) })], spacing: { after: 180 } }));
+    const firstLevel = Math.min(6, ...headings.map(heading => heading.level));
+    for (const heading of headings) {
+      children.push(new Paragraph({
+        children: [new InternalHyperlink({ anchor: heading.id, children: [new TextRun({ text: heading.text, style: 'Hyperlink' })] })],
+        indent: { left: Math.max(0, heading.level - firstLevel) * 240 },
+        spacing: { after: 100, line: 300 },
+      }));
+    }
+  }
+  children.push(...blocks(snapshot.doc));
+  const wordPage = resolveWordPageSection(snapshot.pageOptions);
   const document = new Document({ title: snapshot.title, creator: '', description: '',
     styles: { default: { document: bodyStyle }, paragraphStyles },
     numbering: { config: numberings },
-    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1020, bottom: 1020, left: 1020, right: 1020 } } }, children }],
+    sections: [{ properties: { page: wordPage }, children }],
   });
   return Packer.toBase64String(document);
 }

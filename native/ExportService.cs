@@ -10,6 +10,64 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace Inklet {
     public static class ExportService {
+        public struct PdfPageSetup {
+            public string PageSize;
+            public double PageWidth;
+            public double PageHeight;
+            public double MarginTop;
+            public double MarginBottom;
+            public double MarginLeft;
+            public double MarginRight;
+            public bool Landscape;
+            public bool HeaderAndFooter;
+            public string HeaderTitle;
+            public string FooterUri;
+        }
+
+        public static PdfPageSetup ResolvePdfPageSetup(IDictionary<string, object> args, string fallbackTitle) {
+            string pageSize = args != null && args.ContainsKey("pageSize") ? Convert.ToString(args["pageSize"]) : "A4";
+            string orientation = args != null && args.ContainsKey("orientation") ? Convert.ToString(args["orientation"]) : "portrait";
+            string marginPreset = args != null && args.ContainsKey("margins") ? Convert.ToString(args["margins"]) : "normal";
+            bool headerFooter = args != null && (
+                (args.ContainsKey("headerAndFooter") && args["headerAndFooter"] != null && Convert.ToBoolean(args["headerAndFooter"])) ||
+                (args.ContainsKey("headerFooter") && args["headerFooter"] != null && Convert.ToBoolean(args["headerFooter"]))
+            );
+
+            string resolvedSize = "A4";
+            double w = 8.2677, h = 11.6929; // Default A4 (210mm x 297mm)
+            if (String.Equals(pageSize, "Letter", StringComparison.OrdinalIgnoreCase)) { resolvedSize = "Letter"; w = 8.5; h = 11.0; }
+            else if (String.Equals(pageSize, "A3", StringComparison.OrdinalIgnoreCase)) { resolvedSize = "A3"; w = 11.6929; h = 16.5354; }
+            else if (String.Equals(pageSize, "B5", StringComparison.OrdinalIgnoreCase)) { resolvedSize = "B5"; w = 6.9291; h = 9.8425; }
+
+            bool landscape = String.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase);
+
+            double marginInches = 0.7087; // Normal: 18mm
+            if (String.Equals(marginPreset, "narrow", StringComparison.OrdinalIgnoreCase)) marginInches = 0.4724; // 12mm
+            else if (String.Equals(marginPreset, "wide", StringComparison.OrdinalIgnoreCase)) marginInches = 0.9843; // 25mm
+
+            double topBottom = marginInches;
+            if (headerFooter && topBottom < 0.65) topBottom = 0.65;
+
+            string title = args != null && args.ContainsKey("headerTitle") ? Convert.ToString(args["headerTitle"])
+                : args != null && args.ContainsKey("title") ? Convert.ToString(args["title"])
+                : fallbackTitle;
+            if (String.IsNullOrWhiteSpace(title)) title = fallbackTitle ?? "文档";
+
+            return new PdfPageSetup {
+                PageSize = resolvedSize,
+                PageWidth = w,
+                PageHeight = h,
+                MarginTop = topBottom,
+                MarginBottom = topBottom,
+                MarginLeft = marginInches,
+                MarginRight = marginInches,
+                Landscape = landscape,
+                HeaderAndFooter = headerFooter,
+                HeaderTitle = title,
+                FooterUri = "Inklet 墨点"
+            };
+        }
+
         public static async Task<object> Export(Form owner, WebView2 editor, FileStore store, IDictionary<string, object> args) {
             string format = Convert.ToString(args["format"]);
             if (format != "pdf" && format != "html" && format != "docx") throw new IOException("不支持的导出格式。");
@@ -32,13 +90,14 @@ namespace Inklet {
                 if (data.Length < 4 || data[0] != 80 || data[1] != 75) throw new IOException("Word 文件生成失败。");
                 FileStore.AtomicWrite(destination, data, true);
             } else {
-                bool completed = await ExportPdf(owner, editor, store, Convert.ToString(args["html"]), destination);
+                PdfPageSetup setup = ResolvePdfPageSetup(args, name);
+                bool completed = await ExportPdf(owner, editor, store, Convert.ToString(args["html"]), destination, setup);
                 if (!completed) return null;
             }
             return new { path = destination, format = format };
         }
 
-        private static async Task<bool> ExportPdf(Form owner, WebView2 editor, FileStore store, string html, string destination) {
+        private static async Task<bool> ExportPdf(Form owner, WebView2 editor, FileStore store, string html, string destination, PdfPageSetup setup) {
             string temporary = Path.Combine(store.DataDirectory, "exports", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temporary);
             string input = Path.Combine(temporary, "document.html");
@@ -88,9 +147,18 @@ namespace Inklet {
                     await ready.Task;
                     var settings = core.Environment.CreatePrintSettings();
                     settings.ShouldPrintBackgrounds = true;
-                    settings.ShouldPrintHeaderAndFooter = false;
-                    settings.PageWidth = 8.2677;
-                    settings.PageHeight = 11.6929;
+                    settings.Orientation = setup.Landscape ? CoreWebView2PrintOrientation.Landscape : CoreWebView2PrintOrientation.Portrait;
+                    settings.PageWidth = setup.PageWidth;
+                    settings.PageHeight = setup.PageHeight;
+                    settings.MarginTop = setup.MarginTop;
+                    settings.MarginBottom = setup.MarginBottom;
+                    settings.MarginLeft = setup.MarginLeft;
+                    settings.MarginRight = setup.MarginRight;
+                    settings.ShouldPrintHeaderAndFooter = setup.HeaderAndFooter;
+                    if (setup.HeaderAndFooter) {
+                        settings.HeaderTitle = setup.HeaderTitle ?? "";
+                        settings.FooterUri = setup.FooterUri ?? "";
+                    }
                     if (!await core.PrintToPdfAsync(output, settings)) throw new IOException("PDF 导出失败。");
                     byte[] data = File.ReadAllBytes(output);
                     if (data.Length < 5 || Encoding.ASCII.GetString(data, 0, 5) != "%PDF-") throw new IOException("生成的 PDF 无效。");

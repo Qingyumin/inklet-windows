@@ -9,7 +9,10 @@ if (Test-Path $testExe) {
     catch { $testExe = Join-Path $output ('FileStoreTests-' + $PID + '.exe') }
 }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /codepage:65001 /target:exe /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /out:"$testExe" "$root\native\FileStore.cs" "$root\native\WorkspaceStore.cs" "$root\native\OpenHistory.cs" "$root\native\RuntimeDiagnostics.cs" "$root\native\ShellIntegration.cs" "$root\native\SpeechService.cs" "$root\native\ResourcePack.cs" "$root\native\AutoUpdater.cs" "$root\native\FileStoreTests.cs"
+$sdk = Join-Path $root '.tools\webview2\lib\net462'
+Copy-Item "$sdk\Microsoft.Web.WebView2.Core.dll" $output -Force
+Copy-Item "$sdk\Microsoft.Web.WebView2.WinForms.dll" $output -Force
+& $compiler /nologo /codepage:65001 /target:exe /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:"$output\Microsoft.Web.WebView2.Core.dll" /reference:"$output\Microsoft.Web.WebView2.WinForms.dll" /out:"$testExe" "$root\native\FileStore.cs" "$root\native\WorkspaceStore.cs" "$root\native\OpenHistory.cs" "$root\native\RuntimeDiagnostics.cs" "$root\native\ShellIntegration.cs" "$root\native\SpeechService.cs" "$root\native\ExportService.cs" "$root\native\ResourcePack.cs" "$root\native\AutoUpdater.cs" "$root\native\FileStoreTests.cs"
 if ($LASTEXITCODE -ne 0) { throw 'File store test compilation failed.' }
 try {
     & "$testExe"

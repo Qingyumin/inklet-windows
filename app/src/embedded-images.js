@@ -4,7 +4,80 @@ import { minimalChange } from '../../core/document.mjs';
 import { isImagePlaceholder, readableImagePath } from './image-references.js';
 
 const embedded = /^data:image\/(?:png|jpeg|gif|webp);base64,/i;
+const extractableDataUri = /^data:(image\/(?:png|jpeg|jpg|gif|webp|bmp));base64,([a-z0-9+/=\s]+)$/i;
 const supported = /^image\/(?:png|jpeg|gif|webp)$/i;
+
+export async function extractEmbeddedImages(source, { importImage, folderMode = 'inklet' } = {}) {
+  const parsed = parseDocument(source);
+  const images = [];
+  parsed.doc.descendants(node => { if (node.type.name === 'image') images.push(node); });
+  const replacements = new Map();
+  const visited = new Set();
+  const issues = [];
+  let extractedCount = 0;
+
+  for (const node of images) {
+    const reference = String(node.attrs.src || '');
+    if (!reference.startsWith('data:') || visited.has(reference)) continue;
+    visited.add(reference);
+    const match = extractableDataUri.exec(reference);
+    if (!match) continue;
+    const rawMime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+    const cleanBase64 = match[2].replace(/\s+/g, '');
+    try {
+      if (!importImage) throw new Error('当前环境不支持写入本地图片目录。');
+      const saved = await importImage({
+        name: node.attrs.alt || '内嵌图片',
+        mime: rawMime,
+        data: cleanBase64,
+        folderMode,
+      });
+      if (!saved || !saved.path) throw new Error('本地图片写入未返回路径。');
+      replacements.set(reference, saved.path);
+      extractedCount++;
+    } catch (error) {
+      issues.push({
+        alt: node.attrs.alt || '',
+        message: readableImagePath(error.message || String(error)),
+      });
+    }
+  }
+
+  if (!replacements.size) {
+    return { source, changes: [], extracted: 0, occurrences: 0, issues };
+  }
+
+  let occurrenceCount = 0;
+  const convertNode = node => {
+    if (node.type.name === 'image' && replacements.has(node.attrs.src)) {
+      occurrenceCount++;
+      return node.type.create({ ...node.attrs, src: replacements.get(node.attrs.src) }, node.content, node.marks);
+    }
+    if (node.isLeaf) return node;
+    const children = [];
+    node.forEach(child => children.push(convertNode(child)));
+    return node.copy(Fragment.from(children));
+  };
+
+  const changes = [];
+  for (const range of parsed.ranges) {
+    let affected = false;
+    range.node.descendants(node => { if (node.type.name === 'image' && replacements.has(node.attrs.src)) affected = true; });
+    if (!affected) continue;
+    const node = convertNode(range.node);
+    const original = source.slice(range.from, range.to);
+    const trailing = original.match(/\n*$/)[0];
+    const insert = serializer.serialize(schema.node('doc', null, [node])).replace(/\n*$/, '') + trailing;
+    const change = minimalChange(original, insert);
+    changes.push({ from: range.from + change.from, to: range.from + change.to, insert: change.insert });
+  }
+
+  let result = source;
+  for (const change of [...changes].reverse()) {
+    result = result.slice(0, change.from) + change.insert + result.slice(change.to);
+  }
+  return { source: result, changes, extracted: extractedCount, occurrences: occurrenceCount, replacements: [...replacements.values()], issues };
+}
 
 export async function embedDocumentImages(source, { readAsset, convertAsset, maxBytes = 24 * 1024 * 1024, allowMissingImages = false } = {}) {
   const parsed = parseDocument(source);

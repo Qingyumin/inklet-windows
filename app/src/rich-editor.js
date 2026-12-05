@@ -3,8 +3,8 @@ import { EditorView, Decoration, DecorationSet } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import { baseKeymap, toggleMark, setBlockType, wrapIn, chainCommands } from 'prosemirror-commands';
 import { wrapInList, splitListItem, sinkListItem, liftListItem } from 'prosemirror-schema-list';
-import { tableEditing, columnResizing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable } from 'prosemirror-tables';
-import { parseDocument, richChange, plainTextChange, schema, prosePosition, sourcePosition, atomRangeAt, documentHeadings, fragmentTarget, inspectCalloutNode, inspectTaskItemNode, parseImageLayout, formatImageLayout, inspectInlineSemanticSpans } from './markdown.js';
+import { tableEditing, columnResizing, goToNextCell, addRowBefore, addRowAfter, addColumnBefore, addColumnAfter, deleteRow, deleteColumn, deleteTable, TableMap, CellSelection } from 'prosemirror-tables';
+import { parseDocument, richChange, plainTextChange, schema, prosePosition, sourcePosition, atomRangeAt, documentHeadings, fragmentTarget, inspectCalloutNode, inspectTaskItemNode, parseImageLayout, formatImageLayout, inspectInlineSemanticSpans, extractTableMatrix, serializeTableMatrixAsTsv, serializeTableMatrixAsCsv, serializeTableNodeAsMarkdown } from './markdown.js';
 import { highlightStyle } from './source-editor.js';
 import { renderOnVisible } from './renderers.js';
 import { codeLanguages, codeSpans, codeStyle, normalizeLanguage, onCodeHighlightingReady } from './code-highlighting.js';
@@ -715,7 +715,103 @@ export class RichEditor {
     return false;
   }
 
+  findActiveTableContext(state = this.view.state) {
+    const { selection } = state;
+    const $pos = selection.$from;
+    for (let d = $pos.depth; d > 0; d--) {
+      const node = $pos.node(d);
+      if (node.type.name === 'table') {
+        const tablePos = $pos.before(d);
+        const tableStart = $pos.start(d);
+        let map;
+        try { map = TableMap.get(node); } catch { return null; }
+        const columns = new Set();
+        if (selection instanceof CellSelection) {
+          selection.forEachCell((_cell, pos) => {
+            try {
+              const rect = map.findCell(pos - tableStart);
+              for (let c = rect.left; c < rect.right; c++) columns.add(c);
+            } catch {}
+          });
+        } else {
+          for (let cd = $pos.depth; cd > d; cd--) {
+            const cellNode = $pos.node(cd);
+            if (cellNode.type.name === 'table_cell' || cellNode.type.name === 'table_header') {
+              try {
+                const cellPos = $pos.before(cd) - tableStart;
+                const rect = map.findCell(cellPos);
+                columns.add(rect.left);
+              } catch {}
+              break;
+            }
+          }
+        }
+        return { tableNode: node, tablePos, tableStart, map, columns: [...columns] };
+      }
+    }
+    return null;
+  }
+
+  activeTableColumnAlign() {
+    const ctx = this.findActiveTableContext();
+    if (!ctx || !ctx.columns.length) return null;
+    const colIdx = ctx.columns[0];
+    if (colIdx < 0 || colIdx >= ctx.map.width) return null;
+    for (let r = 0; r < ctx.map.height; r++) {
+      const relPos = ctx.map.map[r * ctx.map.width + colIdx];
+      const cell = ctx.tableNode.nodeAt(relPos);
+      const align = cell?.attrs?.textAlign || cell?.firstChild?.attrs?.textAlign || null;
+      if (align) return align;
+    }
+    return 'left';
+  }
+
+  setColumnAlignment(align) {
+    const normalized = ['left', 'center', 'right'].includes(align) ? align : null;
+    return (state, dispatch) => {
+      const ctx = this.findActiveTableContext(state);
+      if (!ctx || !ctx.columns.length) return false;
+      if (!dispatch) return true;
+      const tr = state.tr;
+      const visited = new Set();
+      for (const colIdx of ctx.columns) {
+        if (colIdx < 0 || colIdx >= ctx.map.width) continue;
+        for (let r = 0; r < ctx.map.height; r++) {
+          const relPos = ctx.map.map[r * ctx.map.width + colIdx];
+          if (visited.has(relPos)) continue;
+          visited.add(relPos);
+          const cell = ctx.tableNode.nodeAt(relPos);
+          if (!cell) continue;
+          const absPos = ctx.tableStart + relPos;
+          tr.setNodeMarkup(absPos, null, { ...cell.attrs, textAlign: normalized });
+        }
+      }
+      if (tr.docChanged) dispatch(tr);
+      return true;
+    };
+  }
+
+  exportActiveTable(kind = 'tsv') {
+    const ctx = this.findActiveTableContext();
+    if (!ctx) return '';
+    if (kind === 'markdown') return serializeTableNodeAsMarkdown(ctx.tableNode);
+    const matrix = extractTableMatrix(ctx.tableNode);
+    return kind === 'csv' ? serializeTableMatrixAsCsv(matrix) : serializeTableMatrixAsTsv(matrix);
+  }
+
   format(action) {
+    if (action === 'table-align-left' || action === 'table-align-center' || action === 'table-align-right') {
+      const align = action.replace('table-align-', '');
+      this.view.focus();
+      const done = this.setColumnAlignment(align)(this.view.state, this.view.dispatch);
+      if (done) {
+        const { selection } = this.view.state;
+        const from = sourcePosition(this.parsed, selection.from);
+        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
+        this.options.selection(from, to);
+      }
+      return done;
+    }
     const commands = {
       bold: toggleMark(schema.marks.strong), italic: toggleMark(schema.marks.em), strike: toggleMark(schema.marks.strike), code: toggleMark(schema.marks.code),
       heading: setBlockType(schema.nodes.heading, { level: 2 }),
@@ -725,7 +821,7 @@ export class RichEditor {
       'heading-4': setBlockType(schema.nodes.heading, { level: 4 }),
       paragraph: setBlockType(schema.nodes.paragraph),
       bullet: wrapInList(schema.nodes.bullet_list), ordered: wrapInList(schema.nodes.ordered_list), quote: wrapIn(schema.nodes.blockquote),
-      'row-add': addRowAfter, 'column-add': addColumnAfter, 'row-delete': deleteRow, 'column-delete': deleteColumn, 'table-delete': deleteTable,
+      'row-add-before': addRowBefore, 'row-add': addRowAfter, 'column-add-before': addColumnBefore, 'column-add': addColumnAfter, 'row-delete': deleteRow, 'column-delete': deleteColumn, 'table-delete': deleteTable,
     };
     const command = commands[action];
     if (!command) return false;

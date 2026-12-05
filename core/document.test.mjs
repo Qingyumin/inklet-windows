@@ -141,3 +141,33 @@ test('workspace loads lazily, deduplicates identities and bounds resident sessio
   assert.equal(workspace.active.id, 'file-9');
   assert.equal(workspace.residentBytes, 4624);
 });
+
+test('inline formatting wraps and unwraps preserve existing highlight colors and undo cleanly', () => {
+  const doc = new DocumentSession('阅读 导语正文 体验');
+  doc.paint(3, 7, 'yellow', 0.3);
+  assert.equal(doc.source.slice(doc.highlights[0].from, doc.highlights[0].to), '导语正文');
+
+  // Wrap highlighted text in bold (**导语正文**)
+  doc.replace({ from: 3, to: 7, insert: '**导语正文**' });
+  assert.equal(doc.highlights.length, 1);
+  assert.equal(doc.highlights[0].color, 'yellow');
+  assert.equal(doc.source.slice(doc.highlights[0].from, doc.highlights[0].to), '导语正文');
+
+  // Add italic on top (***导语正文***)
+  doc.replace({ from: 3, to: 11, insert: '***导语正文***' });
+  assert.equal(doc.highlights.length, 1);
+  assert.equal(doc.source.slice(doc.highlights[0].from, doc.highlights[0].to), '导语正文');
+
+  // Unwrap back to plain text (导语正文)
+  doc.replace({ from: 3, to: 13, insert: '导语正文' });
+  assert.equal(doc.highlights.length, 1);
+  assert.equal(doc.source.slice(doc.highlights[0].from, doc.highlights[0].to), '导语正文');
+
+  // Undo and redo preserve both text and highlight positions
+  doc.undo();
+  assert.equal(doc.source, '阅读 ***导语正文*** 体验');
+  assert.equal(doc.source.slice(doc.highlights[0].from, doc.highlights[0].to), '导语正文');
+  doc.redo();
+  assert.equal(doc.source, '阅读 导语正文 体验');
+  assert.equal(doc.source.slice(doc.highlights[0].from, doc.highlights[0].to), '导语正文');
+});

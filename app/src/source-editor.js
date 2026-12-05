@@ -1,6 +1,6 @@
-import { EditorState, Annotation, Compartment } from '@codemirror/state';
+import { EditorState, Annotation, Compartment, EditorSelection } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, Decoration, ViewPlugin } from '@codemirror/view';
-import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, indentWithTab, moveLineUp, moveLineDown } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, defaultHighlightStyle, HighlightStyle, bracketMatching, foldGutter, syntaxTree } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -9,6 +9,47 @@ import { codeSpans, codeStyle, normalizeLanguage, onCodeHighlightingReady } from
 
 const synchronized = Annotation.define();
 const searchRefresh = Annotation.define();
+
+export const AUTO_PAIR_MAP = Object.freeze({
+  '(': ')',
+  '[': ']',
+  '{': '}',
+  '"': '"',
+  "'": "'",
+  '`': '`',
+  '*': '*',
+  '~': '~',
+  '=': '=',
+  '（': '）',
+  '【': '】',
+  '「': '」',
+  '『': '』',
+  '“': '”',
+});
+
+export function wrapSelectionWithPair(state, text) {
+  if (!text || !Object.prototype.hasOwnProperty.call(AUTO_PAIR_MAP, text)) return null;
+  const ranges = state.selection.ranges;
+  if (!ranges.some(r => !r.empty)) return null;
+  const close = AUTO_PAIR_MAP[text];
+  return state.changeByRange(range => {
+    if (range.empty) {
+      return {
+        changes: { from: range.from, to: range.to, insert: text },
+        range: EditorSelection.cursor(range.from + text.length),
+      };
+    }
+    const selected = state.sliceDoc(range.from, range.to);
+    const wrapped = text + selected + close;
+    const forward = range.anchor <= range.head;
+    const nextFrom = range.from + text.length;
+    const nextTo = nextFrom + selected.length;
+    return {
+      changes: { from: range.from, to: range.to, insert: wrapped },
+      range: EditorSelection.range(forward ? nextFrom : nextTo, forward ? nextTo : nextFrom),
+    };
+  });
+}
 const darkHighlightStyle = HighlightStyle.define([
   { tag: tags.heading, color: '#c0daca', fontWeight: 'bold' },
   { tag: [tags.keyword, tags.modifier], color: '#e7a9c4' },
@@ -29,7 +70,11 @@ export class SourceEditor {
   constructor(element, options) {
     this.options = options;
     this.syntaxTheme = new Compartment();
+    this.lineNumbersCompartment = new Compartment();
+    this.spellcheckCompartment = new Compartment();
     this.dark = !!options.dark?.();
+    this.showLineNumbers = options.lineNumbers?.() !== false;
+    this.enableSpellcheck = !!options.spellcheck?.();
     const decorated = ViewPlugin.fromClass(class {
       constructor(view) { this.base = this.build(view); this.decorations = this.search(view); }
       update(update) {
@@ -86,13 +131,26 @@ export class SourceEditor {
       state: EditorState.create({
         doc: options.source,
         extensions: [
-          lineNumbers(), foldGutter(), drawSelection(), highlightActiveLine(), bracketMatching(), markdown(),
+          this.lineNumbersCompartment.of(this.showLineNumbers ? [lineNumbers(), foldGutter()] : []),
+          drawSelection(), highlightActiveLine(), bracketMatching(), markdown(),
           this.syntaxTheme.of(syntaxHighlighting(this.dark ? darkHighlightStyle : defaultHighlightStyle)), EditorView.lineWrapping,
           EditorState.tabSize.of(2), decorated,
           keymap.of([
+            { key: 'Alt-ArrowUp', run: moveLineUp },
+            { key: 'Alt-ArrowDown', run: moveLineDown },
             ...defaultKeymap, indentWithTab,
           ]),
-          EditorView.contentAttributes.of({ 'aria-label': 'Markdown 源码', spellcheck: 'false' }),
+          EditorView.inputHandler.of((view, from, to, text) => {
+            if (from === to && !view.state.selection.ranges.some(r => !r.empty)) return false;
+            const spec = wrapSelectionWithPair(view.state, text);
+            if (!spec) return false;
+            view.dispatch(spec, { userEvent: 'input.type', scrollIntoView: true });
+            return true;
+          }),
+          this.spellcheckCompartment.of(EditorView.contentAttributes.of({
+            'aria-label': 'Markdown 源码',
+            spellcheck: this.enableSpellcheck ? 'true' : 'false',
+          })),
           EditorView.domEventHandlers({
             focus: () => { options.focus('source'); },
             paste: (event) => options.paste(event),
@@ -123,8 +181,29 @@ export class SourceEditor {
   refreshSearch() { this.view.dispatch({ annotations: searchRefresh.of(true) }); }
   refresh() {
     const dark = !!this.options.dark?.();
-    if (dark === this.dark) this.view.dispatch({});
-    else { this.dark = dark; this.view.dispatch({ effects: this.syntaxTheme.reconfigure(syntaxHighlighting(dark ? darkHighlightStyle : defaultHighlightStyle)) }); }
+    const showLineNumbers = this.options.lineNumbers?.() !== false;
+    const enableSpellcheck = !!this.options.spellcheck?.();
+    const effects = [];
+    if (dark !== this.dark) {
+      this.dark = dark;
+      effects.push(this.syntaxTheme.reconfigure(syntaxHighlighting(dark ? darkHighlightStyle : defaultHighlightStyle)));
+    }
+    if (showLineNumbers !== this.showLineNumbers) {
+      this.showLineNumbers = showLineNumbers;
+      effects.push(this.lineNumbersCompartment.reconfigure(showLineNumbers ? [lineNumbers(), foldGutter()] : []));
+    }
+    if (enableSpellcheck !== this.enableSpellcheck) {
+      this.enableSpellcheck = enableSpellcheck;
+      effects.push(this.spellcheckCompartment.reconfigure(EditorView.contentAttributes.of({
+        'aria-label': 'Markdown 源码',
+        spellcheck: enableSpellcheck ? 'true' : 'false',
+      })));
+    }
+    this.view.dispatch(effects.length ? { effects } : {});
+  }
+  moveLines(direction) {
+    const cmd = direction < 0 ? moveLineUp : moveLineDown;
+    return cmd(this.view);
   }
   focus() { this.view.focus(); }
   reveal(from, to = from, scroll = true) {

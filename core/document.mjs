@@ -26,18 +26,48 @@ export function minimalChange(before, after) {
   return { from, to: endBefore, insert: after.slice(from, endAfter) };
 }
 
-export function mapHighlights(highlights, change) {
+export function mapHighlights(highlights, change, previousSource = '') {
   const delta = change.insert.length - (change.to - change.from);
   const mapPosition = (position, association) => {
     if (position < change.from || (position === change.from && association < 0)) return position;
     if (position > change.to || (position === change.to && association > 0)) return position + delta;
     return change.from + (association > 0 ? change.insert.length : 0);
   };
-  return highlights.map(mark => ({
-    ...mark,
-    from: mapPosition(mark.from, 1),
-    to: mapPosition(mark.to, -1),
-  })).filter(mark => mark.from < mark.to);
+  return highlights.map(mark => {
+    if (previousSource && change.from < change.to && change.insert.length > 0 && mark.from < change.to && mark.to > change.from) {
+      const overlapFrom = Math.max(mark.from, change.from);
+      const overlapTo = Math.min(mark.to, change.to);
+      const rawQuote = previousSource.slice(overlapFrom, overlapTo);
+      const cleanQuote = rawQuote.replace(/^(?:\*\*|__|~~|\*|_)+|(?:\*\*|__|~~|\*|_)+$/g, '').replace(/^`+|`+$/g, '');
+      for (const candidate of [rawQuote, cleanQuote]) {
+        if (!candidate) continue;
+        const expectedOffset = overlapFrom - change.from;
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        let searchPos = 0;
+        while (searchPos <= change.insert.length - candidate.length) {
+          const idx = change.insert.indexOf(candidate, searchPos);
+          if (idx < 0) break;
+          const dist = Math.abs(idx - expectedOffset);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = idx;
+          }
+          searchPos = idx + 1;
+        }
+        if (bestIdx >= 0) {
+          const newFrom = mark.from < change.from ? mark.from : change.from + bestIdx;
+          const newTo = mark.to > change.to ? mark.to + delta : change.from + bestIdx + candidate.length;
+          if (newFrom < newTo) return { ...mark, from: newFrom, to: newTo };
+        }
+      }
+    }
+    return {
+      ...mark,
+      from: mapPosition(mark.from, 1),
+      to: mapPosition(mark.to, -1),
+    };
+  }).filter(mark => mark.from < mark.to);
 }
 
 export function paintHighlights(highlights, from, to, color, opacity = 0.3) {
@@ -113,7 +143,7 @@ export class DocumentSession {
     const next = replaceText(previous, change);
     if (previous === next) return false;
     const beforeMarks = this.highlights;
-    const afterMarks = mapHighlights(beforeMarks, change);
+    const afterMarks = mapHighlights(beforeMarks, change, previous);
     if (record) this.record({
       change,
       inverse: { from: change.from, to: change.from + change.insert.length, insert: previous.slice(change.from, change.to) },
@@ -147,8 +177,9 @@ export class DocumentSession {
     for (const change of ordered) {
       if (change.to > boundary) throw new RangeError('Overlapping document changes');
       inverseChanges.unshift({ from: change.from, to: change.from + change.insert.length, insert: source.slice(change.from, change.to) });
+      const previousSource = source;
       source = replaceText(source, change);
-      marks = mapHighlights(marks, change);
+      marks = mapHighlights(marks, change, previousSource);
       boundary = change.from;
     }
     if (source === this.source) return false;

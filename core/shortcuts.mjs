@@ -12,6 +12,7 @@ export const shortcutCommands = [
   { id: 'focus', label: '\u4e13\u6ce8\u6a21\u5f0f', shortcut: 'F8' },
   { id: 'typewriter', label: '\u6253\u5b57\u673a\u6a21\u5f0f', shortcut: 'F9' },
   { id: 'print', label: '\u5bfc\u51fa\u6587\u6863', shortcut: 'Ctrl+P' },
+  { id: 'command-palette', label: '\u547d\u4ee4\u9762\u677f', shortcut: 'Ctrl+Shift+P' },
   { id: 'about', label: '\u8f6f\u4ef6\u8bf4\u660e', shortcut: 'F1' },
 ];
 
@@ -48,5 +49,6 @@ export function commandFromEvent(event, overrides = {}) {
   const match = shortcutCommands.find(command => shortcutFor(command, overrides) === shortcut);
   if (match) return match.id;
   if (shortcut === 'Ctrl+Shift+Z' && !Object.prototype.hasOwnProperty.call(overrides, 'redo')) return 'redo';
+  if (shortcut === 'Ctrl+K' && !Object.prototype.hasOwnProperty.call(overrides, 'command-palette')) return 'command-palette';
   return null;
 }

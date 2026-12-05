@@ -293,6 +293,20 @@ tokenizer.block.ruler.before('html_block', 'inklet_html_table', (state, start, e
   return false;
 }, { alt: ['paragraph', 'reference', 'blockquote'] });
 
+function tokenTextAlignment(token) {
+  const styleAttr = token?.attrGet?.('style') || '';
+  const alignAttr = token?.attrGet?.('align') || '';
+  const match = /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify|start|end)\b/i.exec(styleAttr);
+  return textAlignment(match ? match[1] : alignAttr);
+}
+
+function gfmSeparatorForAlign(align) {
+  if (align === 'center') return ':---:';
+  if (align === 'right') return '---:';
+  if (align === 'left') return ':---';
+  return '---';
+}
+
 const tokenRules = {
   ...defaultMarkdownParser.tokens,
   softbreak: { node: 'hard_break', getAttrs: () => ({ soft: true }) },
@@ -300,8 +314,8 @@ const tokenRules = {
   thead: { ignore: true },
   tbody: { ignore: true },
   tr: { block: 'table_row' },
-  th: { block: 'table_header' },
-  td: { block: 'table_cell' },
+  th: { block: 'table_header', getAttrs: token => ({ textAlign: tokenTextAlignment(token) }) },
+  td: { block: 'table_cell', getAttrs: token => ({ textAlign: tokenTextAlignment(token) }) },
   s: { mark: 'strike' },
   html_comment: { node: 'html_comment', getAttrs: token => ({ raw: token.content }) },
   html_comment_inline: { node: 'html_comment_inline', getAttrs: token => ({ raw: token.content }) },
@@ -346,15 +360,24 @@ export const serializer = new MarkdownSerializer({
       state.write(htmlTableSource(node)); state.closeBlock(node); return;
     }
     const rows = [];
+    const colAlignments = [];
     node.forEach(row => {
       const cells = [];
-      row.forEach(cell => {
+      row.forEach((cell, _offset, colIdx) => {
+        if (!colAlignments[colIdx]) {
+          const cellAlign = textAlignment(cell.attrs?.textAlign || cell.firstChild?.attrs?.textAlign);
+          if (cellAlign && ['left', 'center', 'right'].includes(cellAlign)) colAlignments[colIdx] = cellAlign;
+        }
         const content = serializer.serialize(schema.node('doc', null, cell.content));
         cells.push(content.replace(/\n/g, ' ').replace(/(?<!\\)\|/g, '\\|'));
       });
       rows.push('| ' + cells.join(' | ') + ' |');
     });
-    if (rows.length) rows.splice(1, 0, '| ' + Array(node.firstChild.childCount).fill('---').join(' | ') + ' |');
+    if (rows.length) {
+      const colCount = node.firstChild.childCount;
+      const separators = Array.from({ length: colCount }, (_, idx) => gfmSeparatorForAlign(colAlignments[idx]));
+      rows.splice(1, 0, '| ' + separators.join(' | ') + ' |');
+    }
     state.write(rows.join('\n'));
     state.closeBlock(node);
   },
@@ -606,6 +629,115 @@ export function wordStatistics(doc) {
     }
   });
   return counts;
+}
+
+export function detailedDocumentStatistics(source = '', doc = null, selectionRange = null) {
+  const normalized = String(source || '').replace(/\r\n/g, '\n');
+  const parsedDoc = doc || parseDocument(normalized).doc;
+  const base = wordStatistics(parsedDoc);
+  let englishWords = 0;
+  let paragraphs = 0;
+  let headings = 0;
+  let codeBlocks = 0;
+  let tablesCount = 0;
+  parsedDoc.descendants(node => {
+    if (node.isText) {
+      for (const _ of node.text.matchAll(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)) englishWords++;
+      return;
+    }
+    if (node.type.name === 'paragraph' && node.textContent.trim().length > 0) paragraphs++;
+    else if (node.type.name === 'heading') headings++;
+    else if (node.type.name === 'code_block' || node.type.name === 'mermaid') codeBlocks++;
+    else if (node.type.name === 'table') tablesCount++;
+  });
+  const readingUnits = base.han + englishWords + Math.ceil(base.numbers / 3);
+  const charsWithSpaces = [...normalized].length;
+  const charsWithoutSpaces = [...normalized.replace(/\s+/g, '')].length;
+  const lines = normalized.length === 0 ? 0 : normalized.split('\n').length;
+  const readingMinutes = readingUnits === 0 ? 0 : Math.max(1, Math.ceil(readingUnits / 350));
+  const speakingMinutes = readingUnits === 0 ? 0 : Math.max(1, Math.ceil(readingUnits / 200));
+
+  let selectionStats = null;
+  if (selectionRange && Number.isInteger(selectionRange.from) && Number.isInteger(selectionRange.to) && selectionRange.to !== selectionRange.from) {
+    const start = Math.max(0, Math.min(selectionRange.from, selectionRange.to));
+    const end = Math.min(normalized.length, Math.max(selectionRange.from, selectionRange.to));
+    const slice = normalized.slice(start, end);
+    if (slice.length > 0) {
+      let selHan = 0;
+      let selLetters = 0;
+      let selNumbers = 0;
+      for (const match of slice.matchAll(/[\p{L}\p{N}]/gu)) {
+        const ch = match[0];
+        if (/\p{Script=Han}/u.test(ch)) selHan++;
+        else if (/\p{N}/u.test(ch)) selNumbers++;
+        else selLetters++;
+      }
+      let selWords = 0;
+      for (const _ of slice.matchAll(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)) selWords++;
+      selectionStats = {
+        total: selHan + selLetters + selNumbers,
+        han: selHan,
+        englishWords: selWords,
+        charsWithSpaces: [...slice].length,
+        charsWithoutSpaces: [...slice.replace(/\s+/g, '')].length,
+        lines: slice.split('\n').length,
+      };
+    }
+  }
+
+  return {
+    ...base,
+    englishWords,
+    readingUnits,
+    charsWithSpaces,
+    charsWithoutSpaces,
+    paragraphs,
+    headings,
+    codeBlocks,
+    tables: tablesCount,
+    lines,
+    readingMinutes,
+    speakingMinutes,
+    selection: selectionStats,
+  };
+}
+
+export function extractTableMatrix(tableNode) {
+  if (!tableNode || tableNode.type?.name !== 'table') return [];
+  const matrix = [];
+  tableNode.forEach(row => {
+    const rowCells = [];
+    row.forEach(cell => {
+      const parts = [];
+      cell.forEach(child => parts.push(child.textContent || ''));
+      rowCells.push(parts.join(' ').replace(/\r?\n+/g, ' ').trim());
+    });
+    matrix.push(rowCells);
+  });
+  return matrix;
+}
+
+export function serializeTableMatrixAsTsv(matrix) {
+  if (!Array.isArray(matrix) || !matrix.length) return '';
+  return matrix
+    .map(row => row.map(cell => String(cell ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'))
+    .join('\n');
+}
+
+export function serializeTableMatrixAsCsv(matrix) {
+  if (!Array.isArray(matrix) || !matrix.length) return '';
+  return matrix
+    .map(row => row.map(cell => {
+      const text = String(cell ?? '');
+      if (/[",\r\n]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+      return text;
+    }).join(','))
+    .join('\n');
+}
+
+export function serializeTableNodeAsMarkdown(tableNode) {
+  if (!tableNode || tableNode.type?.name !== 'table') return '';
+  return serializer.serialize(schema.node('doc', null, [tableNode])).trim();
 }
 
 export function imageInsertion(source, from, to, attributes) {

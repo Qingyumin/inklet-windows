@@ -9,6 +9,83 @@ const browserDocuments = new Map();
 let sessionDatabase;
 export const desktop = !!window.chrome?.webview;
 
+let mockMountedFolder = null;
+
+function normalizeMockSlash(p) {
+  return String(p || '').replaceAll('\\', '/').replace(/\/+/g, '/').replace(/\/$/, '');
+}
+
+function getMockVault() {
+  if (typeof window === 'undefined' || !window.__INKLET_MOCK_FOLDER__) return null;
+  return window.__INKLET_MOCK_FOLDER__;
+}
+
+function listMockDirectory(rootPath, dirPath) {
+  const vault = getMockVault();
+  if (!vault) throw new Error('此操作需要 Inklet 桌面版。');
+  const normRoot = normalizeMockSlash(rootPath || vault.rootPath);
+  const normDir = normalizeMockSlash(dirPath || normRoot);
+  if (normDir !== normRoot && !normDir.startsWith(normRoot + '/')) {
+    throw new Error('目标路径超出了当前打开的文件夹范围。');
+  }
+  const prefix = normDir + '/';
+  const ignoredDirs = new Set(['.git', 'node_modules', '.vs', 'bin', 'obj', 'dist', 'build', '.inklet-backups']);
+  const dirSet = new Set(Array.isArray(vault.directories) ? vault.directories.map(normalizeMockSlash) : []);
+  const filesMap = vault.files || {};
+  for (const filePath of Object.keys(filesMap)) {
+    const normFile = normalizeMockSlash(filePath);
+    let idx = normFile.indexOf('/', normRoot.length);
+    while (idx > 0) {
+      dirSet.add(normFile.slice(0, idx));
+      idx = normFile.indexOf('/', idx + 1);
+    }
+  }
+  const subDirs = [];
+  for (const d of dirSet) {
+    if (!d.startsWith(prefix)) continue;
+    const rest = d.slice(prefix.length);
+    if (!rest || rest.includes('/')) continue;
+    if (rest.startsWith('.') || ignoredDirs.has(rest)) continue;
+    let hasChildren = false;
+    for (const childD of dirSet) { if (childD.startsWith(d + '/')) { hasChildren = true; break; } }
+    if (!hasChildren) {
+      for (const fp of Object.keys(filesMap)) { if (normalizeMockSlash(fp).startsWith(d + '/')) { hasChildren = true; break; } }
+    }
+    subDirs.push({ name: rest, path: d, kind: 'directory', hasChildren });
+  }
+  subDirs.sort((a, b) => a.name.localeCompare(b.name));
+
+  const files = [];
+  for (const [rawFp, text] of Object.entries(filesMap)) {
+    const fp = normalizeMockSlash(rawFp);
+    if (!fp.startsWith(prefix)) continue;
+    const rest = fp.slice(prefix.length);
+    if (!rest || rest.includes('/')) continue;
+    if (rest.startsWith('.') || rest.endsWith('.inklet.json')) continue;
+    if (!/\.(md|markdown|mdown|mkd|txt)$/i.test(rest)) continue;
+    files.push({ name: rest, path: fp, kind: 'file', size: String(text || '').length });
+  }
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  const rootName = normRoot.split('/').pop() || normRoot;
+  return { rootPath: normRoot, rootName, path: normDir, entries: [...subDirs, ...files], truncated: false };
+}
+
+function openMockFileIntoBrowser(normFilePath) {
+  const vault = getMockVault();
+  const filesMap = vault?.files || {};
+  let foundKey = Object.keys(filesMap).find(k => normalizeMockSlash(k) === normFilePath);
+  if (!foundKey) throw new Error('文件不存在：' + normFilePath);
+  for (const candidate of browserDocuments.values()) {
+    if (normalizeMockSlash(candidate.path) === normFilePath) {
+      return { documents: [{ id: candidate.id, name: candidate.name, path: candidate.path }] };
+    }
+  }
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const name = normFilePath.split('/').pop();
+  browserDocuments.set(id, { id, name, path: normFilePath, handle: null, stamp: null, mockBacked: true });
+  return { documents: [{ id, name, path: normFilePath }] };
+}
+
 export function selectDocument(id) {
   activeDocumentId = id;
   if (!desktop && id && !browserDocuments.has(id)) browserDocuments.set(id, { id, name: '未命名.md', path: null, handle: null, stamp: null });
@@ -93,6 +170,13 @@ async function browserCall(command, args) {
   }
   if (command === 'loadDocument') {
     if (!owner) throw new Error('文档已关闭。');
+    if (owner.mockBacked) {
+      const vault = getMockVault();
+      const normPath = normalizeMockSlash(owner.path);
+      const rawKey = Object.keys(vault?.files || {}).find(k => normalizeMockSlash(k) === normPath);
+      const text = String((rawKey ? vault.files[rawKey] : '') || '').replace(/\r\n/g, '\n');
+      return { id: owner.id, name: owner.name, path: owner.path, text, hash: await digest(text), annotations: null };
+    }
     if (!owner.handle) return { id: owner.id, name: owner.name, path: null, text: '' };
     const file = await owner.handle.getFile();
     const text = (await file.text()).replace(/\r\n/g, '\n');
@@ -107,6 +191,13 @@ async function browserCall(command, args) {
   }
   if (command === 'save') {
     if (!owner) throw new Error('文档已关闭。');
+    if (owner.mockBacked && !args.saveAs) {
+      const vault = getMockVault();
+      const normPath = normalizeMockSlash(owner.path);
+      if (vault?.files) vault.files[normPath] = args.text;
+      const hash = await digest(args.text);
+      return { documentId, path: owner.path, name: owner.name, hash };
+    }
     const handle = !owner.handle || args.saveAs ? await window.showSaveFilePicker({ suggestedName: args.name || 'Untitled.md', types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }] }) : owner.handle;
     for (const candidate of browserDocuments.values()) if (candidate.id !== documentId && candidate.handle && await candidate.handle.isSameEntry(handle)) throw new Error('目标文件已在工作空间打开，请选择其他文件名。');
     if (owner.stamp && !args.saveAs) {
@@ -123,19 +214,112 @@ async function browserCall(command, args) {
   }
   if (command === 'importImage') {
     if (!owner) throw new Error('文档已关闭。');
-    if (!owner.directoryHandle) owner.directoryHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
     const mode = args.folderMode || 'inklet';
     const docStem = (owner.name || 'Untitled.md').replace(/\.(md|markdown|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'assets';
     const dirName = mode === 'assets' ? 'assets' : mode === 'doc-assets' ? `${docStem}.assets` : '.inklet-assets';
-    const folder = await owner.directoryHandle.getDirectoryHandle(dirName, { create: true });
     const bytes = Uint8Array.from(atob(args.data), character => character.charCodeAt(0));
     const blob = new Blob([bytes], { type: args.mime });
-    const name = (await digest(args.data)).slice(0, 20) + '.' + (args.mime === 'image/jpeg' ? 'jpg' : args.mime.split('/')[1]);
+    const ext = args.mime === 'image/jpeg' ? 'jpg' : args.mime.split('/')[1];
+    const name = (await digest(args.data)).slice(0, 20) + '.' + ext;
+    const path = dirName + '/' + name;
+    if (owner.mockBacked) {
+      const vault = getMockVault();
+      const docDir = normalizeMockSlash(owner.path).replace(/\/[^/]+$/, '');
+      if (vault) {
+        vault.binaryAssets = vault.binaryAssets || {};
+        vault.binaryAssets[docDir + '/' + path] = { mime: args.mime, data: args.data, size: bytes.length };
+      }
+      assets.set(documentId + ':' + path, URL.createObjectURL(blob));
+      return { path, name: args.name };
+    }
+    if (!owner.directoryHandle) owner.directoryHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    const folder = await owner.directoryHandle.getDirectoryHandle(dirName, { create: true });
     const handle = await folder.getFileHandle(name, { create: true });
     await writeFile(handle, blob);
-    const path = dirName + '/' + name;
     assets.set(documentId + ':' + path, URL.createObjectURL(blob));
     return { path, name: args.name };
+  }
+  if (command === 'scanOrphanAssets') {
+    if (!owner || !owner.path) throw new Error('请先保存当前 Markdown 文档，再执行资源目录扫描。');
+    const mode = args.folderMode || 'inklet';
+    const docStem = (owner.name || 'Untitled.md').replace(/\.(md|markdown|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'assets';
+    const folder = mode === 'assets' ? 'assets' : mode === 'doc-assets' ? `${docStem}.assets` : '.inklet-assets';
+    const vault = getMockVault();
+    if (owner.mockBacked && vault) {
+      const docDir = normalizeMockSlash(owner.path).replace(/\/[^/]+$/, '');
+      const assetDir = docDir + '/' + folder;
+      const activeRefs = new Set((args.references || []).map(r => {
+        try { return normalizeMockSlash(docDir + '/' + decodeURIComponent(String(r || '')).replace(/^\.\//, '')); } catch { return ''; }
+      }).filter(Boolean));
+      const siblingTexts = [];
+      for (const [k, v] of Object.entries(vault.files || {})) {
+        const nk = normalizeMockSlash(k);
+        if (nk === normalizeMockSlash(owner.path)) continue;
+        if (nk.replace(/\/[^/]+$/, '') === docDir && /\.(md|markdown|mdown|mkd|txt)$/i.test(nk)) {
+          const override = args.openSiblingSources && args.openSiblingSources[k];
+          siblingTexts.push(String(override !== undefined ? override : v || ''));
+        }
+      }
+      const binaryAssets = vault.binaryAssets || {};
+      const orphans = [];
+      let totalFiles = 0;
+      let referencedCount = 0;
+      let orphanBytes = 0;
+      for (const [fullKey, meta] of Object.entries(binaryAssets)) {
+        const nk = normalizeMockSlash(fullKey);
+        if (!nk.startsWith(assetDir + '/')) continue;
+        const fileName = nk.slice(assetDir.length + 1);
+        if (fileName.includes('/')) continue;
+        if (!/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(fileName)) continue;
+        totalFiles++;
+        const relPath = folder + '/' + fileName;
+        let isReferenced = activeRefs.has(nk);
+        if (!isReferenced) {
+          for (const st of siblingTexts) {
+            if (st.includes(relPath) || st.includes(fileName)) { isReferenced = true; break; }
+          }
+        }
+        if (isReferenced) referencedCount++;
+        else {
+          const sz = Number(meta?.size || 0);
+          orphanBytes += sz;
+          orphans.push({ path: relPath, name: fileName, size: sz });
+        }
+      }
+      return { folder, totalFiles, referencedCount, orphanCount: orphans.length, orphanBytes, orphans };
+    }
+    throw new Error('扫描本地图片资源请使用 Inklet 桌面版。');
+  }
+  if (command === 'deleteOrphanAssets') {
+    if (!owner || !owner.path) throw new Error('请先保存当前 Markdown 文档，再执行资源清理。');
+    const mode = args.folderMode || 'inklet';
+    const docStem = (owner.name || 'Untitled.md').replace(/\.(md|markdown|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'assets';
+    const folder = mode === 'assets' ? 'assets' : mode === 'doc-assets' ? `${docStem}.assets` : '.inklet-assets';
+    const vault = getMockVault();
+    if (owner.mockBacked && vault) {
+      const docDir = normalizeMockSlash(owner.path).replace(/\/[^/]+$/, '');
+      const assetDir = docDir + '/' + folder;
+      const binaryAssets = vault.binaryAssets || {};
+      let deletedCount = 0;
+      let freedBytes = 0;
+      const deletedPaths = [];
+      for (const rel of (args.paths || [])) {
+        const cleanRel = String(rel || '').replaceAll('\\', '/').replace(/^\.\//, '');
+        if (!cleanRel.startsWith(folder + '/') || cleanRel.includes('..')) {
+          throw new Error('仅允许清理当前归档目录内的未引用图片资源：' + rel);
+        }
+        const targetFull = assetDir + '/' + cleanRel.slice(folder.length + 1);
+        const matchKey = Object.keys(binaryAssets).find(k => normalizeMockSlash(k) === targetFull);
+        if (matchKey) {
+          freedBytes += Number(binaryAssets[matchKey]?.size || 0);
+          delete binaryAssets[matchKey];
+          deletedCount++;
+          deletedPaths.push(cleanRel);
+        }
+      }
+      return { folder, deletedCount, freedBytes, deletedPaths };
+    }
+    throw new Error('清理本地图片资源请使用 Inklet 桌面版。');
   }
   if (command === 'settings') { localStorage.setItem('inklet.settings', JSON.stringify(args)); return true; }
   if (command === 'readAsset') {
@@ -148,6 +332,10 @@ async function browserCall(command, args) {
     return { mime: blob.type, data: dataUrl.split(',')[1] };
   }
   if (command === 'export') {
+    const mockExportHook = typeof window !== 'undefined' ? window.__INKLET_MOCK_EXPORT__ : null;
+    if (typeof mockExportHook === 'function') {
+      return await mockExportHook(args);
+    }
     if (args.format === 'pdf') throw new Error('PDF 导出请使用 Inklet 桌面版。');
     const mime = args.format === 'html' ? 'text/html' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     const blob = args.format === 'html' ? new Blob([args.html], { type: mime }) : new Blob([Uint8Array.from(atob(args.data), character => character.charCodeAt(0))], { type: mime });
@@ -202,6 +390,126 @@ async function browserCall(command, args) {
       updatedVersion: args?.latestVersion || (mock && mock.latestVersion) || '0.11.20',
       relaunching: Boolean(mock && mock.relaunching)
     };
+  }
+  if (command === 'openFolder') {
+    const vault = getMockVault();
+    if (!vault) throw new Error('打开本地文件夹请使用 Inklet 桌面版。');
+    mockMountedFolder = normalizeMockSlash(args.path || vault.rootPath);
+    return listMockDirectory(mockMountedFolder, mockMountedFolder);
+  }
+  if (command === 'closeFolder') {
+    mockMountedFolder = null;
+    return true;
+  }
+  if (command === 'listDirectory') {
+    if (!mockMountedFolder) throw new Error('当前尚未打开任何文件夹。');
+    return listMockDirectory(mockMountedFolder, args.path || mockMountedFolder);
+  }
+  if (command === 'openPath') {
+    const normPath = normalizeMockSlash(args.path);
+    if (mockMountedFolder && normPath !== mockMountedFolder && !normPath.startsWith(mockMountedFolder + '/')) {
+      throw new Error('目标路径超出了当前打开的文件夹范围。');
+    }
+    return openMockFileIntoBrowser(normPath);
+  }
+  if (command === 'createFolderEntry') {
+    const vault = getMockVault();
+    if (!vault || !mockMountedFolder) throw new Error('请先打开一个文件夹。');
+    const parent = normalizeMockSlash(args.parentPath || mockMountedFolder);
+    if (parent !== mockMountedFolder && !parent.startsWith(mockMountedFolder + '/')) throw new Error('目标路径超出了当前打开的文件夹范围。');
+    let cleanName = String(args.name || '').trim();
+    if (!cleanName || /[\\/:*?"<>|]/.test(cleanName) || cleanName === '.' || cleanName === '..') throw new Error('名称包含非法字符或为空。');
+    const isDir = args.kind === 'directory';
+    if (!isDir && !/\.(md|markdown|mdown|mkd|txt)$/i.test(cleanName)) cleanName += '.md';
+    const fullPath = parent + '/' + cleanName;
+    vault.directories = vault.directories || [];
+    vault.files = vault.files || {};
+    if (isDir) {
+      if (vault.directories.map(normalizeMockSlash).includes(fullPath)) throw new Error('同名文件夹已存在。');
+      vault.directories.push(fullPath);
+      return { entry: { name: cleanName, path: fullPath, kind: 'directory', hasChildren: false }, opened: null };
+    }
+    if (Object.keys(vault.files).some(k => normalizeMockSlash(k) === fullPath)) throw new Error('同名文档已存在。');
+    const titleStem = cleanName.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '');
+    vault.files[fullPath] = args.content !== undefined && args.content !== null ? args.content : `# ${titleStem}\n\n`;
+    const opened = args.open === false ? null : openMockFileIntoBrowser(fullPath);
+    return { entry: { name: cleanName, path: fullPath, kind: 'file' }, opened };
+  }
+  if (command === 'renameFolderEntry') {
+    const vault = getMockVault();
+    if (!vault || !mockMountedFolder) throw new Error('请先打开一个文件夹。');
+    const oldPath = normalizeMockSlash(args.path);
+    if (oldPath === mockMountedFolder || !oldPath.startsWith(mockMountedFolder + '/')) throw new Error('不允许重命名根文件夹或越界路径。');
+    let cleanName = String(args.newName || '').trim();
+    if (!cleanName || /[\\/:*?"<>|]/.test(cleanName)) throw new Error('名称包含非法字符或为空。');
+    const parent = oldPath.slice(0, oldPath.lastIndexOf('/'));
+    const isFile = Object.keys(vault.files || {}).some(k => normalizeMockSlash(k) === oldPath);
+    if (isFile && !/\.(md|markdown|mdown|mkd|txt)$/i.test(cleanName)) {
+      const oldExt = (oldPath.match(/\.[^./]+$/) || ['.md'])[0];
+      cleanName += oldExt;
+    }
+    const newPath = parent + '/' + cleanName;
+    if (isFile) {
+      const rawKey = Object.keys(vault.files).find(k => normalizeMockSlash(k) === oldPath);
+      const val = vault.files[rawKey];
+      delete vault.files[rawKey];
+      vault.files[newPath] = val;
+    } else {
+      vault.directories = (vault.directories || []).map(d => {
+        const nd = normalizeMockSlash(d);
+        if (nd === oldPath) return newPath;
+        if (nd.startsWith(oldPath + '/')) return newPath + nd.slice(oldPath.length);
+        return d;
+      });
+      const nextFiles = {};
+      for (const [k, v] of Object.entries(vault.files || {})) {
+        const nk = normalizeMockSlash(k);
+        if (nk.startsWith(oldPath + '/')) nextFiles[newPath + nk.slice(oldPath.length)] = v;
+        else nextFiles[k] = v;
+      }
+      vault.files = nextFiles;
+    }
+    const relocated = [];
+    for (const doc of browserDocuments.values()) {
+      const dp = normalizeMockSlash(doc.path);
+      if (dp === oldPath) {
+        doc.path = newPath;
+        doc.name = cleanName;
+        relocated.push({ id: doc.id, name: doc.name, path: doc.path });
+      } else if (dp.startsWith(oldPath + '/')) {
+        doc.path = newPath + dp.slice(oldPath.length);
+        doc.name = doc.path.split('/').pop();
+        relocated.push({ id: doc.id, name: doc.name, path: doc.path });
+      }
+    }
+    return { entry: { name: cleanName, path: newPath, oldPath, kind: isFile ? 'file' : 'directory' }, relocated };
+  }
+  if (command === 'deleteFolderEntry') {
+    const vault = getMockVault();
+    if (!vault || !mockMountedFolder) throw new Error('请先打开一个文件夹。');
+    const targetPath = normalizeMockSlash(args.path);
+    if (targetPath === mockMountedFolder || !targetPath.startsWith(mockMountedFolder + '/')) throw new Error('不允许删除根文件夹或越界路径。');
+    const closedIds = [];
+    for (const [id, doc] of [...browserDocuments.entries()]) {
+      const dp = normalizeMockSlash(doc.path);
+      if (dp === targetPath || dp.startsWith(targetPath + '/')) {
+        closedIds.push(id);
+        browserDocuments.delete(id);
+      }
+    }
+    for (const k of Object.keys(vault.files || {})) {
+      const nk = normalizeMockSlash(k);
+      if (nk === targetPath || nk.startsWith(targetPath + '/')) delete vault.files[k];
+    }
+    vault.directories = (vault.directories || []).filter(d => {
+      const nd = normalizeMockSlash(d);
+      return nd !== targetPath && !nd.startsWith(targetPath + '/');
+    });
+    return { deleted: { path: targetPath }, closedIds };
+  }
+  if (command === 'revealInExplorer') {
+    if (typeof window !== 'undefined') window.__INKLET_LAST_REVEAL_PATH__ = args?.path || mockMountedFolder || '';
+    return true;
   }
   if (command === 'external') {
     if (typeof window !== 'undefined') window.__INKLET_LAST_EXTERNAL_URL__ = args?.url || '';

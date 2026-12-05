@@ -1668,8 +1668,8 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.24');
-    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-02');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.25');
+    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-05');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
     await expect(dialog.locator('#check-update-button')).toBeVisible();
@@ -2801,6 +2801,7 @@ test('Module F: code block language badge, auto-wrap toggle, one-click code copy
   await expect(page.locator('#selection-tools')).toBeVisible();
   await page.locator('#selection-tools [data-selection-action="copy-rich"]').click();
 
+  await expect.poll(() => page.evaluate(() => window.__lastCopiedRichHtml || '')).toContain('核心重点');
   const copiedRichHtml = await page.evaluate(() => window.__lastCopiedRichHtml);
   expect(copiedRichHtml).toContain('class="inklet-rich-copy"');
   expect(copiedRichHtml).toContain('<strong style=');
@@ -2826,10 +2827,488 @@ test('Module F: code block language badge, auto-wrap toggle, one-click code copy
   await expect(cardSheet).toHaveAttribute('data-card-theme', 'dark');
 
   // Export high-DPI PNG share card
+  await page.evaluate(() => { window.__lastExportedCardDataUrl = ''; });
   await page.locator('[data-action="share-card-download"]').click();
-  const exportedDataUrl = await page.evaluate(() => window.__lastExportedCardDataUrl);
-  expect(exportedDataUrl).toMatch(/^data:image\/png;base64,iVBOR/);
+  await expect.poll(() => page.evaluate(() => window.__lastExportedCardDataUrl || '')).toMatch(/^data:image\/png;base64,iVBOR/);
 
   await page.locator('[data-action="share-card-close"]').click();
   await expect(shareCardDialog).toBeHidden();
+});
+
+test('P0-1: Smart Paste converts HTML & Excel TSV into GFM Markdown while honoring code-fence bypass and Ctrl+Shift+V plain paste', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+  await page.evaluate(() => window.inkletTest.load('# Paste Target\n\n\n\n```python\ndef demo():\n    pass\n```\n'));
+
+  // 1. Dispatch rich HTML paste at line 3 (outside code fence)
+  const pastePos = await page.evaluate(() => '# Paste Target\n\n'.length);
+  await page.evaluate(pos => window.inkletTest.select(pos, pos, 'source'), pastePos);
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/html', '<h3>Web Article</h3><p>Contains <strong>bold</strong> and <a href="https://inklet.dev">link</a>.</p><table><tr><th>ColA</th><th>ColB</th></tr><tr><td>10</td><td>20</td></tr></table>');
+    dt.setData('text/plain', 'Web Article\nContains bold and link.\nColA\tColB\n10\t20');
+    const target = document.querySelector('#source-editor .cm-content');
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toContain('### Web Article');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('**bold**');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('[link](https://inklet.dev)');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('| ColA | ColB |');
+
+  // 2. Dispatch Excel TSV paste
+  const endPos = await page.evaluate(() => window.inkletTest.source.length);
+  await page.evaluate(pos => window.inkletTest.select(pos, pos, 'source'), endPos);
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'Item\tQty\tPrice\nPen\t3\t12.5\nBook\t2\t45.0');
+    const target = document.querySelector('#source-editor .cm-content');
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toContain('| Item | Qty | Price |');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('| Pen | 3 | 12.5 |');
+
+  // 3. Inside fenced code block, smart HTML/TSV conversion is bypassed and CodeMirror inserts plain text literally
+  const insideCodePos = await page.evaluate(() => window.inkletTest.source.indexOf('pass'));
+  await page.evaluate(pos => window.inkletTest.select(pos, pos, 'source'), insideCodePos);
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/html', '<strong>ShouldNotConvertInCode</strong>');
+    dt.setData('text/plain', 'raw_token ');
+    const target = document.querySelector('#source-editor .cm-content');
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  expect(await page.evaluate(() => window.inkletTest.source)).not.toContain('**ShouldNotConvertInCode**');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('raw_token pass');
+
+  // 4. Ctrl+Shift+V forces plain paste even outside code fence when clipboard carries HTML
+  await page.evaluate(pos => window.inkletTest.select(pos, pos, 'source'), pastePos);
+  await page.evaluate(() => {
+    const target = document.querySelector('#source-editor .cm-content');
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', code: 'KeyV', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    const dt = new DataTransfer();
+    dt.setData('text/html', '<h2>ForcedPlainHeading</h2>');
+    dt.setData('text/plain', 'PLAIN_ONLY_MARKER\n');
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('PLAIN_ONLY_MARKER');
+  expect(await page.evaluate(() => window.inkletTest.source)).not.toContain('## ForcedPlainHeading');
+});
+
+test('P0-2: Search & Replace supports Whole-Word (ab), Regex (.*) with $1 replacement, invalid regex feedback, and Workspace cross-document search', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  await page.evaluate(() => window.inkletTest.load('cat scatter catalog cat\nTicket-2025-09 and Ticket-2026-18\n'));
+  await page.locator('[data-action="search"]').click();
+  await expect(page.locator('#search-panel')).toBeVisible();
+
+  // 1. Whole-word toggle (#whole-toggle)
+  await page.locator('#search-input').fill('cat');
+  await expect(page.locator('#search-count')).toContainText('4');
+  await page.locator('#whole-toggle').click();
+  await expect(page.locator('#whole-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#search-count')).toContainText('2');
+  await page.locator('#whole-toggle').click();
+
+  // 2. Invalid regex feedback without crashing worker or disabling input
+  await page.locator('#regex-toggle').click();
+  await expect(page.locator('#regex-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#search-input').fill('Ticket-([0-9+');
+  await expect(page.locator('#search-count')).toHaveText('正则无效');
+  await expect(page.locator('#search-input')).toHaveClass(/search-input-invalid/);
+
+  // 3. Valid regex search + capture group ($1/$2) Replace All
+  await page.locator('#search-input').fill('Ticket-(\\d{4})-(\\d{2})');
+  await expect(page.locator('#search-input')).not.toHaveClass(/search-input-invalid/);
+  await expect(page.locator('#search-count')).toContainText('2');
+  await page.locator('#replace-input').fill('TKT/$1#$2');
+  await page.locator('#search-panel [data-action="replace-all"]').click();
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toContain('TKT/2025#09 and TKT/2026#18');
+
+  // 4. Cross-document Workspace search & jump
+  await page.evaluate(() => window.inkletTest.add({
+    id: 'ws-search-doc-2',
+    name: '发布说明.md',
+    path: 'D:/Notes/发布说明.md',
+    text: '# 发布说明\n\n新增跨文档检索引擎量子跃迁锚点。\n',
+  }));
+  await page.evaluate(() => window.inkletTest.add({
+    id: 'ws-search-doc-3',
+    name: '日常草稿.md',
+    path: 'D:/Notes/日常草稿.md',
+    text: '# 日常草稿\n\n普通正文。\n',
+  }));
+  // Active doc is now ws-search-doc-3; search across workspace for text in ws-search-doc-2
+  await page.locator('[data-tab="workspace"]').click();
+  await page.locator('#workspace-search-input').fill('量子跃迁锚点');
+  const hitItem = page.locator('#workspace-search-results .workspace-hit-item').first();
+  await expect(hitItem).toBeVisible();
+  await expect(page.locator('#workspace-search-status')).toContainText('1 个文档 · 共 1 处匹配');
+  await hitItem.click();
+  await expect(page.locator('#file-name')).toHaveText('发布说明.md');
+});
+
+test('P0-3: AST-driven Rich-Text Copy and Full-Document High-DPI Share Card render tables, callouts, formulas, and long (>40 lines) content without truncation', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  const longParagraphs = Array.from({ length: 32 }, (_, idx) => `第 ${idx + 1} 段长文压测内容，验证长图导出绝不截断第 22 行以后的尾部段落。`).join('\n\n');
+  const richDoc = [
+    '# 全量 AST 富文本与高清长图测试',
+    '',
+    '> [!IMPORTANT] 核心架构升级',
+    '> 已将正则拼装彻底升级为真实 AST + KaTeX + 表格全保真渲染。',
+    '',
+    '| 特性模块 | 旧版能力 | P0 升级后 |',
+    '| :--- | :---: | ---: |',
+    '| 富文本复制 | 仅基础内联 | 完整表格与公式 |',
+    '| 分享长图 | 截断 22 行 | 全文高清自适应 |',
+    '',
+    '行内公式 $E = mc^2$ 与 **加粗重点**、==高亮标记==。',
+    '',
+    longParagraphs,
+    '',
+    '【全文末尾终极哨兵段落】',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load(text), richDoc);
+
+  // 1. Copy full document as AST Rich Text via Export dialog quick action
+  await page.locator('[data-action="print"]').click();
+  await expect(page.locator('#export-dialog')).toBeVisible();
+  await page.locator('[data-action="copy-doc-rich"]').click();
+
+  await expect.poll(() => page.evaluate(() => window.__lastCopiedRichHtml || '')).toContain('【全文末尾终极哨兵段落】');
+  const richHtml = await page.evaluate(() => window.__lastCopiedRichHtml);
+  expect(richHtml).toContain('<table');
+  expect(richHtml).toContain('完整表格与公式');
+  expect(richHtml).toContain('data-rich-callout="important"');
+  expect(richHtml).toContain('data:image/svg+xml;base64,');
+
+  // 2. Open full-document Share Card (empty selection -> full document without 800-char slice)
+  await page.evaluate(() => window.inkletTest.select(0, 0, 'rich'));
+  await page.locator('[data-action="print"]').click();
+  await page.locator('[data-action="open-share-card"]').click();
+  await expect(page.locator('#share-card-dialog')).toBeVisible();
+  await expect(page.locator('#share-card-body table')).toBeVisible();
+  await expect(page.locator('#share-card-body')).toContainText('【全文末尾终极哨兵段落】');
+  await expect(page.locator('#share-card-wordcount')).toContainText('全文长图');
+
+  // 3. Export High-DPI PNG and verify tall canvas height (> 2000px for 32+ paragraphs + table + callout)
+  await page.locator('[data-action="share-card-download"]').click();
+  await expect.poll(() => page.evaluate(() => window.__lastExportedCardDataUrl || '')).toMatch(/^data:image\/png;base64,iVBOR/);
+  const exportedSize = await page.evaluate(() => window.__lastExportedCardSize);
+  expect(exportedSize.width).toBeGreaterThanOrEqual(1200);
+  expect(exportedSize.height).toBeGreaterThan(2200);
+  await page.locator('[data-action="share-card-close"]').click();
+});
+
+test('P1-1: Open Folder mounts lazy directory tree, opens files into tabs, creates, renames (with live tab sync), and deletes entries', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+
+  await page.evaluate(async () => {
+    await window.inkletTest.mountMockFolder({
+      rootPath: 'D:/InkletVault',
+      rootName: 'InkletVault',
+      directories: ['D:/InkletVault', 'D:/InkletVault/设计稿', 'D:/InkletVault/node_modules'],
+      files: {
+        'D:/InkletVault/README.md': '# 知识库总览\n\n欢迎来到本地目录树。\n',
+        'D:/InkletVault/设计稿/架构方案.md': '# 架构方案\n\n延迟枚举子目录。\n',
+      },
+    });
+  });
+
+  await expect(page.locator('#mounted-folder-section')).toBeVisible();
+  await expect(page.locator('#mounted-folder-name')).toHaveText('InkletVault');
+  await expect(page.locator('#mounted-folder-tree .folder-tree-label')).toHaveText(['设计稿', 'README.md']);
+
+  // Lazy-expand subfolder "设计稿" and open "架构方案.md"
+  await page.locator('[data-folder-tree-dir="D:/InkletVault/设计稿"]').click();
+  await expect(page.locator('[data-folder-tree-file="D:/InkletVault/设计稿/架构方案.md"]')).toBeVisible();
+  await page.locator('[data-folder-tree-file="D:/InkletVault/设计稿/架构方案.md"]').click();
+  await expect(page.locator('#file-name')).toHaveText('架构方案.md');
+  expect(await page.evaluate(() => window.inkletTest.source)).toContain('延迟枚举子目录');
+
+  // Create a new Markdown file via folder header action
+  await page.locator('[data-action="folder-new-file"]').click();
+  await expect(page.locator('#edit-dialog')).toBeVisible();
+  await page.locator('#folder-entry-input').fill('灵感速记');
+  await page.locator('#edit-dialog [type="submit"]').click();
+  await expect(page.locator('#file-name')).toHaveText('灵感速记.md');
+  await expect(page.locator('[data-folder-tree-file="D:/InkletVault/灵感速记.md"]')).toBeVisible();
+
+  // Rename currently open file via context menu and verify live tab & header synchronization
+  await page.locator('.folder-tree-row[data-tree-path="D:/InkletVault/灵感速记.md"] [data-folder-tree-menu]').click({ force: true });
+  await expect(page.locator('#folder-context-menu')).toBeVisible();
+  await page.locator('[data-folder-menu="rename"]').click();
+  await expect(page.locator('#edit-dialog')).toBeVisible();
+  await page.locator('#folder-entry-input').fill('每日复盘.md');
+  await page.locator('#edit-dialog [type="submit"]').click();
+  await expect(page.locator('#file-name')).toHaveText('每日复盘.md');
+  await expect(page.locator('.workspace-doc-tab.active .workspace-doc-tab-name')).toHaveText('每日复盘.md');
+
+  // Delete file via context menu and verify workspace tab closes cleanly
+  await page.locator('.folder-tree-row[data-tree-path="D:/InkletVault/每日复盘.md"] [data-folder-tree-menu]').click({ force: true });
+  await page.locator('[data-folder-menu="delete"]').click();
+  await expect(page.locator('#edit-dialog')).toBeVisible();
+  await page.locator('#edit-dialog [type="submit"]').click();
+  await expect(page.locator('[data-folder-tree-file="D:/InkletVault/每日复盘.md"]')).toHaveCount(0);
+  await expect(page.locator('#file-name')).not.toHaveText('每日复盘.md');
+});
+
+test('P1-2: Floating #table-tools positions near active table, toggles GFM column alignment, inserts rows/cols, and copies TSV/CSV', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  const tableMd = [
+    '# 表格增强验收',
+    '',
+    '| 功能项 | 优先级 | 耗时 |',
+    '| --- | --- | --- |',
+    '| 目录树 | P1 | 15ms |',
+    '| 命令面板 | P1 | 8ms |',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load(text), tableMd);
+  const secondHeader = page.locator('#rich-editor table th').nth(1);
+  await secondHeader.click();
+
+  const tableTools = page.locator('#table-tools');
+  await expect(tableTools).toBeVisible();
+
+  // Center-align column 2 -> verify GFM :---: in source
+  await tableTools.locator('[data-action="table-align-center"]').click();
+  await expect(tableTools.locator('[data-action="table-align-center"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toMatch(/\|\s*---\s*\|\s*:---:\s*\|\s*---\s*\|/);
+
+  // Insert row before and column after
+  await tableTools.locator('[data-action="row-add-before"]').click();
+  await expect(page.locator('#rich-editor table tr')).toHaveCount(4);
+  await tableTools.locator('[data-action="column-add"]').click();
+  await expect(page.locator('#rich-editor table tr').first().locator('th, td')).toHaveCount(4);
+
+  // Copy table as TSV and CSV
+  await tableTools.locator('[data-action="table-copy-tsv"]').click();
+  const copiedTsv = await page.evaluate(() => window.__lastCopiedTableText);
+  expect(copiedTsv).toContain('功能项\t优先级');
+
+  await tableTools.locator('[data-action="table-copy-csv"]').click();
+  const copiedCsv = await page.evaluate(() => window.__lastCopiedTableText);
+  expect(copiedCsv).toContain('功能项,优先级');
+});
+
+test('P1-3: Global Command Palette (Ctrl+Shift+P / Ctrl+K / # heading jump) and clickable #word-count statistics popover', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  const docText = [
+    '# 序章 墨点设计哲学',
+    '',
+    'Inklet 追求极致的本地响应速度与排版质感。',
+    '',
+    '## 第二节 命令面板直达',
+    '',
+    '支持模糊搜索与章节跳转。',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load(text), docText);
+
+  // 1. Clickable #word-count preserves "X 字" text, auto-expands width without overlapping .status-encoding, and opens detailed popover
+  await expect(page.locator('#word-count')).toContainText('字');
+  await page.evaluate(() => { document.querySelector('#word-count').textContent = '235,906 字'; });
+  const nonOverlap = await page.evaluate(() => {
+    const wc = document.querySelector('#word-count').getBoundingClientRect();
+    const enc = document.querySelector('.status-encoding').getBoundingClientRect();
+    return { wcWidth: wc.width, wcRight: wc.right, encLeft: enc.left, gap: enc.left - wc.right };
+  });
+  expect(nonOverlap.wcWidth).toBeGreaterThan(60);
+  expect(nonOverlap.gap).toBeGreaterThanOrEqual(8);
+  await page.evaluate(text => window.inkletTest.load(text), docText);
+
+  await page.locator('#word-count').click();
+  await expect(page.locator('#word-stats-popover')).toBeVisible();
+  await expect(page.locator('#word-stats-grid')).toContainText('预计阅读');
+  await expect(page.locator('#word-stats-grid')).toContainText('中文字符');
+  await expect(page.locator('#word-stats-grid')).toContainText('英文单词');
+
+  // Select text and verify live selection banner inside popover
+  const selStart = docText.indexOf('Inklet 追求极致');
+  await page.evaluate(([s, e]) => window.inkletTest.select(s, e, 'source'), [selStart, selStart + 'Inklet 追求极致'.length]);
+  await expect(page.locator('#word-stats-selection-banner')).toBeVisible();
+  await expect(page.locator('#word-stats-selection-banner')).toContainText('当前选中：');
+  await page.locator('[data-action="close-word-stats"]').click();
+  await expect(page.locator('#word-stats-popover')).toBeHidden();
+
+  // 2. Open Command Palette with Ctrl+Shift+P, filter and jump to heading with '#'
+  await page.keyboard.press('Control+Shift+P');
+  await expect(page.locator('#command-palette-dialog')).toBeVisible();
+  await page.locator('#command-palette-input').fill('# 第二节');
+  await expect(page.locator('#command-palette-list .command-palette-item')).toHaveCount(1);
+  await expect(page.locator('#command-palette-list .command-palette-item-label')).toContainText('第二节 命令面板直达');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#command-palette-dialog')).toBeHidden();
+
+  // 3. Open Command Palette with Ctrl+K and execute "查看详细字数与阅读时长统计"
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#command-palette-dialog')).toBeVisible();
+  await page.locator('#command-palette-input').fill('字数统计');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#word-stats-popover')).toBeVisible();
+});
+
+test('P2-1: Export dialog page settings (size, landscape, margins, header/footer) and auto-TOC prepend', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  const docText = [
+    '# 第一章 系统架构总览',
+    '',
+    '这是第一章正文说明。',
+    '',
+    '## 1.1 渲染管线',
+    '',
+    '支持高保真 PDF 与 Word 导出。',
+  ].join('\n');
+  await page.evaluate(text => window.inkletTest.load(text), docText);
+
+  await page.evaluate(() => {
+    window.__lastExportPayload = null;
+    window.__INKLET_MOCK_EXPORT__ = async payload => {
+      window.__lastExportPayload = payload;
+      return { path: 'mock-output.' + payload.format, format: payload.format };
+    };
+  });
+
+  await page.keyboard.press('Control+p');
+  await expect(page.locator('#export-dialog')).toBeVisible();
+  await expect(page.locator('#export-page-options')).toBeVisible();
+  await expect(page.locator('#export-header-footer-row')).toBeVisible();
+
+  await page.locator('#export-page-size').selectOption('Letter');
+  await page.locator('#export-orientation').selectOption('landscape');
+  await page.locator('#export-margins').selectOption('narrow');
+  await page.locator('#export-header-footer').check();
+  await page.locator('#export-auto-toc').check();
+
+  await page.locator('#export-submit').click();
+  await expect(page.locator('#export-dialog')).toBeHidden();
+
+  const pdfPayload = await page.evaluate(() => window.__lastExportPayload);
+  expect(pdfPayload).toBeTruthy();
+  expect(pdfPayload.format).toBe('pdf');
+  expect(pdfPayload.pageSize).toBe('Letter');
+  expect(pdfPayload.orientation).toBe('landscape');
+  expect(pdfPayload.margins).toBe('narrow');
+  expect(pdfPayload.headerAndFooter).toBe(true);
+  expect(pdfPayload.autoToc).toBe(true);
+  expect(pdfPayload.html).toContain('@page{size:letter landscape;margin:12mm}');
+  expect(pdfPayload.html).toContain('export-auto-toc');
+  expect(pdfPayload.html).toContain('第一章 系统架构总览');
+  expect(pdfPayload.html).toContain('1.1 渲染管线');
+
+  // Switch to HTML format and verify page-size options hide while auto-TOC stays available
+  await page.keyboard.press('Control+p');
+  await expect(page.locator('#export-dialog')).toBeVisible();
+  await page.locator('#export-format').selectOption('html');
+  await expect(page.locator('#export-page-options')).toBeHidden();
+  await page.locator('#export-dialog [data-action="export-close"]').first().click();
+});
+
+test('P2-2: Extract embedded Base64 images to local asset folder and clean orphan unreferenced assets', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  await page.evaluate(async b64 => {
+    await window.inkletTest.mountMockFolder({
+      rootPath: 'D:/MockAssetVault',
+      rootName: 'MockAssetVault',
+      directories: ['D:/MockAssetVault'],
+      files: {
+        'D:/MockAssetVault/article.md': `# 图文笔记\n\n![内嵌示意](data:image/png;base64,${b64})\n`,
+        'D:/MockAssetVault/sibling.md': '# 兄弟文档\n\n![保留图](.inklet-assets/sibling-keep.png)\n',
+      },
+      binaryAssets: {
+        'D:/MockAssetVault/.inklet-assets/sibling-keep.png': { mime: 'image/png', data: b64, size: 68 },
+        'D:/MockAssetVault/.inklet-assets/unused-orphan.png': { mime: 'image/png', data: b64, size: 2048 },
+      },
+    });
+  }, tinyPngBase64);
+
+  // Open article.md from mounted folder tree
+  await expect(page.locator('[data-folder-tree-file="D:/MockAssetVault/article.md"]')).toBeVisible();
+  await page.locator('[data-folder-tree-file="D:/MockAssetVault/article.md"]').click();
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toContain('data:image/png;base64,');
+
+  // Trigger Extract Embedded Images via Command Palette
+  await page.keyboard.press('Control+Shift+P');
+  await page.locator('#command-palette-input').fill('提取文档内嵌 Base64');
+  await page.keyboard.press('Enter');
+
+  // Verify Base64 data URI was replaced by .inklet-assets/<hash>.png and is undoable
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toMatch(/!\[内嵌示意\]\(\.inklet-assets\/[a-f0-9]+\.png\)/);
+  expect(await page.evaluate(() => window.inkletTest.source)).not.toContain('data:image/png;base64,');
+
+  // Scan orphan assets via Command Palette -> sibling-keep.png and extracted image are protected; only unused-orphan.png is listed!
+  await page.keyboard.press('Control+Shift+P');
+  await page.locator('#command-palette-input').fill('清理本地归档目录未引用图片');
+  await page.keyboard.press('Enter');
+
+  const cleanupDialog = page.locator('#asset-cleanup-dialog');
+  await expect(cleanupDialog).toBeVisible();
+  await expect(cleanupDialog.locator('.asset-cleanup-item')).toHaveCount(1);
+  await expect(cleanupDialog.locator('.asset-cleanup-path')).toHaveText('.inklet-assets/unused-orphan.png');
+
+  await cleanupDialog.locator('#asset-cleanup-confirm').click();
+  await expect(cleanupDialog).toBeHidden();
+
+  const remainingAssets = await page.evaluate(() => Object.keys(window.__INKLET_MOCK_FOLDER__.binaryAssets));
+  expect(remainingAssets).toContain('D:/MockAssetVault/.inklet-assets/sibling-keep.png');
+  expect(remainingAssets).not.toContain('D:/MockAssetVault/.inklet-assets/unused-orphan.png');
+  expect(remainingAssets.length).toBe(2); // sibling-keep.png + newly extracted image
+});
+
+test('P2-3: Source editor line numbers toggle, spellcheck toggle, Alt+Up/Down move line, and auto-pair selection wrapping', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  // Default invariants: line numbers visible, spellcheck="false"
+  await expect(page.locator('#source-editor .cm-lineNumbers')).toBeVisible();
+  await expect(page.locator('#source-editor .cm-content')).toHaveAttribute('spellcheck', 'false');
+
+  // Toggle line numbers and spellcheck in Settings dialog
+  await page.locator('[data-action="settings"]').first().click();
+  await expect(page.locator('#settings-dialog')).toBeVisible();
+  const behaviorDetails = page.locator('#settings-dialog details[data-accordion="behavior"]');
+  if (!(await behaviorDetails.evaluate(el => el.open))) {
+    await behaviorDetails.locator('summary').click();
+  }
+  await page.locator('#source-line-numbers-input').uncheck();
+  await page.locator('#source-spellcheck-input').check();
+  await expect(page.locator('#source-editor .cm-lineNumbers')).toHaveCount(0);
+  await expect(page.locator('#source-editor .cm-content')).toHaveAttribute('spellcheck', 'true');
+
+  // Restore defaults
+  await page.locator('#source-line-numbers-input').check();
+  await page.locator('#source-spellcheck-input').uncheck();
+  await expect(page.locator('#source-editor .cm-lineNumbers')).toBeVisible();
+  await expect(page.locator('#source-editor .cm-content')).toHaveAttribute('spellcheck', 'false');
+  await page.keyboard.press('Escape');
+
+  // Test Alt+ArrowDown / Alt+ArrowUp line movement and auto-pair selection wrapping
+  const initialLines = '第一行 Alpha\n第二行 Beta\n第三行 Gamma';
+  await page.evaluate(text => window.inkletTest.load(text), initialLines);
+  await page.evaluate(() => window.inkletTest.select(0, 0, 'source'));
+  await page.locator('#source-editor .cm-content').focus();
+
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toBe('第二行 Beta\n第一行 Alpha\n第三行 Gamma');
+
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toBe(initialLines);
+
+  // Select "Alpha" in source editor and wrap with ` then (
+  const alphaStart = initialLines.indexOf('Alpha');
+  await page.evaluate(([s, e]) => window.inkletTest.select(s, e, 'source'), [alphaStart, alphaStart + 5]);
+  await page.locator('#source-editor .cm-content').focus();
+  await page.keyboard.type('`');
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toBe('第一行 `Alpha`\n第二行 Beta\n第三行 Gamma');
 });
