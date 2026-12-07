@@ -518,6 +518,24 @@ public static class FileStoreTests {
                    File.Exists(Path.Combine(inkletAssetsDir, "used-dirty.png")),
                    "DeleteOrphanAssets deletes only selected orphan assets while keeping referenced images intact");
 
+            // SnapshotHistory Time Machine tests
+            string snapDataRoot = Path.Combine(root, "snapshot-profile");
+            string snapTargetDoc = Path.Combine(root, "time-machine.md");
+            File.WriteAllText(snapTargetDoc, "# Version 1\n\nInitial baseline.");
+            var snapStore = new FileStore(snapDataRoot);
+            snapStore.Open(snapTargetDoc);
+            var initialSnaps = SnapshotHistory.List(snapDataRoot, snapTargetDoc);
+            Assert(initialSnaps.Count == 1 && initialSnaps[0].Label == "打开时基线", "Open automatically records initial baseline snapshot without cluttering document folder");
+            Assert(!Directory.Exists(Path.Combine(root, "snapshots")), "Snapshots are stored strictly inside AppData profile directory, zero sidecar clutter");
+            snapStore.Save(snapTargetDoc, "# Version 2\n\nUpdated paragraph.\n", new Dictionary<string, object>(), new string[0]);
+            var afterSaveSnaps = SnapshotHistory.List(snapDataRoot, snapTargetDoc);
+            Assert(afterSaveSnaps.Count == 2 && afterSaveSnaps[0].Label == "保存版本", "Save records compressed snapshot in reverse chronological order");
+            // Duplicate save deduplication
+            snapStore.Save(snapTargetDoc, "# Version 2\n\nUpdated paragraph.\n", new Dictionary<string, object>(), new string[0]);
+            Assert(SnapshotHistory.List(snapDataRoot, snapTargetDoc).Count == 2, "Identical consecutive saves are deduplicated");
+            var readSnapV1 = SnapshotHistory.ReadContent(snapDataRoot, snapTargetDoc, initialSnaps[0].Id);
+            Assert(Convert.ToString(readSnapV1["text"]) == "# Version 1\n\nInitial baseline.", "SnapshotHistory decompresses exact historical version text");
+
             Console.WriteLine("INKLET_FILE_TESTS_OK " + checks);
             return 0;
         } catch (Exception error) {

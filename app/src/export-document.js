@@ -123,7 +123,7 @@ export async function prepareEmbeddedAsset(asset) {
   return asset;
 }
 
-async function rasterSvg(markup, inline) {
+export async function rasterSvg(markup, inline, pixelRatio = 2) {
   const container = document.createElement('div'); container.innerHTML = markup;
   const svg = container.querySelector('svg');
   if (!svg) throw new Error('公式或图表没有生成有效图像。');
@@ -131,16 +131,23 @@ async function rasterSvg(markup, inline) {
   const dimension = (value, fallback) => value?.endsWith('ex') ? parseFloat(value) * 8 : value?.endsWith('em') ? parseFloat(value) * 16 : /^\d+(\.\d+)?$/.test(value || '') ? Number(value) : fallback;
   let width = dimension(svg.getAttribute('width'), viewBox[2] || 600);
   let height = dimension(svg.getAttribute('height'), viewBox[3] || 200);
-  const ratio = Math.min(1, 720 / width, 920 / height, inline ? 42 / height : 1);
+  const maxW = pixelRatio >= 2.5 ? 1280 : 720;
+  const maxH = pixelRatio >= 2.5 ? 1600 : 920;
+  const ratio = Math.min(1, maxW / width, maxH / height, inline ? 42 / height : 1);
   width = Math.max(1, width * ratio); height = Math.max(1, height * ratio);
-  svg.setAttribute('width', String(width * 2)); svg.setAttribute('height', String(height * 2));
+  svg.setAttribute('width', String(width * pixelRatio)); svg.setAttribute('height', String(height * pixelRatio));
   svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   svg.style.color = '#26332b';
   const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
   try {
-    const result = await rasterAsset(url, width, height);
+    const result = await rasterAsset(url, width, height, pixelRatio);
     return { ...result, width: Math.round(width), height: Math.round(height) };
   } finally { URL.revokeObjectURL(url); }
+}
+
+export async function renderGraphicPng(kind, sourceValue) {
+  const markup = await renderMarkup(kind, sourceValue);
+  return rasterSvg(markup, false, 2.5);
 }
 
 function colorCode(element, text, language, colors) {
@@ -423,7 +430,108 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   const pageCss = buildExportPageCss(pageOptions);
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}</style></head><body><main>${sanitized}</main></body></html>`;
-  return { title, doc: parsed.doc, html, images, missingImages, graphics, colors, typography, pageOptions };
+  const interactiveHtml = buildInteractiveHtmlDocument({ title, sanitized, headings, pageCss, customFonts });
+  return { title, doc: parsed.doc, html, interactiveHtml, images, missingImages, graphics, colors, typography, pageOptions };
+}
+
+function escapeExportHtml(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export function buildInteractiveHtmlDocument(snapshot) {
+  const { title = '文档', sanitized = '', headings = [], pageCss = '', customFonts = '' } = snapshot;
+  const escapedTitle = escapeExportHtml(title);
+  const tocItemsHtml = headings.map(h => {
+    const indent = Math.max(0, Math.min(4, (h.level || 1) - 1)) * 12;
+    return `<a class="ink-reader-toc-link" href="#${escapeExportHtml(h.id)}" data-toc-text="${escapeExportHtml((h.text || '').toLowerCase())}" style="padding-left:${10 + indent}px">${escapeExportHtml(h.text || '未命名章节')}</a>`;
+  }).join('');
+  const hasToc = headings.length > 0;
+  const readerCss = `
+:root[data-reader-theme="paper"]{--rb:#fbfbf9;--rt:#2d3a34;--rs:#f3f6f3;--rbd:#dce4df;--rac:#2a6b52;--rm:#687870}
+:root[data-reader-theme="sepia"]{--rb:#f7f2e7;--rt:#3b3228;--rs:#efe7d6;--rbd:#dfd3bc;--rac:#7d532d;--rm:#786a58}
+:root[data-reader-theme="dark"]{--rb:#181d1b;--rt:#dce4df;--rs:#202724;--rbd:#2f3a35;--rac:#6bc4a2;--rm:#93a39b}
+html{background:var(--rb,#fbfbf9);color:var(--rt,#2d3a34);scroll-behavior:smooth}
+body{background:var(--rb,#fbfbf9);color:var(--rt,#2d3a34);margin:0;padding:0;transition:background .18s,color .18s}
+.ink-reader-bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;background:var(--rs,#f3f6f3);border-bottom:1px solid var(--rbd,#dce4df);font-family:system-ui,'Microsoft YaHei',sans-serif;font-size:13px}
+.ink-reader-bar-left,.ink-reader-bar-right{display:flex;align-items:center;gap:8px}
+.ink-reader-title{font-weight:600;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ink-reader-btn{border:1px solid var(--rbd,#dce4df);background:var(--rb,#fff);color:var(--rt,#2d3a34);border-radius:5px;padding:4px 10px;font-size:12px;cursor:pointer}
+.ink-reader-btn[aria-pressed="true"]{border-color:var(--rac,#2a6b52);color:var(--rac,#2a6b52);font-weight:600}
+.ink-reader-search{border:1px solid var(--rbd,#dce4df);background:var(--rb,#fff);color:var(--rt,#2d3a34);border-radius:5px;padding:4px 9px;font-size:12px;width:170px}
+.ink-reader-shell{display:flex;align-items:flex-start;max-width:1200px;margin:0 auto}
+.ink-reader-toc{position:sticky;top:49px;width:250px;max-height:calc(100vh - 52px);overflow:auto;padding:16px 12px 32px;border-right:1px solid var(--rbd,#dce4df);flex-shrink:0;font-family:system-ui,'Microsoft YaHei',sans-serif}
+.ink-reader-toc[hidden]{display:none}
+.ink-reader-toc-filter{width:100%;box-sizing:border-box;margin-bottom:10px;padding:5px 8px;border:1px solid var(--rbd,#dce4df);border-radius:4px;background:var(--rb,#fff);color:var(--rt,#2d3a34);font-size:12px}
+.ink-reader-toc-link{display:block;padding:5px 8px;border-radius:4px;color:var(--rt,#2d3a34);text-decoration:none;font-size:12.5px;line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ink-reader-toc-link:hover{background:rgba(127,150,138,.12);color:var(--rac,#2a6b52)}
+.ink-reader-main{flex:1;min-width:0;max-width:780px;margin:0 auto;padding:36px 40px 96px}
+:root[data-reader-theme="dark"] pre{background:#232b28;border-color:#33403a;color:#dce4df}
+:root[data-reader-theme="dark"] code{background:#26302c;color:#dce4df}
+:root[data-reader-theme="dark"] th{background:#242d29}
+:root[data-reader-theme="dark"] td,:root[data-reader-theme="dark"] th{border-color:#34403b}
+:root[data-reader-theme="dark"] blockquote{color:#b6c6be;border-left-color:#538c75}
+mark.ink-search-hit{background:#ffe57f;color:#1e2421;padding:0 2px;border-radius:2px}
+@media (max-width:860px){.ink-reader-toc{display:none!important}.ink-reader-main{padding:22px 18px 64px}}
+@media print{.ink-reader-bar,.ink-reader-toc{display:none!important}.ink-reader-shell{display:block;max-width:none}.ink-reader-main{max-width:none;padding:0}}`;
+
+  const readerScript = `(function(){
+var root=document.documentElement;
+var toc=document.getElementById('ink-reader-toc');
+var tocBtn=document.getElementById('ink-toc-toggle');
+if(tocBtn&&toc){tocBtn.addEventListener('click',function(){var next=!toc.hidden;toc.hidden=next;tocBtn.setAttribute('aria-pressed',String(!next));});}
+document.querySelectorAll('[data-theme-pick]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var t=btn.getAttribute('data-theme-pick');
+    root.setAttribute('data-reader-theme',t);
+    document.querySelectorAll('[data-theme-pick]').forEach(function(b){b.setAttribute('aria-pressed',String(b===btn));});
+  });
+});
+var filter=document.getElementById('ink-toc-filter');
+if(filter){filter.addEventListener('input',function(){
+  var q=filter.value.trim().toLowerCase();
+  document.querySelectorAll('.ink-reader-toc-link').forEach(function(a){
+    var txt=a.getAttribute('data-toc-text')||'';
+    a.style.display=(!q||txt.indexOf(q)>=0)?'':'none';
+  });
+});}
+var searchInput=document.getElementById('ink-doc-search');
+var searchStat=document.getElementById('ink-doc-search-stat');
+var mainEl=document.getElementById('ink-reader-content');
+function clearMarks(){
+  mainEl.querySelectorAll('mark.ink-search-hit').forEach(function(m){
+    var p=m.parentNode;p.replaceChild(document.createTextNode(m.textContent),m);p.normalize();
+  });
+}
+if(searchInput&&mainEl){
+  searchInput.addEventListener('input',function(){
+    clearMarks();
+    var q=searchInput.value.trim();
+    if(!q){if(searchStat)searchStat.textContent='';return;}
+    var ql=q.toLowerCase(),hits=0,first=null;
+    var walker=document.createTreeWalker(mainEl,NodeFilter.SHOW_TEXT,null);
+    var nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+    nodes.forEach(function(node){
+      if(!node.parentElement||node.parentElement.closest('script,style'))return;
+      var val=node.nodeValue,idx=val.toLowerCase().indexOf(ql);
+      if(idx<0)return;
+      var frag=document.createDocumentFragment(),pos=0;
+      while(idx>=0){
+        if(idx>pos)frag.appendChild(document.createTextNode(val.slice(pos,idx)));
+        var mk=document.createElement('mark');mk.className='ink-search-hit';mk.textContent=val.slice(idx,idx+q.length);
+        if(!first)first=mk;hits++;frag.appendChild(mk);
+        pos=idx+q.length;idx=val.toLowerCase().indexOf(ql,pos);
+      }
+      if(pos<val.length)frag.appendChild(document.createTextNode(val.slice(pos)));
+      node.parentNode.replaceChild(frag,node);
+    });
+    if(searchStat)searchStat.textContent=hits+' 处';
+    if(first)first.scrollIntoView({block:'center',behavior:'smooth'});
+  });
+}
+})();`;
+
+  const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+  return `<!doctype html><html lang="zh-CN" data-reader-theme="paper"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${escapedTitle}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}${readerCss}</style></head><body><header class="ink-reader-bar"><div class="ink-reader-bar-left">${hasToc ? '<button type="button" class="ink-reader-btn" id="ink-toc-toggle" aria-pressed="true">目录</button>' : ''}<span class="ink-reader-title">${escapedTitle}</span></div><div class="ink-reader-bar-right"><input type="search" id="ink-doc-search" class="ink-reader-search" placeholder="页内检索…" aria-label="页内检索"><span id="ink-doc-search-stat" style="font-size:11px;opacity:.75"></span><button type="button" class="ink-reader-btn" data-theme-pick="paper" aria-pressed="true">素白</button><button type="button" class="ink-reader-btn" data-theme-pick="sepia" aria-pressed="false">暖宣</button><button type="button" class="ink-reader-btn" data-theme-pick="dark" aria-pressed="false">夜读</button></div></header><div class="ink-reader-shell">${hasToc ? `<aside class="ink-reader-toc" id="ink-reader-toc" aria-label="章节目录"><input type="search" id="ink-toc-filter" class="ink-reader-toc-filter" placeholder="筛选章节…" aria-label="筛选章节">${tocItemsHtml}</aside>` : ''}<main class="ink-reader-main" id="ink-reader-content">${sanitized}</main></div><script>${readerScript}</script></body></html>`;
 }
 
 export async function createWord(snapshot) {

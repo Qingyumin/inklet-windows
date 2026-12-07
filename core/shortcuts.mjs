@@ -11,6 +11,7 @@ export const shortcutCommands = [
   { id: 'sidebar', label: '\u663e\u793a\u6216\u9690\u85cf\u5927\u7eb2', shortcut: 'Ctrl+Shift+O' },
   { id: 'focus', label: '\u4e13\u6ce8\u6a21\u5f0f', shortcut: 'F8' },
   { id: 'typewriter', label: '\u6253\u5b57\u673a\u6a21\u5f0f', shortcut: 'F9' },
+  { id: 'format-typography', label: '\u4e2d\u82f1\u6df7\u6392\u89c4\u8303\u6392\u7248', shortcut: 'Ctrl+Shift+F' },
   { id: 'print', label: '\u5bfc\u51fa\u6587\u6863', shortcut: 'Ctrl+P' },
   { id: 'command-palette', label: '\u547d\u4ee4\u9762\u677f', shortcut: 'Ctrl+Shift+P' },
   { id: 'about', label: '\u8f6f\u4ef6\u8bf4\u660e', shortcut: 'F1' },

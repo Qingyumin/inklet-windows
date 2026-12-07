@@ -19,8 +19,17 @@ export const modernFontSources = {
   },
 };
 
+export const stripTexmathDefaultKatex = {
+  name: 'inklet-strip-texmath-default-katex',
+  transform(code, id) {
+    if (!id.replaceAll('\\', '/').endsWith('/markdown-it-texmath/texmath.js')) return null;
+    return { code: code.replace("require('katex')", 'null'), map: null };
+  },
+};
+
 export default defineConfig(() => ({
   base: './',
+  plugins: [stripTexmathDefaultKatex],
   define: { PACKAGE_VERSION: JSON.stringify('3.2.1') },
   server: { host: '127.0.0.1', port: 5186, strictPort: false },
   optimizeDeps: { include: [

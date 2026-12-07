@@ -1668,8 +1668,8 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.25');
-    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-05');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.26');
+    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-07');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
     await expect(dialog.locator('#check-update-button')).toBeVisible();
@@ -3311,4 +3311,95 @@ test('P2-3: Source editor line numbers toggle, spellcheck toggle, Alt+Up/Down mo
   await page.locator('#source-editor .cm-content').focus();
   await page.keyboard.type('`');
   await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toBe('第一行 `Alpha`\n第二行 Beta\n第三行 Gamma');
+});
+
+test('v0.11.26: Typography formatter, focus spotlight, local snapshot time machine, table sort/stats, URL paste, and interactive HTML export', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: '双栏视图', exact: true }).click();
+
+  // 1. Clean UI guardrail: strictly 3 sidebar tabs (no extra noisy highlight index tab)
+  await expect(page.locator('.nav-tabs [role="tab"]')).toHaveCount(3);
+
+  // 2. CJK/Latin typography formatter via Ctrl+Shift+F + full undoability
+  const unformatted = '#标题测试\n\n使用Markdown编写2026技术文档，保持`$E=mc^2$`与[官网](https://example.com/a中b)不变。\n\n\n\n-列表项A';
+  await page.evaluate(text => window.inkletTest.load({ name: 'Spec.md', path: 'D:/MockVault/Spec.md', text }), unformatted);
+  await page.locator('#source-editor .cm-content').focus();
+  await page.keyboard.press('Control+Shift+F');
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toBe(
+    '# 标题测试\n\n使用 Markdown 编写 2026 技术文档，保持 `$E=mc^2$` 与 [官网](https://example.com/a中b) 不变。\n\n- 列表项 A'
+  );
+  // Undo restores exact original bytes
+  await page.locator('[data-action="undo"]').click();
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toBe(unformatted);
+
+  // 3. Smart URL paste over selected text -> [text](url)
+  const linkWordStart = unformatted.indexOf('技术文档');
+  await page.evaluate(([s, e]) => window.inkletTest.select(s, e, 'source'), [linkWordStart, linkWordStart + 4]);
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'https://inklet.dev/docs');
+    document.querySelector('#source-editor .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toContain('[技术文档](https://inklet.dev/docs)');
+
+  // 4. Local Snapshot Time Machine: record snapshot, edit, inspect line diff, and one-click undoable restore
+  await page.locator('.history-trigger').click();
+  const historyDialog = page.locator('#history-dialog');
+  await expect(historyDialog).toBeVisible();
+  await historyDialog.locator('[data-history-tab="snapshots"]').click();
+  await expect(historyDialog.locator('#snapshot-panel')).toBeVisible();
+  await historyDialog.locator('[data-action="snapshot-record"]').click();
+  await expect(historyDialog.locator('#snapshot-list .snapshot-item').first()).toContainText('手动存点');
+  await page.keyboard.press('Escape');
+  await expect(historyDialog).toBeHidden();
+
+  // Modify document, then open Time Machine to compare diff & restore
+  await page.evaluate(() => window.inkletTest.select(0, 0, 'source'));
+  await page.locator('#source-editor .cm-content').focus();
+  await page.keyboard.insertText('新增变更前言\n');
+  await page.locator('.history-trigger').click();
+  await historyDialog.locator('[data-history-tab="snapshots"]').click();
+  await expect(historyDialog.locator('#snapshot-diff-stats')).toContainText('+');
+  await expect(historyDialog.locator('#snapshot-restore-btn')).toBeVisible();
+  await historyDialog.locator('#snapshot-restore-btn').click();
+  await expect(historyDialog).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source.startsWith('新增变更前言'))).toBe(false);
+
+  // 5. Table column sort (asc/desc) & live SUM/AVG stats pill
+  const tableMd = '# 预算表\n\n| 模块 | 预算 |\n| --- | ---: |\n| 核心层 | 300 |\n| 界面层 | 100 |\n| 导出层 | 200 |\n';
+  await page.evaluate(text => window.inkletTest.load({ name: 'Budget.md', path: 'D:/MockVault/Budget.md', text }), tableMd);
+  const secondColCell = page.locator('#rich-editor table th').nth(1);
+  await secondColCell.click();
+  await expect(page.locator('#table-tools')).toBeVisible();
+  await expect(page.locator('#table-col-stats')).toBeVisible();
+  await expect(page.locator('#table-col-stats')).toContainText('Σ 600');
+  await expect(page.locator('#table-col-stats')).toContainText('均 200');
+  await page.locator('[data-action="table-sort-asc"]').click();
+  await expect.poll(() => page.evaluate(() => window.inkletTest.source)).toContain('| 界面层 | 100 |\n| 导出层 | 200 |\n| 核心层 | 300 |');
+
+  // 6. Highlight mark jump via `@` in Command Palette + Focus Spotlight class toggle
+  const markFrom = tableMd.indexOf('预算表');
+  await page.evaluate(([s, e]) => window.inkletTest.select(s, e, 'source'), [markFrom, markFrom + 3]);
+  await page.locator('[data-color="yellow"]').first().click();
+  await page.keyboard.press('Control+Shift+P');
+  const cpDialog = page.locator('#command-palette-dialog');
+  await expect(cpDialog).toBeVisible();
+  await cpDialog.locator('#command-palette-input').fill('@预算表');
+  await expect(cpDialog.locator('.command-palette-item').first()).toContainText('[淡黄] 预算表');
+  await cpDialog.locator('#command-palette-input').fill('聚光灯');
+  await cpDialog.locator('.command-palette-item').first().click();
+  await expect(page.locator('body')).toHaveClass(/focus-mode/);
+  await expect(page.locator('body')).toHaveClass(/focus-spotlight/);
+
+  // 7. Self-contained Interactive HTML Book export alongside strict script-free PDF HTML
+  const exportedBook = await page.evaluate(async () => {
+    const mod = await import('/src/export-document.js');
+    const snap = await mod.prepareExport('# 第一章 导言\n\n正文段落测试。\n\n## 1.1 细节\n\n深入讨论。', { fallbackTitle: '测试书刊' });
+    return {
+      pdfHasScript: snap.html.includes('<script'),
+      bookHasReader: snap.interactiveHtml.includes('ink-reader-bar') && snap.interactiveHtml.includes('data-theme-pick="sepia"') && snap.interactiveHtml.includes('ink-doc-search'),
+    };
+  });
+  expect(exportedBook.pdfHasScript).toBe(false);
+  expect(exportedBook.bookHasReader).toBe(true);
 });

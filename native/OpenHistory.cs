@@ -122,6 +122,7 @@ namespace Inklet {
         private long cachedLength = -1;
         public const int MaximumEntries = 200;
 
+        public string DirectoryPath { get { return directory; } }
         public OpenHistory(string dataDirectory) { directory = dataDirectory; }
 
         private List<OpenHistoryEntry> ReadCached() {
@@ -191,6 +192,126 @@ namespace Inklet {
             if (entry == null) throw new IOException("该历史记录已不存在，请刷新列表。");
             if (!File.Exists(entry.Path)) throw new FileNotFoundException("原地址无该文件。\n" + entry.Path, entry.Path);
             return entry.Path;
+        }
+    }
+
+    public sealed class SnapshotSummary {
+        public string Id { get; set; }
+        public string SavedAt { get; set; }
+        public string Hash { get; set; }
+        public int Characters { get; set; }
+        public int Lines { get; set; }
+        public string Label { get; set; }
+    }
+
+    public static class SnapshotHistory {
+        private static readonly object Sync = new object();
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+        public const int MaxSnapshotsPerFile = 25;
+
+        private static string BucketDirectory(string rootDataDir, string filePath) {
+            string normalized = Path.GetFullPath(filePath).ToLowerInvariant();
+            string key = FileStore.TextHash(normalized).Substring(0, 24);
+            return Path.Combine(rootDataDir, "snapshots", key);
+        }
+
+        private static int CountLines(string text) {
+            if (String.IsNullOrEmpty(text)) return 1;
+            int count = 1;
+            for (int i = 0; i < text.Length; i++) if (text[i] == '\n') count++;
+            return count;
+        }
+
+        private static List<SnapshotSummary> ReadIndexUnsafe(string bucketDir) {
+            string indexPath = Path.Combine(bucketDir, "index.json");
+            if (!File.Exists(indexPath)) return new List<SnapshotSummary>();
+            try {
+                var info = new FileInfo(indexPath);
+                if (info.Length > 2 * 1024 * 1024) return new List<SnapshotSummary>();
+                var list = Json.Deserialize<List<SnapshotSummary>>(File.ReadAllText(indexPath, Encoding.UTF8));
+                return list ?? new List<SnapshotSummary>();
+            } catch {
+                return new List<SnapshotSummary>();
+            }
+        }
+
+        public static SnapshotSummary Record(string rootDataDir, string filePath, string text, string label = "本地保存") {
+            if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(filePath) || text == null) return null;
+            if (text.Length > 8 * 1024 * 1024) return null; // Protect AppData disk space on huge files
+            string normalizedText = text.Replace("\r\n", "\n");
+            string hash = FileStore.TextHash(normalizedText);
+            string bucketDir = BucketDirectory(rootDataDir, filePath);
+            lock (Sync) {
+                Directory.CreateDirectory(bucketDir);
+                var entries = ReadIndexUnsafe(bucketDir);
+                if (entries.Count > 0 && entries[0].Hash == hash) return entries[0];
+                string id = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                var summary = new SnapshotSummary {
+                    Id = id,
+                    SavedAt = DateTimeOffset.UtcNow.ToString("O"),
+                    Hash = hash,
+                    Characters = normalizedText.Length,
+                    Lines = CountLines(normalizedText),
+                    Label = String.IsNullOrWhiteSpace(label) ? "本地保存" : label
+                };
+                string gzPath = Path.Combine(bucketDir, id + ".gz");
+                using (var ms = new MemoryStream()) {
+                    byte[] raw = Utf8.GetBytes(normalizedText);
+                    using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Compress, true)) {
+                        gzip.Write(raw, 0, raw.Length);
+                    }
+                    FileStore.AtomicWrite(gzPath, ms.ToArray());
+                }
+                entries.Insert(0, summary);
+                if (entries.Count > MaxSnapshotsPerFile) {
+                    for (int i = MaxSnapshotsPerFile; i < entries.Count; i++) {
+                        string staleGz = Path.Combine(bucketDir, entries[i].Id + ".gz");
+                        try { if (File.Exists(staleGz)) File.Delete(staleGz); } catch { }
+                    }
+                    entries.RemoveRange(MaxSnapshotsPerFile, entries.Count - MaxSnapshotsPerFile);
+                }
+                FileStore.AtomicWrite(Path.Combine(bucketDir, "index.json"), Utf8.GetBytes(Json.Serialize(entries)), true);
+                return summary;
+            }
+        }
+
+        public static List<SnapshotSummary> List(string rootDataDir, string filePath) {
+            if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(filePath)) return new List<SnapshotSummary>();
+            string bucketDir = BucketDirectory(rootDataDir, filePath);
+            lock (Sync) {
+                if (!Directory.Exists(bucketDir)) return new List<SnapshotSummary>();
+                return ReadIndexUnsafe(bucketDir).Where(item => item != null && !String.IsNullOrWhiteSpace(item.Id) && File.Exists(Path.Combine(bucketDir, item.Id + ".gz"))).ToList();
+            }
+        }
+
+        public static Dictionary<string, object> ReadContent(string rootDataDir, string filePath, string id) {
+            if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(filePath) || String.IsNullOrWhiteSpace(id)) throw new IOException("快照标识无效。");
+            if (id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || id.Contains("..")) throw new IOException("快照标识不合法。");
+            string bucketDir = BucketDirectory(rootDataDir, filePath);
+            SnapshotSummary summary;
+            byte[] compressed;
+            lock (Sync) {
+                summary = ReadIndexUnsafe(bucketDir).FirstOrDefault(item => item.Id == id);
+                string gzPath = Path.Combine(bucketDir, id + ".gz");
+                if (summary == null || !File.Exists(gzPath)) throw new FileNotFoundException("该历史版本快照已过期或不存在。");
+                compressed = File.ReadAllBytes(gzPath);
+            }
+            string text;
+            using (var input = new MemoryStream(compressed))
+            using (var gzip = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress))
+            using (var reader = new StreamReader(gzip, Encoding.UTF8)) {
+                text = reader.ReadToEnd();
+            }
+            return new Dictionary<string, object> {
+                { "id", summary.Id },
+                { "savedAt", summary.SavedAt },
+                { "hash", summary.Hash },
+                { "characters", summary.Characters },
+                { "lines", summary.Lines },
+                { "label", summary.Label },
+                { "text", text }
+            };
         }
     }
 }

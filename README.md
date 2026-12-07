@@ -1,16 +1,16 @@
 # Inklet 墨点
 
-状态：0.11.25 Windows 普通体验版，在 0.11.24 六大创作模块基础上进一步完成三批生产力工作流升级（P0：HTML/Excel 智能富文本粘贴转 GFM Markdown 与 `Ctrl+Shift+V` 纯文本粘贴、全词与正则 `$1..$9` 捕获组替换及跨文档全文检索、微信公众号/飞书高兼容内联富文本复制与 2x 全文长图卡片；P1：原生「挂载文件夹」懒加载目录树与右键新建/重命名/删除管理、GFM 表格悬浮胶囊无损列对齐与前后增删行列及 TSV/CSV 复制、`Ctrl+Shift+P`/`Ctrl+K` 全局命令面板与 `#` 章节直达、底部状态栏字数浮窗与长数字防重叠自适应宽度；P2：PDF/Word 纸张幅面/横纵方向/三档页边距/页眉页脚页码与首部自动生成目录、一键提取内嵌 Base64 图片至本地归档目录与孤立图片安全扫描清理、源码行号/拼写检查动态开关与 `Alt+↑/↓` 行移动及中英文成对符号选区包裹）；保留 0.11.24 选中快插与斜杠菜单、5 色 Callout、图片胶囊工具栏、脚注与上下标高亮、多文档标签栏与目录思维导图，以及 0.11.23 默认进入「阅读」模式与零闪现预注入、0.11.20 RSA-2048 签名在线热更新与 0.11.9 的 16 款有声书音色；打赏版冻结在0.11.4，不再更新。仍未达到完整 Typora 兼容或正式生产版标准。
+状态：0.11.26 Windows 普通体验版，聚焦纯粹单文档深度阅读与沉浸写作横向扩展（单文件零污染 GZip 本地历史时光机与行级差异恢复、无闪烁原位外部热重载与挂载目录树实时同步、专注段落聚光灯与 `Ctrl+Shift+F` 中英混排规范美化、GFM 表格列升序/降序排列与数值合计均值实时胶囊、Mermaid/公式悬停一键复制 2x 高清 PNG、选中文字粘贴 URL 自动转超链接、自包含三主题交互式 HTML 网页书导出、命令面板 `@` 快速跳转高亮标记）；完整保留 0.11.25 三批生产力工作流（智能富文本/Excel 粘贴、正则 `$1..$9` 与跨文档检索、挂载文件夹树、版式导出与资产清理）、0.11.24 六大创作模块、0.11.23 默认阅读模式零闪现预注入、0.11.20 RSA-2048 签名在线热更新与 0.11.9 的 16 款有声书音色；打赏版冻结在0.11.4，不再更新。仍未达到完整 Typora 兼容或正式生产版标准。
 
-更新日期：2026-12-05。
+更新日期：2026-12-07。
 
 ## 当前交付
 
 - GitHub Windows普通版源码：[Qingyumin/inklet-windows](https://github.com/Qingyumin/inklet-windows)，MIT许可；原账号地址自动重定向。已同步最新源码与README，不提交打赏模块、依赖缓存、测试浏览器配置或历史二进制。
 - 官方独立发布页：[qingyumin.github.io/inklet](https://qingyumin.github.io/inklet/)，提供最新版下载与在线版本热更新通道（`releases/inklet/version.json`）。
-- GitHub普通版下载：[v0.11.25 Release](https://github.com/Qingyumin/inklet-windows/releases/tag/v0.11.25)，提供ZIP、SHA256SUMS与MIT许可。预发布体验版，程序未签名；下载包保留已实测的EXE和资源包，只补公开使用说明与许可。匿名下载SHA-256已核验，旧版下载保留。
-- 桌面程序：[release/Inklet-0.11.25/Inklet.exe](release/Inklet-0.11.25/Inklet.exe)。需要保留同目录资源，复用系统 WebView2 运行时。
-- 完整便携包：[release/Inklet-0.11.25-Windows-x64.zip](release/Inklet-0.11.25-Windows-x64.zip)，不含系统运行时。支持软件内一键热更新或解压覆盖。
+- GitHub普通版下载：[v0.11.26 Release](https://github.com/Qingyumin/inklet-windows/releases/tag/v0.11.26)，提供ZIP、SHA256SUMS与MIT许可。预发布体验版，程序未签名；下载包保留已实测的EXE和资源包，只补公开使用说明与许可。匿名下载SHA-256已核验，旧版下载保留。
+- 桌面程序：[release/Inklet-0.11.26/Inklet.exe](release/Inklet-0.11.26/Inklet.exe)。需要保留同目录资源，复用系统 WebView2 运行时。
+- 完整便携包：[release/Inklet-0.11.26-Windows-x64.zip](release/Inklet-0.11.26-Windows-x64.zip)，不含系统运行时。支持软件内一键热更新或解压覆盖。
 - 使用方法与已知边界：[QUICKSTART.md](QUICKSTART.md)。首次试用建议使用文档副本。
 - 对外介绍文章：[INTRODUCTION.md](INTRODUCTION.md)，介绍当前功能、特色、免费使用及共创反馈方式。
 - 微信公众号推广素材：[promo/wechat/README.md](promo/wechat/README.md)，含AI时代MD使用痛点切入的图文稿、真实截图、横版封面和发布素材包；性能与费用描述按证据约束，不作无依据排名。

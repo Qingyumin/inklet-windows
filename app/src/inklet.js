@@ -8,6 +8,7 @@ import 'prosemirror-tables/style/tables.css';
 import './inklet.css';
 import { createIcons, FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus } from 'lucide';
 import { DocumentSession, highlightColors, minimalChange, serializeHighlights, restoreHighlights } from '../../core/document.mjs';
+import { formatMarkdownTypography, computeLineDiff } from '../../core/typography.mjs';
 import { RecoveryWriter } from '../../core/recovery.mjs';
 import { DocumentWorkspace, createDocumentState } from '../../core/workspace.mjs';
 import { shortcutCommands, shortcutFor, shortcutFromEvent, validateShortcuts, commandFromEvent } from '../../core/shortcuts.mjs';
@@ -68,6 +69,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.26', '本地时光机、中英排版美化、表格排序统计与独立网页书', '2026-12-07'],
   ['0.11.25', '智能粘贴目录树、表格胶囊、命令面板与版式导出', '2026-12-05'],
   ['0.11.24', '选中快插斜杠菜单、高亮块与图片工具栏、多标签栏', '2026-12-02'],
   ['0.11.23', '默认进入阅读视图，预注入配置消除启动双栏闪现', '2026-12-02'],
@@ -195,7 +197,7 @@ document.querySelector('#app').innerHTML = `
       <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div><div class="status-right"><button type="button" id="word-count" class="word-count-trigger" data-action="toggle-word-stats" aria-expanded="false" aria-controls="word-stats-popover"></button><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
     </main>
   </div>
-  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史记录</h2><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
+  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史与版本</h2><div class="history-mode-tabs" role="tablist" aria-label="历史模式"><button type="button" class="history-mode-tab active" role="tab" data-history-tab="recent" aria-selected="true">最近打开文档</button><button type="button" class="history-mode-tab" role="tab" data-history-tab="snapshots" aria-selected="false">当前文档时光机</button></div><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div id="snapshot-panel" class="snapshot-panel" hidden><div class="snapshot-toolbar"><span id="snapshot-doc-label" class="snapshot-doc-label"></span><button type="button" class="small-command" data-action="snapshot-record">${icon('plus')} 立即存点</button></div><div class="snapshot-split"><div id="snapshot-list" class="snapshot-list" role="listbox" aria-label="历史快照列表"></div><div class="snapshot-preview-pane"><div class="snapshot-preview-head"><span id="snapshot-diff-stats" class="snapshot-diff-stats"></span><button type="button" class="primary-command small-primary" id="snapshot-restore-btn" data-action="snapshot-restore" hidden>恢复此版本</button></div><div id="snapshot-diff-view" class="snapshot-diff-view"></div></div></div></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
   <dialog id="history-error-dialog" class="history-error-dialog" aria-labelledby="history-error-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-error-title">无法打开文件</h2><button class="icon-button" aria-label="关闭文件提示">${icon('x')}</button></div><div class="history-error-content"><p id="history-error-message"></p><p id="history-error-path"></p></div><div class="dialog-footer"><button class="primary-command">确定</button></div></form></dialog>
   <div class="selection-tools" id="selection-tools" role="toolbar" aria-label="阅读高亮" hidden><div class="selection-format-group" role="group" aria-label="文本格式"><button type="button" class="icon-button selection-format-button" data-selection-action="bold" title="加粗选中文字" aria-label="加粗选中文字" aria-pressed="false">${icon('bold')}<span>加粗</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="italic" title="斜体选中文字" aria-label="斜体选中文字" aria-pressed="false">${icon('italic')}<span>斜体</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="strike" title="删除线选中文字" aria-label="删除线选中文字" aria-pressed="false">${icon('strikethrough')}<span>删除线</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="code" title="行内代码" aria-label="行内代码" aria-pressed="false">${icon('code-2')}<span>代码</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="link" title="插入超链接" aria-label="插入超链接" aria-pressed="false">${icon('link')}<span>链接</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="copy" title="复制选中文字" aria-label="复制选中文字">${icon('copy')}<span>复制</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="copy-rich" title="复制为富文本（带内联样式，适配公众号/飞书/Word）" aria-label="复制为富文本">${icon('file-text')}<span>富文本</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="share-card" title="生成精选长图分享卡片" aria-label="生成长图卡片">${icon('image-plus')}<span>卡片</span></button></div><span class="tool-separator"></span><div class="selection-color-group" role="group" aria-label="高亮颜色">${icon('highlighter')}${Object.entries(highlightColors).map(([name, color]) => `<button type="button" class="color-swatch" style="--swatch:${color}" data-color="${name}" title="${swatchNames[name]}高亮" aria-label="${swatchNames[name]}高亮" aria-pressed="false"></button>`).join('')}${button('eraser', '清除高亮', 'clear-highlight')}</div><span class="tool-separator"></span>${button('volume-2', '朗读选中文字', 'speak-selection')}</div>
   <div class="slash-menu" id="slash-menu" role="listbox" aria-label="斜杠快捷插入菜单" hidden></div>
@@ -268,6 +270,7 @@ document.querySelector('#app').innerHTML = `
         <label class="checkbox-setting" id="separate-windows-setting"><input id="separate-windows-input" type="checkbox">打开 MD 时使用独立窗口</label>
         <label class="checkbox-setting"><input id="source-line-numbers-input" type="checkbox">显示源码行号与代码折叠</label>
         <label class="checkbox-setting"><input id="source-spellcheck-input" type="checkbox">开启源码英文拼写检查</label>
+        <label class="checkbox-setting"><input id="focus-spotlight-input" type="checkbox">专注模式下启用段落聚光灯（淡化非当前编辑段）</label>
         <label class="checkbox-setting"><input id="compress-input" type="checkbox">插入图片时压缩至最长边 1920 px</label>
         <label class="checkbox-setting"><input id="embed-images-input" type="checkbox">保存时内嵌图片到 MD</label>
         <label class="select-setting" for="image-folder-input">本地图片归档目录<select id="image-folder-input"><option value="inklet">.inklet-assets（隐藏目录 · 默认）</option><option value="assets">assets（通用资源目录）</option><option value="doc-assets">&lt;文档名&gt;.assets（按文档独立目录）</option></select></label>
@@ -386,19 +389,19 @@ document.querySelector('#app').innerHTML = `
   <dialog id="edit-dialog" class="edit-dialog"><form id="edit-form"><div class="dialog-heading"><h2 id="edit-title"></h2><button type="button" data-action="edit-close" class="icon-button" aria-label="关闭编辑">${icon('x')}</button></div><div class="edit-content" id="edit-content"></div><div class="dialog-footer"><button type="button" class="small-command" data-action="edit-close">取消</button><button type="submit" class="primary-command">确定</button></div></form></dialog>
   <dialog id="external-dialog" class="external-dialog" aria-labelledby="external-title"><form method="dialog"><div class="dialog-heading"><h2 id="external-title">磁盘版本</h2><button class="icon-button" aria-label="关闭磁盘版本">${icon('x')}</button></div><div class="external-preview-content"><textarea id="external-preview" aria-label="磁盘文件内容" readonly spellcheck="false"></textarea></div><div class="dialog-footer"><button class="small-command">保留当前</button><button type="button" class="primary-command" data-action="external-adopt">采用磁盘版本</button></div></form></dialog>
   <dialog id="image-dialog" class="image-dialog"><div class="dialog-heading"><h2 id="image-title">图片</h2><button class="icon-button" data-action="image-close" aria-label="关闭图片">${icon('x')}</button></div><img id="image-preview" alt="图片预览"></dialog>
-  <dialog id="diagram-dialog" class="diagram-dialog" aria-labelledby="diagram-title"><div class="dialog-heading"><h2 id="diagram-title">图表</h2><div class="diagram-view-controls">${button('zoom-out', '缩小图表', 'diagram-zoom-out')}<output id="diagram-zoom">100%</output>${button('zoom-in', '放大图表', 'diagram-zoom-in')}${button('maximize', '适应宽度', 'diagram-fit')}<span class="tool-separator"></span>${button('code-2', '编辑图表源码', 'diagram-source')}${button('x', '关闭图表', 'diagram-close')}</div></div><div id="diagram-viewport" class="diagram-viewport" tabindex="0" aria-label="图表浏览区"><div id="diagram-stage"></div></div></dialog>
+  <dialog id="diagram-dialog" class="diagram-dialog" aria-labelledby="diagram-title"><div class="dialog-heading"><h2 id="diagram-title">图表</h2><div class="diagram-view-controls">${button('zoom-out', '缩小图表', 'diagram-zoom-out')}<output id="diagram-zoom">100%</output>${button('zoom-in', '放大图表', 'diagram-zoom-in')}${button('maximize', '适应宽度', 'diagram-fit')}<span class="tool-separator"></span>${button('copy', '复制高清 PNG', 'diagram-copy-png')}${button('code-2', '编辑图表源码', 'diagram-source')}${button('x', '关闭图表', 'diagram-close')}</div></div><div id="diagram-viewport" class="diagram-viewport" tabindex="0" aria-label="图表浏览区"><div id="diagram-stage"></div></div></dialog>
   <dialog id="mindmap-dialog" class="mindmap-dialog" aria-labelledby="mindmap-title"><div class="dialog-heading"><h2 id="mindmap-title">章节结构思维导图</h2><div class="diagram-view-controls"><span class="mindmap-stats" id="mindmap-stats"></span><button type="button" class="icon-button" data-mindmap-zoom="out" title="缩小导图" aria-label="缩小导图">${icon('zoom-out')}</button><button type="button" class="small-command mindmap-zoom-reset" data-mindmap-zoom="reset" id="mindmap-zoom-label" title="重置缩放">100%</button><button type="button" class="icon-button" data-mindmap-zoom="in" title="放大导图" aria-label="放大导图">${icon('zoom-in')}</button><span class="tool-separator"></span><button type="button" class="icon-button" data-action="close-mindmap" title="关闭思维导图" aria-label="关闭思维导图">${icon('x')}</button></div></div><div id="mindmap-viewport" class="mindmap-viewport" tabindex="0" aria-label="思维导图浏览区"><div id="mindmap-stage" class="mindmap-stage"></div></div></dialog>
   <dialog id="share-card-dialog" class="share-card-dialog" aria-labelledby="share-card-title"><div class="dialog-heading"><h2 id="share-card-title">生成分享长图卡片</h2><div class="share-card-theme-group" role="group" aria-label="卡片主题"><button type="button" class="small-command share-card-theme-btn active" data-card-theme-option="jade" aria-pressed="true">竹青纸笺</button><button type="button" class="small-command share-card-theme-btn" data-card-theme-option="warm" aria-pressed="false">暖米宣纸</button><button type="button" class="small-command share-card-theme-btn" data-card-theme-option="dark" aria-pressed="false">玄墨夜读</button><span class="tool-separator"></span><button type="button" class="icon-button" data-action="share-card-close" aria-label="关闭分享卡片">${icon('x')}</button></div></div><div class="share-card-viewport"><article class="share-card-sheet" id="share-card-sheet" data-card-theme="jade"><header class="share-card-header"><span class="share-card-doc-title" id="share-card-doc-title"></span><time class="share-card-date" id="share-card-date"></time></header><div class="share-card-body" id="share-card-body"></div><footer class="share-card-footer"><span class="share-card-brand">Inklet 墨点 · 沉浸式读写工作台</span><span class="share-card-wordcount" id="share-card-wordcount"></span></footer></article></div><div class="dialog-footer"><button type="button" class="small-command" data-action="share-card-copy-rich">复制卡片富文本</button><button type="button" class="primary-command" data-action="share-card-download">导出高清 PNG 卡片</button></div></dialog>
   <dialog id="command-palette-dialog" class="command-palette-dialog" aria-labelledby="command-palette-title">
     <div class="command-palette-header">
       <span class="command-palette-icon" aria-hidden="true">${icon('terminal')}</span>
-      <input type="search" id="command-palette-input" class="command-palette-input" placeholder="输入命令、排版动作，或输入 # 跳转章节标题…" aria-label="搜索命令或章节" autocomplete="off" spellcheck="false">
+      <input type="search" id="command-palette-input" class="command-palette-input" placeholder="输入命令、排版动作，输入 # 跳章节，输入 @ 跳高亮标记…" aria-label="搜索命令或章节" autocomplete="off" spellcheck="false">
       <kbd class="command-palette-esc">Esc</kbd>
       <button type="button" class="icon-button" data-action="command-palette-close" aria-label="关闭命令面板">${icon('x')}</button>
     </div>
     <div id="command-palette-list" class="command-palette-list" role="listbox" aria-label="可用命令列表"></div>
     <div class="command-palette-footer" id="command-palette-title">
-      <span><kbd>↑↓</kbd> 选择 · <kbd>Enter</kbd> 执行 · 输入 <kbd>#</kbd> 筛选大纲章节</span>
+      <span><kbd>↑↓</kbd> 选择 · <kbd>Enter</kbd> 执行 · <kbd>#</kbd> 章节 · <kbd>@</kbd> 高亮标记</span>
       <span id="command-palette-count"></span>
     </div>
   </dialog>
@@ -422,10 +425,12 @@ document.querySelector('#app').innerHTML = `
     <button type="button" role="menuitem" class="danger" data-folder-menu="delete">${icon('trash-2')}<span>删除…</span></button>
   </div>
   <div class="table-tools" id="table-tools" role="toolbar" hidden aria-label="表格操作">
-    <div class="table-tools-group" role="group" aria-label="列对齐">
+    <div class="table-tools-group" role="group" aria-label="列对齐与排序">
       ${button('align-left', '当前列左对齐', 'table-align-left', 'data-table-align="left" aria-pressed="false"')}
       ${button('align-center', '当前列居中对齐', 'table-align-center', 'data-table-align="center" aria-pressed="false"')}
       ${button('align-right', '当前列右对齐', 'table-align-right', 'data-table-align="right" aria-pressed="false"')}
+      <button type="button" class="table-tool-pill" data-action="table-sort-asc" title="按当前列升序排列" aria-label="按当前列升序排列">升序↑</button>
+      <button type="button" class="table-tool-pill" data-action="table-sort-desc" title="按当前列降序排列" aria-label="按当前列降序排列">降序↓</button>
     </div>
     <span class="tool-separator"></span>
     <div class="table-tools-group" role="group" aria-label="插入行列">
@@ -438,6 +443,7 @@ document.querySelector('#app').innerHTML = `
     <div class="table-tools-group" role="group" aria-label="复制表格">
       <button type="button" class="table-tool-pill" data-action="table-copy-tsv" title="复制为 TSV（可直接粘贴到 Excel / 飞书表格）" aria-label="复制表格为 TSV">${icon('copy')}<span>TSV</span></button>
       <button type="button" class="table-tool-pill" data-action="table-copy-csv" title="复制为标准 CSV" aria-label="复制表格为 CSV">CSV</button>
+      <span id="table-col-stats" class="table-col-stats" hidden></span>
     </div>
     <span class="tool-separator"></span>
     <div class="table-tools-group" role="group" aria-label="删除行列与表格">
@@ -456,7 +462,7 @@ const startupDocument = startupSession ? { ...startupSession.info, id: startupSe
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, focusSpotlight: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 settings = { ...settings, ...startupState.settings, typewriter: false };
 if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
 if (startupState.settings && startupState.settings.backgroundPaletteVersion === undefined) {
@@ -651,6 +657,7 @@ const richEditor = new RichEditor(find('#rich-editor'), { ...common, matches: ma
   imageError: (path, image) => { if (desktop && image.isConnected && !/^(?:https?:|data:|\/\/)/i.test(path)) find('#image-access').hidden = false; },
   imageLoaded: () => { if (!find('#rich-editor .image-missing')) find('#image-access').hidden = true; },
   codeCopy: codeText => { window.__lastCopiedCode = codeText; toast('代码已复制到剪贴板'); },
+  copyGraphic: (kind, sourceValue) => copyRenderedGraphicAsPng(kind, sourceValue).catch(showError),
   link: url => { if (/^https?:\/\//i.test(url)) call('external', { url }).catch(showError); },
 });
 scrollSync = new ScrollSynchronizer({ source: sourceEditor, rich: richEditor, enabled: () => settings.syncScroll && settings.source && settings.rich, visible: pane => pane === 'source' ? settings.source : settings.rich });
@@ -1663,6 +1670,18 @@ function syncTableToolsState() {
     btn.classList.toggle('active', isPressed);
     btn.setAttribute('aria-pressed', String(isPressed));
   }
+  const colStatsEl = find('#table-col-stats');
+  if (colStatsEl) {
+    const colStats = richEditor.activeTableColumnStats();
+    if (colStats) {
+      colStatsEl.hidden = false;
+      colStatsEl.textContent = `Σ ${colStats.sumText} · 均 ${colStats.avgText}`;
+      colStatsEl.title = `当前列共 ${colStats.count} 个数值单元格：合计 ${colStats.sumText}，均值 ${colStats.avgText}`;
+    } else {
+      colStatsEl.hidden = true;
+      colStatsEl.textContent = '';
+    }
+  }
   bar.hidden = false;
   const paneRect = find('#rich-editor').getBoundingClientRect();
   const tableRect = tableDom.getBoundingClientRect();
@@ -1719,7 +1738,10 @@ function buildCommandPaletteCatalog() {
     { id: 'cmd:view-source', category: '视图与专注', label: '切换至纯 Markdown 源码视图', shortcut: '', icon: 'code-2', keywords: 'source markdown code 源码模式', run: () => action('source') },
     { id: 'cmd:sidebar', category: '视图与专注', label: settings.sidebar ? '隐藏左侧文档导航栏' : '展开左侧文档导航栏', shortcut: scMap['sidebar'] || 'Ctrl+Shift+O', icon: 'panel-left-open', keywords: 'sidebar outline workspace 侧边栏 大纲 目录', run: () => action('sidebar') },
     { id: 'cmd:focus', category: '视图与专注', label: settings.focus ? '退出专注模式' : '开启专注模式', shortcut: scMap['focus'] || 'F8', icon: 'focus', keywords: 'focus zen 专注 沉浸', run: () => action('focus') },
+    { id: 'cmd:focus-spotlight', category: '视图与专注', label: settings.focusSpotlight ? '关闭专注段落聚光灯' : '开启专注段落聚光灯（淡化非当前段）', shortcut: '', icon: 'focus', keywords: 'spotlight paragraph dim 聚光灯 段落专注 淡化', run: () => { settings.focusSpotlight = !settings.focusSpotlight; if (settings.focusSpotlight && !settings.focus) settings.focus = true; applySettings(); toast(settings.focusSpotlight ? '已开启段落聚光灯专注' : '已关闭段落聚光灯'); } },
     { id: 'cmd:typewriter', category: '视图与专注', label: settings.typewriter ? '关闭打字机居中滚动' : '开启打字机居中滚动', shortcut: scMap['typewriter'] || 'F9', icon: 'align-center', keywords: 'typewriter 打字机 居中', run: () => action('typewriter') },
+    { id: 'cmd:format-typography', category: '排版与插入', label: '一键中英混排与空白规范美化（可撤销）', shortcut: scMap['format-typography'] || 'Ctrl+Shift+F', icon: 'pencil', keywords: 'format typography cjk spacing pangu 排版 美化 中英文 空格 规范', run: () => action('format-typography') },
+    { id: 'cmd:time-machine', category: '文件与目录', label: '打开当前文档时光机（本地历史快照对比与恢复）', shortcut: '', icon: 'history', keywords: 'snapshot time machine version diff 时光机 本地历史 版本对比 恢复快照', run: () => openHistoryModal('snapshots') },
     { id: 'cmd:mindmap', category: '视图与专注', label: '打开章节结构思维导图', shortcut: '', icon: 'workflow', keywords: 'mindmap outline graph 思维导图 脑图 结构图', run: () => action('open-mindmap') },
     { id: 'cmd:word-stats', category: '视图与专注', label: '查看详细字数与阅读时长统计', shortcut: '', icon: 'file-text', keywords: 'word count statistics reading time 字数统计 阅读时间', run: () => openWordStatsPopover(true) },
     { id: 'cmd:search', category: '搜索与编辑', label: '在当前文档中查找与替换', shortcut: scMap['search'] || 'Ctrl+F', icon: 'search', keywords: 'find search replace regex 查找 替换 正则', run: () => action('search') },
@@ -1760,12 +1782,28 @@ function buildCommandPaletteCatalog() {
       label: `H${h.level} · ${h.text || '（无标题）'}`,
       shortcut: '跳转',
       icon: 'book-open',
-      keywords: `# heading outline 章节 标题 ${h.text || ''}`,
+      keywords: `# @ heading outline 章节 标题 ${h.text || ''}`,
       isHeading: true,
       run: () => {
         if (settings.rich) richEditor.navigateHeading(headingIntent(headings, idx));
         else reveal(h.from, h.from);
       },
+    });
+  });
+
+  (documentSession.highlights || []).forEach((mark, idx) => {
+    const rawSnippet = documentSession.source.slice(mark.from, mark.to).replace(/\s+/g, ' ').trim();
+    if (!rawSnippet) return;
+    const snippet = rawSnippet.length > 48 ? rawSnippet.slice(0, 48) + '…' : rawSnippet;
+    const colorLabel = swatchNames[mark.color] || '高亮';
+    items.push({
+      id: `mark:${idx}:${mark.from}`,
+      category: '标记跳转',
+      label: `[${colorLabel}] ${snippet}`,
+      shortcut: '定位',
+      icon: 'highlighter',
+      keywords: `@ highlight mark 标记 高亮 ${colorLabel} ${rawSnippet}`,
+      run: () => reveal(mark.from, mark.to),
     });
   });
 
@@ -2156,12 +2194,14 @@ function updateWordCount(doc) {
   find('#word-count').title = `汉字 ${counts.han.toLocaleString()} · 字母 ${counts.letters.toLocaleString()} · 数字 ${counts.numbers.toLocaleString()}`;
   if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
 }
+let lastExternalSyncLabel = '';
 function updateStatus() {
   find('#file-name').textContent = documentInfo.name;
   find('#sidebar-file').textContent = documentInfo.name;
   find('#dirty-dot').hidden = !dirty();
+  if (dirty()) lastExternalSyncLabel = '';
   const recoveryLabels = { pending: '正在保护输入...', writing: '正在写入恢复日志...', protected: '恢复副本已落盘', error: '恢复保护失败' };
-  find('#save-state').textContent = saving ? '正在保存...' : dirty() ? '未保存' + (desktop ? ' · ' + (recoveryLabels[recoveryState] || '等待恢复保护') : '') : documentInfo.path ? '已保存到本地' : '本地草稿';
+  find('#save-state').textContent = saving ? '正在保存...' : dirty() ? '未保存' + (desktop ? ' · ' + (recoveryLabels[recoveryState] || '等待恢复保护') : '') : documentInfo.path ? (lastExternalSyncLabel || '已保存到本地') : '本地草稿';
   find('#save-state').dataset.recovery = recoveryState;
   find('#selection-count').textContent = selection.to > selection.from ? '选中 ' + (selection.to - selection.from) : '';
   const line = sourceEditor.view.state.doc.lineAt(Math.min(selection.from, sourceEditor.view.state.doc.length));
@@ -2722,6 +2762,7 @@ function applySettings(persist = true) {
   find('.sidebar').dataset.outlineWrap = String(outlineWrap);
   applySidebarWidth();
   document.body.classList.toggle('focus-mode', settings.focus);
+  document.body.classList.toggle('focus-spotlight', Boolean(settings.focus && settings.focusSpotlight));
   find('.source-pane').hidden = !settings.source;
   find('.rich-pane').hidden = !settings.rich;
   find('#splitter').hidden = !(settings.source && settings.rich);
@@ -2785,6 +2826,7 @@ function applySettings(persist = true) {
   find('#detach-file-button').hidden = !multipleWindows;
   if (find('#source-line-numbers-input')) find('#source-line-numbers-input').checked = settings.sourceLineNumbers !== false;
   if (find('#source-spellcheck-input')) find('#source-spellcheck-input').checked = settings.sourceSpellcheck === true;
+  if (find('#focus-spotlight-input')) find('#focus-spotlight-input').checked = settings.focusSpotlight === true;
   find('#compress-input').checked = settings.compress;
   find('#embed-images-input').checked = settings.embedImages === true;
   settings.imageFolderMode = ['inklet', 'assets', 'doc-assets'].includes(settings.imageFolderMode) ? settings.imageFolderMode : 'inklet';
@@ -3015,27 +3057,43 @@ async function adoptExternal(data) {
   if (data.path !== documentInfo.path) return;
   const previous = documentSession.source;
   const previousSelection = { ...selection };
-  const pane = settings.rich ? 'rich' : 'source';
-  const anchor = (settings.rich || settings.source) && previous.length ? scrollSync.capture(pane) : null;
-  const change = minimalChange(previous, data.text);
+  const prevSourceScroll = sourceEditor.view.scrollDOM.scrollTop;
+  const prevRichScroll = find('#rich-editor').scrollTop;
+  const change = minimalChange(previous, data.text || '');
   const map = position => position <= change.from ? position : position >= change.to ? position + change.insert.length - (change.to - change.from) : change.from;
   const marks = serializeHighlights(previous, documentSession.highlights);
-  const restored = restoreHighlights(data.text, marks);
-  await loadDocument(data);
-  if (!data.annotations) { documentSession.highlights = restored.highlights; documentSession.unresolved = restored.unresolved; }
+  const restored = restoreHighlights(data.text || '', data.annotations?.marks || marks, !!data.hash && data.annotations?.textHash === data.hash);
+
+  // Zero-jank in-place hot reload without scrollTop reset
+  externalSnapshot = null;
+  find('#external-change').hidden = true;
+  recoveryWriter?.reset();
+  richEditor.pending = undefined;
+  documentSession.source = data.text || '';
+  documentSession.revision++;
+  savedRevision = documentSession.revision;
+  documentSession.highlights = restored.highlights;
+  documentSession.unresolved = restored.unresolved;
+  documentInfo = { ...documentInfo, name: data.name || documentInfo.name, path: data.path, hash: data.hash || documentInfo.hash };
   selection = { from: map(previousSelection.from), to: map(previousSelection.to) };
-  sourceEditor.reveal(selection.from, selection.to, false);
-  richEditor.refresh();
-  if (anchor) {
-    const mapped = { ...anchor, from: map(anchor.from || 0), ...(anchor.text === undefined ? {} : { text: map(anchor.text) }) };
-    scrollSync.apply('source', mapped); scrollSync.apply('rich', mapped);
+  if (change.from !== change.to || change.insert.length > 0) {
+    sourceEditor.replace(change);
+    richEditor.load(documentSession.source);
   }
+  sourceEditor.refresh();
+  richEditor.refresh();
+  sourceEditor.view.scrollDOM.scrollTop = prevSourceScroll;
+  find('#rich-editor').scrollTop = prevRichScroll;
+  searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
+
   const accepted = await call('acceptExternal', { path: data.path, stamp: data.stamp });
   if (data.path !== documentInfo.path) return;
   if (!accepted) { showExternalChange('磁盘版本确认失败，当前内容已保留，可另存后重试。'); return; }
   readOnlyRecovery = null;
+  const nowStr = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date());
+  lastExternalSyncLabel = `热重载已同步 ${nowStr}`;
   updateStatus(); updateNavigation();
-  toast('已同步磁盘修改');
+  if (!find('#search-panel').hidden && find('#search-input').value) scheduleSearch(true);
 }
 
 async function refreshExternal() {
@@ -3073,12 +3131,45 @@ async function refreshExternal() {
     resumeDocumentSwitch();
   }
 }
+let activeHistoryTab = 'recent';
+let selectedSnapshotId = null;
+let selectedSnapshotContent = null;
+let currentDiagramCode = '';
+
+async function openHistoryModal(initialTab = 'recent') {
+  if (!find('#history-dialog').open) find('#history-dialog').showModal();
+  await switchHistoryTab(initialTab);
+}
+
+async function switchHistoryTab(tabName) {
+  activeHistoryTab = tabName === 'snapshots' ? 'snapshots' : 'recent';
+  for (const tabBtn of document.querySelectorAll('[data-history-tab]')) {
+    const isSelected = tabBtn.dataset.historyTab === activeHistoryTab;
+    tabBtn.classList.toggle('active', isSelected);
+    tabBtn.setAttribute('aria-selected', String(isSelected));
+  }
+  const recentList = find('#history-list');
+  const snapshotPanel = find('#snapshot-panel');
+  if (activeHistoryTab === 'recent') {
+    snapshotPanel.hidden = true;
+    recentList.hidden = false;
+    await loadRecentHistoryList();
+  } else {
+    recentList.hidden = true;
+    snapshotPanel.hidden = false;
+    await loadDocumentSnapshotsList();
+  }
+}
+
 async function showOpenHistory() {
+  await openHistoryModal('recent');
+}
+
+async function loadRecentHistoryList() {
   const list = find('#history-list');
   list.replaceChildren();
   list.textContent = '正在读取...';
   find('#history-count').textContent = '';
-  find('#history-dialog').showModal();
   try {
     const entries = await call('history');
     list.replaceChildren();
@@ -3096,6 +3187,178 @@ async function showOpenHistory() {
     }
     find('#history-count').textContent = entries.length + ' 条记录';
   } catch (error) { list.textContent = '历史记录读取失败。'; showError(error); }
+}
+
+async function loadDocumentSnapshotsList() {
+  const listEl = find('#snapshot-list');
+  const diffView = find('#snapshot-diff-view');
+  const diffStats = find('#snapshot-diff-stats');
+  const restoreBtn = find('#snapshot-restore-btn');
+  const docLabel = find('#snapshot-doc-label');
+  selectedSnapshotId = null;
+  selectedSnapshotContent = null;
+  restoreBtn.hidden = true;
+  diffStats.textContent = '';
+  diffView.replaceChildren();
+  docLabel.textContent = documentInfo.path ? `${documentInfo.name}` : `${documentInfo.name}（未保存草稿，保存后自动记录本地快照）`;
+  listEl.replaceChildren();
+  if (!documentInfo.path) {
+    listEl.innerHTML = '<div class="snapshot-empty">请先将文档保存到本地磁盘，每次打开与保存将自动生成零污染压缩历史快照。</div>';
+    find('#history-count').textContent = '0 个版本快照';
+    return;
+  }
+  listEl.textContent = '正在读取快照...';
+  try {
+    const snapshots = (await call('snapshots', { path: documentInfo.path })) || [];
+    listEl.replaceChildren();
+    find('#history-count').textContent = `${snapshots.length} 个本地快照（最多保留 25 版）`;
+    if (!snapshots.length) {
+      listEl.innerHTML = '<div class="snapshot-empty">当前文档暂无历史快照，点击右上角「立即存点」或按 Ctrl+S 保存即可生成。</div>';
+      return;
+    }
+    const formatter = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+    snapshots.forEach((snap, idx) => {
+      const snapId = snap.Id || snap.id;
+      const snapLabel = snap.Label || snap.label || snap.Reason || '历史快照';
+      const snapTime = snap.SavedAt || snap.savedAt || snap.CreatedAt || '';
+      const snapChars = snap.Characters ?? snap.characters ?? 0;
+      const snapLines = snap.Lines ?? snap.lines ?? 0;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'snapshot-item';
+      btn.dataset.snapshotId = snapId;
+      btn.setAttribute('role', 'option');
+      const title = document.createElement('strong');
+      title.textContent = snapLabel;
+      const meta = document.createElement('span');
+      meta.className = 'snapshot-item-meta';
+      const dt = snapTime ? formatter.format(new Date(snapTime)) : '';
+      meta.textContent = `${dt ? dt + ' · ' : ''}${snapChars.toLocaleString()} 字 · ${snapLines} 行`;
+      btn.append(title, meta);
+      btn.addEventListener('click', () => selectSnapshotItem(snapId));
+      listEl.append(btn);
+      if (idx === 0) selectSnapshotItem(snapId);
+    });
+  } catch (error) {
+    listEl.textContent = '读取快照失败。';
+    showError(error);
+  }
+}
+
+async function selectSnapshotItem(snapshotId) {
+  selectedSnapshotId = snapshotId;
+  for (const item of document.querySelectorAll('#snapshot-list .snapshot-item')) {
+    const active = item.dataset.snapshotId === snapshotId;
+    item.classList.toggle('active', active);
+    item.setAttribute('aria-selected', String(active));
+  }
+  const diffView = find('#snapshot-diff-view');
+  const diffStats = find('#snapshot-diff-stats');
+  const restoreBtn = find('#snapshot-restore-btn');
+  diffView.textContent = '正在比对差异...';
+  try {
+    const res = await call('readSnapshot', { path: documentInfo.path, id: snapshotId });
+    if (selectedSnapshotId !== snapshotId) return;
+    if (!res || typeof res.text !== 'string') {
+      diffView.textContent = '快照内容不存在或已过期。';
+      restoreBtn.hidden = true;
+      return;
+    }
+    selectedSnapshotContent = res.text;
+    const diff = computeLineDiff(res.text, documentSession.source, 2);
+    diffView.replaceChildren();
+    if (diff.identical) {
+      diffStats.textContent = '与当前编辑器内容完全一致';
+      restoreBtn.hidden = true;
+      const same = document.createElement('div');
+      same.className = 'snapshot-empty';
+      same.textContent = '此快照与当前文档无任何行级差异。';
+      diffView.append(same);
+      return;
+    }
+    diffStats.innerHTML = `当前文档较此快照：<span class="diff-stat-add">+${diff.added} 行</span> <span class="diff-stat-del">-${diff.removed} 行</span>`;
+    restoreBtn.hidden = false;
+    for (const row of diff.rows) {
+      const lineEl = document.createElement('div');
+      if (row.type === 'skip') {
+        lineEl.className = 'snapshot-diff-skip';
+        lineEl.textContent = `⋯ 省略 ${row.skipped} 行未变动内容 ⋯`;
+      } else {
+        lineEl.className = `snapshot-diff-line diff-${row.type}`;
+        const sign = row.type === 'add' ? '+' : row.type === 'remove' ? '-' : ' ';
+        const num = row.lineNew ?? row.lineOld ?? '';
+        const gutter = document.createElement('span');
+        gutter.className = 'snapshot-diff-gutter';
+        gutter.textContent = `${num} ${sign}`;
+        const code = document.createElement('span');
+        code.className = 'snapshot-diff-code';
+        code.textContent = row.text || ' ';
+        lineEl.append(gutter, code);
+      }
+      diffView.append(lineEl);
+    }
+  } catch (error) {
+    diffView.textContent = '无法读取该快照。';
+    showError(error);
+  }
+}
+
+async function handleRecordManualSnapshot() {
+  if (!documentInfo.path) {
+    toast('请先保存文档到本地后再创建快照点', true);
+    return;
+  }
+  richEditor.flush();
+  await call('recordSnapshot', { path: documentInfo.path, text: documentSession.source, label: '手动存点' });
+  toast('已创建当前文档快照点');
+  await loadDocumentSnapshotsList();
+}
+
+function handleRestoreSelectedSnapshot() {
+  if (typeof selectedSnapshotContent !== 'string') return;
+  richEditor.flush();
+  const diff = minimalChange(documentSession.source, selectedSnapshotContent);
+  if (diff.from === diff.to && diff.insert.length === 0) {
+    toast('当前内容已与该快照一致');
+    return;
+  }
+  changeDocument(diff, 'command');
+  find('#history-dialog').close();
+  toast('已恢复至所选历史版本（可按 Ctrl+Z 撤销）');
+}
+
+function runFormatDocumentTypography() {
+  richEditor.flush();
+  const result = formatMarkdownTypography(documentSession.source);
+  if (!result.changed) {
+    toast('当前文档排版已符合中英混排与空白规范');
+    return;
+  }
+  const diff = minimalChange(documentSession.source, result.text);
+  changeDocument(diff, 'command');
+  toast(`已完成中英混排规范美化（优化 ${result.lineChanges} 行，可按 Ctrl+Z 撤销）`);
+}
+
+async function copyRenderedGraphicAsPng(kind, sourceValue) {
+  try {
+    const { renderGraphicPng } = await import('./export-document.js');
+    const png = await renderGraphicPng(kind, sourceValue);
+    window.__lastCopiedGraphicPng = { kind, width: png.width, height: png.height, dataLen: png.data?.length || 0 };
+    const bytes = Uint8Array.from(atob(png.data), ch => ch.charCodeAt(0));
+    const blob = new Blob([bytes], { type: 'image/png' });
+    if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast(kind === 'mermaid' ? '已复制 2x 高清图表 PNG 到剪贴板' : '已复制高清公式图片到剪贴板');
+    } else {
+      const a = document.createElement('a');
+      a.href = png.dataUrl;
+      a.download = `${kind === 'mermaid' ? 'diagram' : 'formula'}-hd.png`;
+      a.click();
+      toast('已下载高清 PNG 图片');
+    }
+  } catch (error) {
+    showError(error);
+  }
 }
 async function reopenHistory(id) {
   if (openingHistory) return;
@@ -3149,9 +3412,11 @@ function resizeDiagramPreview() {
 
 async function openDiagramPreview(code, edit) {
   const request = ++diagramRequest;
+  currentDiagramCode = code || '';
   diagramZoom = .8; diagramEdit = edit; diagramSize = null;
   find('#diagram-title').textContent = '图表';
   find('[data-action="diagram-source"]').hidden = !edit;
+  if (find('[data-action="diagram-copy-png"]')) find('[data-action="diagram-copy-png"]').hidden = false;
   find('#diagram-stage').textContent = '正在准备图表...';
   if (!find('#diagram-dialog').open) find('#diagram-dialog').showModal();
   resizeDiagramPreview();
@@ -3180,10 +3445,12 @@ async function openImageSource(path, alt) {
 }
 async function openImagePreview(path, alt) {
   const request = ++diagramRequest;
+  currentDiagramCode = '';
   diagramZoom = .8; diagramSize = null;
   const svg = /\.svg(?:[?#]|$)|^data:image\/svg\+xml/i.test(path);
   diagramEdit = svg ? () => openImageSource(path, alt).catch(showError) : null;
   find('[data-action="diagram-source"]').hidden = !diagramEdit;
+  if (find('[data-action="diagram-copy-png"]')) find('[data-action="diagram-copy-png"]').hidden = true;
   find('#diagram-title').textContent = alt || '图片';
   find('#diagram-stage').textContent = '正在准备图片...';
   if (!find('#diagram-dialog').open) find('#diagram-dialog').showModal();
@@ -3492,10 +3759,27 @@ function pasteImages(event) {
     return true;
   }
   const from = Math.min(selection.from, selection.to);
+  const to = Math.max(selection.from, selection.to);
   if (isPositionInsideCodeFence(documentSession.source, from)) return false;
   if (activePane === 'rich') {
     const $from = richEditor.view?.state?.selection?.$from;
     if ($from?.parent?.type?.name === 'code_block') return false;
+  }
+  const trimmedUrl = plain.trim();
+  if (to > from && /^https?:\/\/[^\s<>"')]+$/i.test(trimmedUrl)) {
+    const selectedRaw = documentSession.source.slice(from, to);
+    if (
+      selectedRaw.trim() &&
+      !selectedRaw.includes('\n') &&
+      !selectedRaw.includes('[') &&
+      !selectedRaw.includes(']') &&
+      !/^https?:\/\//i.test(selectedRaw.trim())
+    ) {
+      event.preventDefault();
+      changeDocument({ from, to, insert: `[${selectedRaw}](${trimmedUrl})` }, 'command');
+      toast('已将选中文字包装为超链接');
+      return true;
+    }
   }
   const rawHtml = clipboard.getData('text/html') || '';
   const sanitizedHtml = rawHtml
@@ -4018,6 +4302,10 @@ async function action(name) {
   if (name === 'scan-orphan-assets') { await handleScanOrphanAssets(); return; }
   if (name === 'asset-cleanup-close') { pendingOrphanScan = null; find('#asset-cleanup-dialog')?.close(); return; }
   if (name === 'asset-cleanup-confirm') { await handleConfirmDeleteOrphans(); return; }
+  if (name === 'format-typography') { runFormatDocumentTypography(); return; }
+  if (name === 'snapshot-record') { await handleRecordManualSnapshot(); return; }
+  if (name === 'snapshot-restore') { handleRestoreSelectedSnapshot(); return; }
+  if (name === 'diagram-copy-png') { if (currentDiagramCode) await copyRenderedGraphicAsPng('mermaid', currentDiagramCode); return; }
   if (name === 'diagram-close') { find('#diagram-dialog').close(); return; }
   if (name === 'diagram-source') { const edit = diagramEdit; find('#diagram-dialog').close(); edit?.(); return; }
   if (['diagram-zoom-in', 'diagram-zoom-out', 'diagram-fit'].includes(name)) {
@@ -4497,6 +4785,12 @@ document.addEventListener('click', event => {
   if (color) paint(color.dataset.color);
   const theme = event.target.closest('[data-theme]');
   if (theme) { settings[theme.dataset.themeSide] = theme.dataset.theme; applySettings(); }
+  const historyTabBtn = event.target.closest('[data-history-tab]');
+  if (historyTabBtn) {
+    event.preventDefault();
+    switchHistoryTab(historyTabBtn.dataset.historyTab).catch(showError);
+    return;
+  }
   const tab = event.target.closest('[data-tab]');
   if (tab) {
     setNavigationTab(tab.dataset.tab);
@@ -4639,7 +4933,7 @@ find('#export-form').addEventListener('submit', async event => {
           format,
           name,
           title: cleanTitle,
-          html: snapshot.html,
+          html: format === 'html' ? (snapshot.interactiveHtml || snapshot.html) : snapshot.html,
           pageSize: pageOptions.pageSize,
           orientation: pageOptions.orientation,
           margins: pageOptions.margins,
@@ -4714,6 +5008,7 @@ find('#workspace').addEventListener('wheel', event => {
 }, { passive: false, capture: true });
 find('#source-line-numbers-input')?.addEventListener('change', event => { settings.sourceLineNumbers = event.target.checked; applySettings(); });
 find('#source-spellcheck-input')?.addEventListener('change', event => { settings.sourceSpellcheck = event.target.checked; applySettings(); });
+find('#focus-spotlight-input')?.addEventListener('change', event => { settings.focusSpotlight = event.target.checked; applySettings(); });
 find('#compress-input').addEventListener('change', event => { settings.compress = event.target.checked; applySettings(); });
 find('#image-folder-input')?.addEventListener('change', event => { settings.imageFolderMode = event.target.value; applySettings(); });
 find('#embed-images-input').addEventListener('change', event => {
@@ -4982,6 +5277,11 @@ window.addEventListener('inklet:openRequest', event => {
     const opened = await call('openRequested', { id: event.detail.id });
     if (opened) { if (workspaceEnabled) await addOpenedDocuments(opened); else await loadDocument(opened); }
   }).catch(showError);
+});
+window.addEventListener('inklet:folderTreeChanged', () => {
+  if (mountedFolderState.rootPath) {
+    refreshAllExpandedFolderDirectories().catch(() => {});
+  }
 });
 window.addEventListener('inklet:externalChange', event => {
   if (event.detail?.documentId && event.detail.documentId !== recoveryDocumentId) {

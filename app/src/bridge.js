@@ -10,6 +10,31 @@ let sessionDatabase;
 export const desktop = !!window.chrome?.webview;
 
 let mockMountedFolder = null;
+const browserSnapshots = new Map();
+
+async function recordBrowserSnapshot(filePath, text, label = '本地保存') {
+  if (!filePath || text == null) return null;
+  const normKey = normalizeMockSlash(filePath).toLowerCase();
+  const normalizedText = String(text).replace(/\r\n/g, '\n');
+  const hash = await digest(normalizedText);
+  const list = browserSnapshots.get(normKey) || [];
+  if (list.length > 0 && list[0].hash === hash) return { ...list[0], text: undefined };
+  const lines = normalizedText ? normalizedText.split('\n').length : 1;
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`,
+    savedAt: new Date().toISOString(),
+    hash,
+    characters: normalizedText.length,
+    lines,
+    label,
+    text: normalizedText,
+  };
+  list.unshift(entry);
+  if (list.length > 25) list.length = 25;
+  browserSnapshots.set(normKey, list);
+  const { text: _omit, ...summary } = entry;
+  return summary;
+}
 
 function normalizeMockSlash(p) {
   return String(p || '').replaceAll('\\', '/').replace(/\/+/g, '/').replace(/\/$/, '');
@@ -153,6 +178,25 @@ async function browserCall(command, args) {
     return true;
   }
   if (command === 'history') return [];
+  if (command === 'snapshots') {
+    const snapPath = args.path || owner?.path;
+    if (!snapPath) return [];
+    const normKey = normalizeMockSlash(snapPath).toLowerCase();
+    return (browserSnapshots.get(normKey) || []).map(({ text: _omit, ...summary }) => summary);
+  }
+  if (command === 'readSnapshot') {
+    const snapPath = args.path || owner?.path;
+    if (!snapPath) throw new Error('当前文档尚未保存，暂无本地历史快照。');
+    const normKey = normalizeMockSlash(snapPath).toLowerCase();
+    const found = (browserSnapshots.get(normKey) || []).find(item => item.id === args.id);
+    if (!found) throw new Error('该历史版本快照已过期或不存在。');
+    return { ...found };
+  }
+  if (command === 'recordSnapshot') {
+    const snapPath = args.path || owner?.path;
+    if (!snapPath) throw new Error('请先将文档保存到本地，即可开启版本时光机。');
+    return recordBrowserSnapshot(snapPath, args.text || '', args.label || '手动存点');
+  }
   if (command === 'open') {
     const handles = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md', '.markdown', '.txt'] } }] });
     const documents = [];
@@ -175,6 +219,9 @@ async function browserCall(command, args) {
       const normPath = normalizeMockSlash(owner.path);
       const rawKey = Object.keys(vault?.files || {}).find(k => normalizeMockSlash(k) === normPath);
       const text = String((rawKey ? vault.files[rawKey] : '') || '').replace(/\r\n/g, '\n');
+      if (!(browserSnapshots.get(normPath.toLowerCase())?.length)) {
+        await recordBrowserSnapshot(owner.path, text, '打开时基线');
+      }
       return { id: owner.id, name: owner.name, path: owner.path, text, hash: await digest(text), annotations: null };
     }
     if (!owner.handle) return { id: owner.id, name: owner.name, path: null, text: '' };
@@ -182,6 +229,9 @@ async function browserCall(command, args) {
     const text = (await file.text()).replace(/\r\n/g, '\n');
     owner.stamp = { modified: file.lastModified, size: file.size };
     const cached = JSON.parse(localStorage.getItem('inklet.marks.' + owner.id) || 'null');
+    if (owner.path && !(browserSnapshots.get(normalizeMockSlash(owner.path).toLowerCase())?.length)) {
+      await recordBrowserSnapshot(owner.path, text, '打开时基线');
+    }
     return { id: owner.id, name: file.name, path: owner.path, text, hash: await digest(text), annotations: cached };
   }
   if (command === 'new') {
@@ -195,6 +245,7 @@ async function browserCall(command, args) {
       const vault = getMockVault();
       const normPath = normalizeMockSlash(owner.path);
       if (vault?.files) vault.files[normPath] = args.text;
+      await recordBrowserSnapshot(owner.path, args.text, '保存版本');
       const hash = await digest(args.text);
       return { documentId, path: owner.path, name: owner.name, hash };
     }
@@ -210,6 +261,7 @@ async function browserCall(command, args) {
     const file = await handle.getFile();
     owner.handle = handle; owner.name = handle.name; owner.path = 'browser:' + owner.id + '/' + handle.name;
     owner.stamp = { modified: file.lastModified, size: file.size };
+    await recordBrowserSnapshot(owner.path, args.text, '保存版本');
     return { documentId, path: owner.path, name: owner.name, hash };
   }
   if (command === 'importImage') {

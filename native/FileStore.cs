@@ -137,6 +137,11 @@ namespace Inklet {
             try { History.Record(snapshot.Path); }
             catch (IOException) { historyWarning = "文件已打开，但历史记录保存失败。"; }
             catch (UnauthorizedAccessException) { historyWarning = "文件已打开，但历史记录没有写入权限。"; }
+            try {
+                if (SnapshotHistory.List(History.DirectoryPath, snapshot.Path).Count == 0) {
+                    SnapshotHistory.Record(History.DirectoryPath, snapshot.Path, snapshot.Text, "打开时基线");
+                }
+            } catch { }
             return new Dictionary<string, object> {
                 { "name", Path.GetFileName(snapshot.Path) },
                 { "path", snapshot.Path },
@@ -273,6 +278,7 @@ namespace Inklet {
             string hash = (!HasBom && LineEnding != "\r\n") ? CurrentStamp : TextHash(text);
             annotations["textHash"] = hash;
             AtomicWrite(path + ".inklet.json", Utf8.GetBytes(Json.Serialize(annotations)), true);
+            try { SnapshotHistory.Record(History.DirectoryPath, path, text, "保存版本"); } catch { }
             ClearRecovery();
             return new Dictionary<string, object> {
                 { "name", Path.GetFileName(path) },

@@ -19,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.25.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.25.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.26.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.26.0")]
 
 namespace Inklet {
     public sealed class InkletApplication : ApplicationContext {
@@ -300,8 +300,10 @@ namespace Inklet {
         private bool allowClose;
         private bool working;
         private readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
+        private FileSystemWatcher folderWatcher;
         private readonly HashSet<string> externalChanges = new HashSet<string>();
-        private readonly System.Windows.Forms.Timer externalTimer = new System.Windows.Forms.Timer { Interval = 450 };
+        private readonly System.Windows.Forms.Timer externalTimer = new System.Windows.Forms.Timer { Interval = 260 };
+        private readonly System.Windows.Forms.Timer folderWatchTimer = new System.Windows.Forms.Timer { Interval = 320 };
         private int watchGeneration;
         private string mountedFolderPath;
         private readonly SemaphoreSlim messages;
@@ -362,6 +364,13 @@ namespace Inklet {
                     }
                 }
                 externalChanges.Clear();
+            };
+            folderWatchTimer.Tick += (sender, args) => {
+                folderWatchTimer.Stop();
+                if (working) { folderWatchTimer.Start(); return; }
+                if (frontendReady && !pageFailed && !String.IsNullOrEmpty(mountedFolderPath) && Directory.Exists(mountedFolderPath)) {
+                    Notify("folderTreeChanged", new { rootPath = mountedFolderPath });
+                }
             };
             Activated += (sender, args) => {
                 application.Activated(this);
@@ -741,6 +750,33 @@ namespace Inklet {
             }
             if (command == "dismissOpen") { openRequests.Remove(StringValue(args, "id")); return true; }
             if (command == "history") return store.History.Read();
+            if (command == "snapshots") {
+                string snapPath = StringValue(args, "path");
+                if (String.IsNullOrWhiteSpace(snapPath) && !String.IsNullOrEmpty(documentId)) {
+                    try { snapPath = workspace.Get(documentId).Path; } catch { }
+                }
+                if (String.IsNullOrWhiteSpace(snapPath)) return new object[0];
+                return await Task.Run(() => SnapshotHistory.List(store.DataDirectory, snapPath));
+            }
+            if (command == "readSnapshot") {
+                string snapPath = StringValue(args, "path");
+                if (String.IsNullOrWhiteSpace(snapPath) && !String.IsNullOrEmpty(documentId)) {
+                    try { snapPath = workspace.Get(documentId).Path; } catch { }
+                }
+                if (String.IsNullOrWhiteSpace(snapPath)) throw new IOException("当前文档尚未保存，暂无本地历史快照。");
+                string snapId = StringValue(args, "id");
+                return await Task.Run(() => SnapshotHistory.ReadContent(store.DataDirectory, snapPath, snapId));
+            }
+            if (command == "recordSnapshot") {
+                string snapPath = StringValue(args, "path");
+                if (String.IsNullOrWhiteSpace(snapPath) && !String.IsNullOrEmpty(documentId)) {
+                    try { snapPath = workspace.Get(documentId).Path; } catch { }
+                }
+                if (String.IsNullOrWhiteSpace(snapPath)) throw new IOException("请先将文档保存到本地，即可开启版本时光机。");
+                string snapText = StringValue(args, "text", "");
+                string snapLabel = StringValue(args, "label", "手动存点");
+                return await Task.Run(() => SnapshotHistory.Record(store.DataDirectory, snapPath, snapText, snapLabel));
+            }
             if (command == "openHistory") {
                 try {
                     string path = store.History.Resolve(StringValue(args, "id"));
@@ -805,6 +841,7 @@ namespace Inklet {
                     try { initialFolderPayload = await Task.Run(() => FolderExplorer.ListDirectory(mountedFolderPath)); }
                     catch { mountedFolderPath = null; }
                 }
+                Watch();
                 return new { settings = settings, document = document, documents = workspace.List(), mountedFolder = initialFolderPayload, session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl };
             }
             if (command == "settings") {
@@ -886,6 +923,7 @@ namespace Inklet {
                 var nextSettings = application.Settings() as Dictionary<string, object> ?? new Dictionary<string, object>();
                 nextSettings["lastOpenedFolder"] = normalized;
                 application.SaveSettings(nextSettings, this);
+                Watch();
                 return listing;
             }
             if (command == "closeFolder") {
@@ -893,6 +931,7 @@ namespace Inklet {
                 var nextSettings = application.Settings() as Dictionary<string, object> ?? new Dictionary<string, object>();
                 nextSettings["lastOpenedFolder"] = null;
                 application.SaveSettings(nextSettings, this);
+                Watch();
                 return true;
             }
             if (command == "listDirectory") {
@@ -1102,11 +1141,27 @@ namespace Inklet {
             } catch (InvalidOperationException) { }
         }
 
+        private void QueueFolderTreeChange(int generation) {
+            if (IsDisposed || !IsHandleCreated) return;
+            try {
+                BeginInvoke(new Action(() => {
+                    if (IsDisposed || generation != watchGeneration) return;
+                    folderWatchTimer.Stop();
+                    folderWatchTimer.Start();
+                }));
+            } catch (InvalidOperationException) { }
+        }
+
         private void Watch() {
             int generation = ++watchGeneration;
             externalTimer.Stop();
+            folderWatchTimer.Stop();
             foreach (var watcher in watchers) watcher.Dispose();
             watchers.Clear();
+            if (folderWatcher != null) {
+                try { folderWatcher.Dispose(); } catch { }
+                folderWatcher = null;
+            }
             foreach (var group in workspace.Documents.Where(item => item.Path != null).GroupBy(item => Path.GetDirectoryName(item.Path), StringComparer.OrdinalIgnoreCase)) {
                 if (!Directory.Exists(group.Key)) continue;
                 var entries = group.ToArray();
@@ -1121,6 +1176,25 @@ namespace Inklet {
                 watcher.Error += (sender, args) => { foreach (var item in entries) QueueExternalChange(generation, item.Id); };
                 watcher.EnableRaisingEvents = true;
                 watchers.Add(watcher);
+            }
+            if (!String.IsNullOrEmpty(mountedFolderPath) && Directory.Exists(mountedFolderPath)) {
+                try {
+                    folderWatcher = new FileSystemWatcher(mountedFolderPath) {
+                        IncludeSubdirectories = true,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
+                    };
+                    FileSystemEventHandler folderHandler = (sender, args) => {
+                        string name = args.Name ?? "";
+                        if (name.EndsWith(".inklet.json", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+                        QueueFolderTreeChange(generation);
+                    };
+                    folderWatcher.Created += folderHandler;
+                    folderWatcher.Deleted += folderHandler;
+                    folderWatcher.Renamed += (sender, args) => QueueFolderTreeChange(generation);
+                    folderWatcher.EnableRaisingEvents = true;
+                } catch {
+                    if (folderWatcher != null) { try { folderWatcher.Dispose(); } catch { } folderWatcher = null; }
+                }
             }
         }
         private void OnClosing(object sender, FormClosingEventArgs args) {
@@ -1137,7 +1211,9 @@ namespace Inklet {
                 if (registeredWindow != IntPtr.Zero) ShellIntegration.RemoveProp(registeredWindow, windowIdentity);
                 if (registeredWindow != IntPtr.Zero) ShellIntegration.RemoveProp(registeredWindow, "InkletWindow-" + WindowId);
                 foreach (var watcher in watchers) watcher.Dispose();
+                if (folderWatcher != null) { try { folderWatcher.Dispose(); } catch { } folderWatcher = null; }
                 externalTimer.Dispose();
+                folderWatchTimer.Dispose();
                 browser.Dispose();
                 if (resources != null) resources.Dispose();
             }

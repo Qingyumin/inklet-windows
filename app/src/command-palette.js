@@ -40,7 +40,8 @@ export function fuzzyMatchScore(query, candidateText) {
 export function rankCommandPaletteItems(items, rawQuery = '', recentIds = []) {
   const trimmed = String(rawQuery || '').trim();
   const headingOnly = trimmed.startsWith('#');
-  const query = headingOnly ? trimmed.slice(1).trim() : trimmed;
+  const markOnly = trimmed.startsWith('@');
+  const query = (headingOnly || markOnly) ? trimmed.slice(1).trim() : trimmed;
   const recentOrder = new Map();
   if (Array.isArray(recentIds)) {
     recentIds.forEach((id, idx) => {
@@ -53,13 +54,15 @@ export function rankCommandPaletteItems(items, rawQuery = '', recentIds = []) {
     const item = items[index];
     if (!item) continue;
     if (headingOnly && item.category !== '大纲跳转') continue;
-    if (!headingOnly && !query && item.category === '大纲跳转') continue;
+    if (markOnly && item.category !== '标记跳转' && item.category !== '大纲跳转') continue;
+    if (!headingOnly && !markOnly && !query && (item.category === '大纲跳转' || item.category === '标记跳转')) continue;
 
     if (!query) {
       const recencyIdx = recentOrder.has(item.id) ? recentOrder.get(item.id) : -1;
       const recencyBoost = recencyIdx >= 0 ? 500 - recencyIdx * 20 : 0;
-      const headingPenalty = !headingOnly && item.category === '大纲跳转' ? -40 : 0;
-      scored.push({ item, score: 100 + recencyBoost + headingPenalty, index });
+      const markBoost = markOnly && item.category === '标记跳转' ? 120 : 0;
+      const headingPenalty = !headingOnly && !markOnly && (item.category === '大纲跳转' || item.category === '标记跳转') ? -40 : 0;
+      scored.push({ item, score: 100 + recencyBoost + markBoost + headingPenalty, index });
       continue;
     }
 
@@ -75,7 +78,8 @@ export function rankCommandPaletteItems(items, rawQuery = '', recentIds = []) {
     );
     if (best < 0) continue;
     const recencyBonus = recentOrder.has(item.id) ? Math.max(8, 36 - recentOrder.get(item.id) * 4) : 0;
-    scored.push({ item, score: best + recencyBonus, index });
+    const prefixBonus = markOnly && item.category === '标记跳转' ? 120 : 0;
+    scored.push({ item, score: best + recencyBonus + prefixBonus, index });
   }
 
   scored.sort((a, b) => (b.score - a.score) || (a.index - b.index));

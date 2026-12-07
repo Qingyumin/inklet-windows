@@ -12,7 +12,7 @@ import { TableViewport } from './table-viewport.js';
 import { renderTableOfContents, headingIntent, resolveHeadingIntent } from './document-toc.js';
 import { sectionReferencePlugin } from './section-references.js';
 import { isImagePlaceholder, readableImagePath } from './image-references.js';
-import { createElement, Code2, Image as ImageIcon } from 'lucide';
+import { createElement, Code2, Copy, Image as ImageIcon } from 'lucide';
 
 const CALLOUT_ICON_PATHS = {
   note: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
@@ -44,13 +44,13 @@ function bindFigureActivation(element, open, edit) {
   let timer;
   const cancel = () => { clearTimeout(timer); timer = null; };
   const click = event => {
-    if (event.button !== 0 || event.target.closest('.diagram-code-button')) return;
+    if (event.button !== 0 || event.target.closest('.diagram-code-button, .diagram-copy-button')) return;
     cancel();
     if (event.detail === 0) { open(); return; }
     if (event.detail === 1) timer = setTimeout(() => { timer = null; if (element.isConnected) open(); }, 500);
   };
   const doubleClick = event => {
-    if (event.target.closest('.diagram-code-button')) return;
+    if (event.target.closest('.diagram-code-button, .diagram-copy-button')) return;
     event.preventDefault(); event.stopPropagation(); cancel(); (edit || open)();
   };
   element.addEventListener('click', click); element.addEventListener('dblclick', doubleClick);
@@ -97,21 +97,40 @@ export class RichEditor {
       const open = () => kind === 'mermaid' && dom.dataset.rendered === 'true' ? options.diagram(current.attrs.code, edit) : edit();
       let controlsObserver; let disposeActivation;
       if (kind === 'mermaid') {
+        const copyButton = document.createElement('button');
+        copyButton.type = 'button'; copyButton.className = 'diagram-copy-button icon-button';
+        copyButton.title = '复制 2x 高清 PNG 图表'; copyButton.setAttribute('aria-label', '复制 2x 高清 PNG 图表');
+        copyButton.append(createElement(Copy, { width: 14, height: 14, 'stroke-width': 1.7 }));
+        copyButton.addEventListener('click', event => { event.stopPropagation(); options.copyGraphic?.('mermaid', current.attrs.code, dom); });
         const codeButton = document.createElement('button');
         codeButton.type = 'button'; codeButton.className = 'diagram-code-button icon-button';
         codeButton.title = '编辑图表源码'; codeButton.setAttribute('aria-label', '编辑图表源码');
         codeButton.append(createElement(Code2, { width: 15, height: 15, 'stroke-width': 1.7 }));
         codeButton.addEventListener('click', event => { event.stopPropagation(); edit(); });
-        const attachControls = () => { if (codeButton.parentNode !== dom) dom.append(codeButton); };
+        const attachControls = () => {
+          if (copyButton.parentNode !== dom) dom.append(copyButton);
+          if (codeButton.parentNode !== dom) dom.append(codeButton);
+        };
         controlsObserver = new MutationObserver(attachControls);
         controlsObserver.observe(dom, { childList: true });
         attachControls();
         if (options.diagramActivation === 'host') {
-          const activate = event => { if (!codeButton.contains(event.target)) open(); };
+          const activate = event => { if (!codeButton.contains(event.target) && !copyButton.contains(event.target)) open(); };
           dom.addEventListener('click', activate);
           disposeActivation = () => dom.removeEventListener('click', activate);
         } else disposeActivation = bindFigureActivation(dom, open, edit);
-      } else dom.addEventListener('dblclick', edit);
+      } else {
+        const mathCopyButton = document.createElement('button');
+        mathCopyButton.type = 'button'; mathCopyButton.className = 'math-copy-button icon-button';
+        mathCopyButton.title = '复制高清公式图片'; mathCopyButton.setAttribute('aria-label', '复制高清公式图片');
+        mathCopyButton.append(createElement(Copy, { width: 14, height: 14, 'stroke-width': 1.7 }));
+        mathCopyButton.addEventListener('click', event => { event.stopPropagation(); options.copyGraphic?.('math_block', current.attrs.tex, dom); });
+        const attachMathControls = () => { if (mathCopyButton.parentNode !== dom) dom.append(mathCopyButton); };
+        controlsObserver = new MutationObserver(attachMathControls);
+        controlsObserver.observe(dom, { childList: true });
+        attachMathControls();
+        dom.addEventListener('dblclick', edit);
+      }
       dom.addEventListener('keydown', event => { if (event.target === dom && (event.key === 'Enter' || (kind === 'mermaid' && event.key === ' '))) { event.preventDefault(); open(); } });
       return {
         dom, stopEvent: () => true,
@@ -791,6 +810,80 @@ export class RichEditor {
     };
   }
 
+  activeTableColumnStats() {
+    const ctx = this.findActiveTableContext();
+    if (!ctx || !ctx.columns.length) return null;
+    const colIdx = ctx.columns[0];
+    if (colIdx < 0 || colIdx >= ctx.map.width) return null;
+    const values = [];
+    for (let r = 1; r < ctx.map.height; r++) {
+      const relPos = ctx.map.map[r * ctx.map.width + colIdx];
+      const cell = ctx.tableNode.nodeAt(relPos);
+      const raw = (cell?.textContent || '').trim();
+      if (!raw) continue;
+      const cleaned = raw.replace(/[,，￥$€%\s]/g, '');
+      if (/^[+-]?\d+(\.\d+)?$/.test(cleaned)) {
+        const num = Number(cleaned);
+        if (Number.isFinite(num)) values.push(num);
+      }
+    }
+    if (values.length < 2) return null;
+    const sum = values.reduce((a, b) => a + b, 0);
+    const avg = sum / values.length;
+    const fmt = n => (Math.abs(n - Math.round(n)) < 1e-6 ? Math.round(n).toLocaleString() : Number(n.toFixed(2)).toLocaleString());
+    return { count: values.length, sum, avg, sumText: fmt(sum), avgText: fmt(avg) };
+  }
+
+  sortActiveTableColumn(direction = 'asc') {
+    return (state, dispatch) => {
+      const ctx = this.findActiveTableContext(state);
+      if (!ctx || !ctx.columns.length) return false;
+      const colIdx = ctx.columns[0];
+      const { tableNode, tablePos, map } = ctx;
+      if (colIdx < 0 || colIdx >= map.width || tableNode.childCount <= 2) return false;
+      // Verify no rowspans/colspans break independent row sorting
+      if (map.height !== tableNode.childCount) return false;
+      for (let r = 1; r < tableNode.childCount; r++) {
+        const row = tableNode.child(r);
+        if (row.childCount !== map.width) return false;
+        for (let c = 0; c < row.childCount; c++) {
+          const cell = row.child(c);
+          if ((cell.attrs.rowspan || 1) !== 1 || (cell.attrs.colspan || 1) !== 1) return false;
+        }
+      }
+      const headerRow = tableNode.child(0);
+      const bodyRows = [];
+      for (let r = 1; r < tableNode.childCount; r++) {
+        const rowNode = tableNode.child(r);
+        const rawText = (rowNode.child(colIdx)?.textContent || '').trim();
+        const cleanedNum = rawText.replace(/[,，￥$€%\s]/g, '');
+        const isNum = cleanedNum.length > 0 && /^[+-]?\d+(\.\d+)?$/.test(cleanedNum);
+        bodyRows.push({ rowNode, rawText, num: isNum ? Number(cleanedNum) : NaN, index: r });
+      }
+      const mult = direction === 'desc' ? -1 : 1;
+      const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+      bodyRows.sort((a, b) => {
+        const aEmpty = !a.rawText;
+        const bEmpty = !b.rawText;
+        if (aEmpty !== bEmpty) return aEmpty ? 1 : -1; // Always keep empty rows at bottom
+        if (!Number.isNaN(a.num) && !Number.isNaN(b.num) && a.num !== b.num) {
+          return (a.num - b.num) * mult;
+        }
+        const cmp = collator.compare(a.rawText, b.rawText);
+        return cmp !== 0 ? cmp * mult : a.index - b.index;
+      });
+      const changedOrder = bodyRows.some((item, idx) => item.index !== idx + 1);
+      if (!changedOrder) return false;
+      if (!dispatch) return true;
+      const nextTable = tableNode.type.create(tableNode.attrs, [headerRow, ...bodyRows.map(item => item.rowNode)]);
+      const tr = state.tr.replaceWith(tablePos, tablePos + tableNode.nodeSize, nextTable);
+      const safeSelectionPos = Math.min(state.selection.from, tr.doc.content.size);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(safeSelectionPos)));
+      dispatch(tr);
+      return true;
+    };
+  }
+
   exportActiveTable(kind = 'tsv') {
     const ctx = this.findActiveTableContext();
     if (!ctx) return '';
@@ -800,6 +893,18 @@ export class RichEditor {
   }
 
   format(action) {
+    if (action === 'table-sort-asc' || action === 'table-sort-desc') {
+      const dir = action === 'table-sort-desc' ? 'desc' : 'asc';
+      this.view.focus();
+      const done = this.sortActiveTableColumn(dir)(this.view.state, this.view.dispatch);
+      if (done) {
+        const { selection } = this.view.state;
+        const from = sourcePosition(this.parsed, selection.from);
+        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
+        this.options.selection(from, to);
+      }
+      return done;
+    }
     if (action === 'table-align-left' || action === 'table-align-center' || action === 'table-align-right') {
       const align = action.replace('table-align-', '');
       this.view.focus();
