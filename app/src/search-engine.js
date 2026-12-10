@@ -10,10 +10,156 @@ function compileSearchExpression(query, { sensitive = false, regex = false } = {
   return { expression: new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags), error: null };
 }
 
-export function searchText(source, query, { sensitive = false, whole = false, regex = false, limit = 5000 } = {}) {
-  if (!query) return { matches: [], count: 0, error: null };
+export const SEARCH_SCOPES = ['all', 'code', 'table', 'heading'];
+export const SEARCH_SCOPE_LABELS = {
+  all: '全文',
+  code: '仅代码',
+  table: '仅表格',
+  heading: '仅标题',
+};
+
+let lastStructuralScopesCache = { source: null, scopes: null };
+
+export function computeMarkdownStructuralScopes(source) {
+  const src = String(source ?? '');
+  if (lastStructuralScopesCache.source === src && lastStructuralScopesCache.scopes) {
+    return lastStructuralScopesCache.scopes;
+  }
+  const code = [];
+  const table = [];
+  const heading = [];
+
+  let pos = 0;
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceStart = 0;
+  let tableStart = -1;
+  let tableEnd = -1;
+
+  while (pos <= src.length) {
+    const nl = src.indexOf('\n', pos);
+    const lineEnd = nl < 0 ? src.length : nl;
+    const rawLine = src.slice(pos, lineEnd);
+    const clean = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const nextPos = nl < 0 ? src.length + 1 : nl + 1;
+
+    const fm = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(clean);
+    if (fm) {
+      if (tableStart >= 0) {
+        table.push({ from: tableStart, to: tableEnd });
+        tableStart = -1;
+      }
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        fenceStart = pos;
+      } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen) {
+        code.push({ from: fenceStart, to: lineEnd });
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      pos = nextPos;
+      continue;
+    }
+
+    if (inFence) {
+      pos = nextPos;
+      continue;
+    }
+
+    // Inline code spans on non-fenced lines
+    const inlineCodeRe = /(`+)([^`]*?)\1/g;
+    let cm;
+    while ((cm = inlineCodeRe.exec(clean)) !== null) {
+      code.push({ from: pos + cm.index, to: pos + cm.index + cm[0].length });
+    }
+
+    // ATX headings (# .. ######)
+    if (/^[ \t]{0,3}#{1,6}[ \t]+\S/.test(clean)) {
+      if (tableStart >= 0) {
+        table.push({ from: tableStart, to: tableEnd });
+        tableStart = -1;
+      }
+      heading.push({ from: pos, to: lineEnd });
+      pos = nextPos;
+      continue;
+    }
+
+    // Markdown pipe table rows
+    const trimmed = clean.trim();
+    const isTableRow = trimmed.includes('|') && (trimmed.startsWith('|') || trimmed.endsWith('|') || /^[^|`]+\|[^|]+/.test(trimmed));
+    if (isTableRow) {
+      if (tableStart < 0) tableStart = pos;
+      tableEnd = lineEnd;
+    } else if (tableStart >= 0) {
+      table.push({ from: tableStart, to: tableEnd });
+      tableStart = -1;
+    }
+
+    pos = nextPos;
+  }
+
+  if (inFence) {
+    code.push({ from: fenceStart, to: src.length });
+  }
+  if (tableStart >= 0) {
+    table.push({ from: tableStart, to: tableEnd });
+  }
+
+  code.sort((a, b) => a.from - b.from);
+  const scopes = { code, table, heading };
+  lastStructuralScopesCache = { source: src, scopes };
+  return scopes;
+}
+
+function isMatchInsideRanges(from, to, ranges) {
+  if (!ranges || !ranges.length) return false;
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const r = ranges[mid];
+    if (r.to < to) {
+      lo = mid + 1;
+    } else if (r.from > from) {
+      hi = mid - 1;
+    } else {
+      return from >= r.from && to <= r.to;
+    }
+  }
+  return false;
+}
+
+export function filterSearchMatchesByScope(source, matches, scope = 'all') {
+  const norm = String(scope || 'all').toLowerCase();
+  if (!SEARCH_SCOPES.includes(norm) || norm === 'all' || !Array.isArray(matches) || !matches.length) {
+    return Array.isArray(matches) ? matches : [];
+  }
+  const scopes = computeMarkdownStructuralScopes(source);
+  const targetRanges = scopes[norm] || [];
+  if (!targetRanges.length) return [];
+  return matches.filter(m => isMatchInsideRanges(m.from, m.to, targetRanges));
+}
+
+export function nextSearchScope(currentScope = 'all') {
+  const idx = SEARCH_SCOPES.indexOf(String(currentScope || 'all').toLowerCase());
+  return SEARCH_SCOPES[(idx + 1) % SEARCH_SCOPES.length];
+}
+
+export function searchText(source, query, { sensitive = false, whole = false, regex = false, scope = 'all', limit = 5000 } = {}) {
+  if (!query) return { matches: [], count: 0, error: null, scope: scope || 'all' };
   const { expression, error } = compileSearchExpression(query, { sensitive, regex });
-  if (error || !expression) return { matches: [], count: 0, error };
+  if (error || !expression) return { matches: [], count: 0, error, scope: scope || 'all' };
+  const normScope = SEARCH_SCOPES.includes(String(scope || 'all').toLowerCase())
+    ? String(scope || 'all').toLowerCase()
+    : 'all';
+  const scopeRanges = normScope !== 'all' ? (computeMarkdownStructuralScopes(source)[normScope] || []) : null;
+  if (scopeRanges && scopeRanges.length === 0) {
+    return { matches: [], count: 0, error: null, scope: normScope };
+  }
   const matches = [];
   let count = 0;
   const isWord = character => !!character && /[\p{L}\p{N}_]/u.test(character);
@@ -31,11 +177,13 @@ export function searchText(source, query, { sensitive = false, whole = false, re
     }
     const to = from + length;
     if (!whole || (!isWord(source[from - 1]) && !isWord(source[to]))) {
-      count++;
-      if (matches.length < limit) matches.push({ from, to });
+      if (!scopeRanges || isMatchInsideRanges(from, to, scopeRanges)) {
+        count++;
+        if (matches.length < limit) matches.push({ from, to });
+      }
     }
   }
-  return { matches, count, error: null };
+  return { matches, count, error: null, scope: normScope };
 }
 
 export function formatReplacement(source, match, replacement, query, { sensitive = false, regex = false } = {}) {
@@ -180,4 +328,72 @@ export function stepSearchCursor(cursor, matchesLength, direction) {
     return (Math.min(cursor.index, matchesLength) - 1 + matchesLength) % matchesLength;
   }
   return (cursor.index + direction + matchesLength) % matchesLength;
+}
+
+export function selectWindowedSearchMatches(matches, {
+  windowFrom = 0,
+  windowTo = Infinity,
+  selectedIndex = -1,
+  currentMatch = null,
+  threshold = 160,
+  maxDecorated = 320,
+} = {}) {
+  if (!Array.isArray(matches) || matches.length === 0) return [];
+  const resolvedCurrent = currentMatch || (selectedIndex >= 0 && selectedIndex < matches.length ? matches[selectedIndex] : null);
+  if (matches.length <= threshold || !Number.isFinite(windowTo) || windowTo <= windowFrom) {
+    const capped = matches.length <= maxDecorated ? matches : matches.slice(0, maxDecorated);
+    const out = capped.map((m, idx) => (idx === selectedIndex || (resolvedCurrent && m.from === resolvedCurrent.from && m.to === resolvedCurrent.to))
+      ? (m.current ? m : { ...m, current: true })
+      : m);
+    if (resolvedCurrent && !out.some(m => m.from === resolvedCurrent.from && m.to === resolvedCurrent.to)) {
+      out.push(resolvedCurrent.current ? resolvedCurrent : { ...resolvedCurrent, current: true });
+    }
+    return out;
+  }
+
+  // Binary search first match where match.to > windowFrom
+  let lo = 0;
+  let hi = matches.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (matches[mid].to <= windowFrom) lo = mid + 1;
+    else hi = mid;
+  }
+  const startIdx = lo;
+
+  // Binary search first match where match.from >= windowTo
+  lo = startIdx;
+  hi = matches.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (matches[mid].from < windowTo) lo = mid + 1;
+    else hi = mid;
+  }
+  let endIdx = lo;
+
+  const hasOffscreenCurrent = Boolean(
+    resolvedCurrent && (
+      selectedIndex < startIdx ||
+      selectedIndex >= endIdx ||
+      resolvedCurrent.to <= windowFrom ||
+      resolvedCurrent.from >= windowTo
+    )
+  );
+  const windowBudget = hasOffscreenCurrent ? Math.max(1, maxDecorated - 1) : maxDecorated;
+  if (endIdx - startIdx > windowBudget) {
+    endIdx = startIdx + windowBudget;
+  }
+
+  const out = [];
+  let includedCurrent = false;
+  for (let i = startIdx; i < endIdx; i++) {
+    const m = matches[i];
+    const isCurrent = i === selectedIndex || Boolean(resolvedCurrent && m.from === resolvedCurrent.from && m.to === resolvedCurrent.to);
+    if (isCurrent) includedCurrent = true;
+    out.push(isCurrent ? (m.current ? m : { ...m, current: true }) : m);
+  }
+  if (resolvedCurrent && !includedCurrent) {
+    out.push(resolvedCurrent.current ? resolvedCurrent : { ...resolvedCurrent, current: true });
+  }
+  return out;
 }

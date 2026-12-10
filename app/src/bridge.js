@@ -389,12 +389,26 @@ async function browserCall(command, args) {
       return await mockExportHook(args);
     }
     if (args.format === 'pdf') throw new Error('PDF 导出请使用 Inklet 桌面版。');
-    const mime = args.format === 'html' ? 'text/html' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    const blob = args.format === 'html' ? new Blob([args.html], { type: mime }) : new Blob([Uint8Array.from(atob(args.data), character => character.charCodeAt(0))], { type: mime });
+    const mime = args.format === 'html' ? 'text/html'
+      : args.format === 'svg' ? 'image/svg+xml'
+      : args.format === 'png' ? 'image/png'
+      : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const blob = args.format === 'html' ? new Blob([args.html], { type: mime })
+      : args.format === 'svg' ? new Blob([args.svg], { type: mime })
+      : new Blob([Uint8Array.from(atob(args.data), character => character.charCodeAt(0))], { type: mime });
     const name = args.name.replace(/\.(md|markdown|txt)$/i, '') + '.' + args.format;
-    const handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: args.format.toUpperCase(), accept: { [mime]: ['.' + args.format] } }] });
-    await writeFile(handle, blob);
-    return { path: handle.name, format: args.format };
+    if (typeof window.showSaveFilePicker === 'function') {
+      const handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: args.format.toUpperCase(), accept: { [mime]: ['.' + args.format] } }] });
+      await writeFile(handle, blob);
+      return { path: handle.name, format: args.format };
+    }
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 5000);
+    return { path: name, format: args.format };
   }
   if (command === 'state' || command === 'draft' || command === 'searchState') return true;
   if (command === 'checkUpdate') {
@@ -559,9 +573,61 @@ async function browserCall(command, args) {
     });
     return { deleted: { path: targetPath }, closedIds };
   }
+  if (command === 'rebindImage') {
+    if (typeof window !== 'undefined' && window.__INKLET_MOCK_REBIND_IMAGE__) {
+      const mockPath = String(window.__INKLET_MOCK_REBIND_IMAGE__).trim();
+      return { path: mockPath, resolvedPath: mockPath };
+    }
+    throw new Error('此操作需要 Inklet 桌面版。');
+  }
   if (command === 'revealInExplorer') {
-    if (typeof window !== 'undefined') window.__INKLET_LAST_REVEAL_PATH__ = args?.path || mockMountedFolder || '';
-    return true;
+    let resolved = args?.path || '';
+    if (!resolved && args?.imageRef) {
+      const activeDoc = activeDocumentId && browserDocuments.get(activeDocumentId);
+      const docDir = activeDoc?.path ? normalizeMockSlash(activeDoc.path).replace(/\/[^/]+$/, '') : (mockMountedFolder || '');
+      const cleanRef = String(args.imageRef).replaceAll('\\', '/').replace(/^\.\//, '');
+      resolved = docDir ? `${docDir}/${cleanRef}` : cleanRef;
+    }
+    if (!resolved) resolved = mockMountedFolder || '';
+    if (typeof window !== 'undefined') window.__INKLET_LAST_REVEAL_PATH__ = resolved;
+    return { revealedPath: resolved, launched: false };
+  }
+  if (command === 'saveSnippet') {
+    const filename = String(args?.filename || 'snippet.txt').trim() || 'snippet.txt';
+    const text = String(args?.text ?? '');
+    if (typeof window !== 'undefined') {
+      window.__INKLET_LAST_SAVED_SNIPPET__ = { filename, text, targetPath: args?.targetPath || null };
+      if (typeof window.__INKLET_MOCK_SAVE_SNIPPET__ === 'function') {
+        return await window.__INKLET_MOCK_SAVE_SNIPPET__({ filename, text, targetPath: args?.targetPath || null });
+      }
+      if (window.__INKLET_MOCK_SAVE_SNIPPET__ === true || args?.targetPath) {
+        return { path: args?.targetPath || filename, name: filename, bytes: new TextEncoder().encode(text).length };
+      }
+    }
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { path: filename, name: filename, bytes: blob.size };
+  }
+  if (command === 'openImageWindow') {
+    if (typeof window !== 'undefined') {
+      window.__INKLET_LAST_OPEN_IMAGE_WINDOW__ = {
+        path: args?.path || '',
+        alt: args?.alt || '',
+        images: Array.isArray(args?.images) ? args.images : [],
+        index: Number.isInteger(args?.index) ? args.index : 0,
+      };
+    }
+    return { opened: false, fallback: true };
+  }
+  if (command === 'cycleImageWindowBackdrop') {
+    return { opened: false, fallback: true, backdropMode: 'theme' };
   }
   if (command === 'external') {
     if (typeof window !== 'undefined') window.__INKLET_LAST_EXTERNAL_URL__ = args?.url || '';
@@ -574,6 +640,11 @@ async function browserCall(command, args) {
 export function call(command, args = {}) {
   args = { documentId: activeDocumentId, ...args };
   if (!desktop) return browserCall(command, args);
+  if (command === 'hello' && typeof window !== 'undefined' && window.__INKLET_BOOT_HELLO__) {
+    const bootPayload = window.__INKLET_BOOT_HELLO__;
+    delete window.__INKLET_BOOT_HELLO__;
+    return Promise.resolve(bootPayload);
+  }
   return new Promise((resolve, reject) => {
     const id = ++sequence;
     pending.set(id, { resolve, reject });
@@ -586,5 +657,18 @@ export function assetUrl(source, documentId = activeDocumentId) {
   if (/^data:image\/(png|jpeg|webp|gif|bmp);base64,/i.test(source)) return source;
   if (/^(https?:|javascript:|data:|\/\/)/i.test(source)) return '';
   if (desktop) return 'https://inklet-files.local/image?' + new URLSearchParams({ document: documentId || '', path: source.replaceAll('\\', '/') });
+  const vault = getMockVault();
+  const owner = documentId ? browserDocuments.get(documentId) : null;
+  if (vault?.binaryAssets && owner?.mockBacked && owner?.path) {
+    const cleanRel = String(source || '').replaceAll('\\', '/').replace(/^\.\//, '');
+    if (!cleanRel.includes('..')) {
+      const docDir = normalizeMockSlash(owner.path).replace(/\/[^/]+$/, '');
+      const fullTarget = cleanRel.includes(':') || cleanRel.startsWith('/') ? normalizeMockSlash(cleanRel) : `${docDir}/${cleanRel}`;
+      const matchKey = Object.keys(vault.binaryAssets).find(k => normalizeMockSlash(k) === fullTarget);
+      const entry = matchKey ? vault.binaryAssets[matchKey] : null;
+      if (typeof entry === 'string') return entry.startsWith('data:') ? entry : `data:image/png;base64,${entry}`;
+      if (entry?.data) return `data:${entry.mime || 'image/png'};base64,${entry.data}`;
+    }
+  }
   return source.startsWith('/samples/') ? source : '';
 }

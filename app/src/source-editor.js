@@ -2,10 +2,12 @@ import { EditorState, Annotation, Compartment, EditorSelection } from '@codemirr
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, Decoration, ViewPlugin } from '@codemirror/view';
 import { defaultKeymap, indentWithTab, moveLineUp, moveLineDown } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { syntaxHighlighting, defaultHighlightStyle, HighlightStyle, bracketMatching, foldGutter, syntaxTree } from '@codemirror/language';
+import { syntaxHighlighting, defaultHighlightStyle, HighlightStyle, bracketMatching, foldGutter, syntaxTree, foldable, foldEffect, unfoldEffect, foldedRanges, codeFolding } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { highlightColors } from '../../core/document.mjs';
+import { highlightColors, highlightStyle } from '../../core/document.mjs';
+export { highlightStyle };
 import { codeSpans, codeStyle, normalizeLanguage, onCodeHighlightingReady } from './code-highlighting.js';
+import { selectWindowedSearchMatches } from './search-engine.js';
 
 const synchronized = Annotation.define();
 const searchRefresh = Annotation.define();
@@ -61,10 +63,6 @@ const darkHighlightStyle = HighlightStyle.define([
   { tag: tags.strong, fontWeight: 'bold' },
   { tag: tags.meta, color: '#ccb8e7' },
 ]);
-export function highlightStyle(mark) {
-  const color = highlightColors[mark.color] || highlightColors.yellow;
-  return `background-color:rgba(${parseInt(color.slice(1, 3), 16)},${parseInt(color.slice(3, 5), 16)},${parseInt(color.slice(5), 16)},${mark.opacity || 0.3});border-radius:2px`;
-}
 
 export class SourceEditor {
   constructor(element, options) {
@@ -93,6 +91,7 @@ export class SourceEditor {
             const language = normalizeLanguage(info ? view.state.sliceDoc(info.from, info.to) : 'plaintext');
             const text = view.state.sliceDoc(content.from, content.to);
             for (const span of codeSpans(text, language)) {
+              if (span.className === 'ansi-escape-seq') continue;
               const from = Math.max(content.from + span.from, visible.from);
               const to = Math.min(content.from + span.to, visible.to);
               if (from < to) ranges.push(Decoration.mark({ class: span.className }).range(from, to));
@@ -118,10 +117,22 @@ export class SourceEditor {
       }
       search(view) {
         const ranges = [];
-        for (const visible of view.visibleRanges) for (const match of options.matches()) {
-          const from = Math.max(match.from, visible.from);
-          const to = Math.min(match.to, visible.to);
-          if (from < to) ranges.push(Decoration.mark({ class: match.current ? 'search-match search-match-current' : 'search-match' }).range(from, to));
+        const allMatches = options.matches();
+        if (!allMatches.length) return this.base;
+        const selectedIdx = options.selectedMatchIndex ? options.selectedMatchIndex() : -1;
+        for (const visible of view.visibleRanges) {
+          const candidates = selectWindowedSearchMatches(allMatches, {
+            windowFrom: visible.from,
+            windowTo: visible.to,
+            selectedIndex: selectedIdx,
+            threshold: 64,
+            maxDecorated: 500,
+          });
+          for (const match of candidates) {
+            const from = Math.max(match.from, visible.from);
+            const to = Math.min(match.to, visible.to);
+            if (from < to) ranges.push(Decoration.mark({ class: match.current ? 'search-match search-match-current' : 'search-match' }).range(from, to));
+          }
         }
         return ranges.length ? this.base.update({ add: ranges, sort: true }) : this.base;
       }
@@ -131,6 +142,7 @@ export class SourceEditor {
       state: EditorState.create({
         doc: options.source,
         extensions: [
+          codeFolding(),
           this.lineNumbersCompartment.of(this.showLineNumbers ? [lineNumbers(), foldGutter()] : []),
           drawSelection(), highlightActiveLine(), bracketMatching(), markdown(),
           this.syntaxTheme.of(syntaxHighlighting(this.dark ? darkHighlightStyle : defaultHighlightStyle)), EditorView.lineWrapping,
@@ -204,6 +216,37 @@ export class SourceEditor {
   moveLines(direction) {
     const cmd = direction < 0 ? moveLineUp : moveLineDown;
     return cmd(this.view);
+  }
+  foldAllBlocks() {
+    const { state } = this.view;
+    const effects = [];
+    const seen = new Set();
+    for (let i = 1; i <= state.doc.lines; i++) {
+      const line = state.doc.line(i);
+      const range = foldable(state, line.from, line.to);
+      if (range && range.from < range.to && !seen.has(range.from)) {
+        seen.add(range.from);
+        effects.push(foldEffect.of({ from: range.from, to: range.to }));
+      }
+    }
+    if (effects.length) this.view.dispatch({ effects });
+    return effects.length;
+  }
+  unfoldAllBlocks() {
+    const { state } = this.view;
+    const folded = foldedRanges(state);
+    const effects = [];
+    folded.between(0, state.doc.length, (from, to) => {
+      effects.push(unfoldEffect.of({ from, to }));
+    });
+    if (effects.length) this.view.dispatch({ effects });
+    return effects.length;
+  }
+  get foldedCount() {
+    let count = 0;
+    const folded = foldedRanges(this.view.state);
+    folded.between(0, this.view.state.doc.length, () => { count++; });
+    return count;
   }
   focus() { this.view.focus(); }
   reveal(from, to = from, scroll = true) {

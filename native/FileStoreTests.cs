@@ -536,6 +536,50 @@ public static class FileStoreTests {
             var readSnapV1 = SnapshotHistory.ReadContent(snapDataRoot, snapTargetDoc, initialSnaps[0].Id);
             Assert(Convert.ToString(readSnapV1["text"]) == "# Version 1\n\nInitial baseline.", "SnapshotHistory decompresses exact historical version text");
 
+            // v0.11.31 P1-3: ResolveImagePath for local relative/subfolder assets used by revealInExplorer(imageRef)
+            string revealVault = Path.Combine(root, "v01131-reveal-vault");
+            Directory.CreateDirectory(Path.Combine(revealVault, "assets"));
+            string revealDocPath = Path.Combine(revealVault, "chapter.md");
+            string revealImgPath = Path.Combine(revealVault, "assets", "diagram.png");
+            File.WriteAllBytes(revealImgPath, pngHeader);
+            File.WriteAllText(revealDocPath, "# Chapter\n\n![图](assets/diagram.png)\n");
+            var revealStore = new FileStore(Path.Combine(root, "v01131-reveal-profile"));
+            revealStore.Open(revealDocPath);
+            Assert(revealStore.ResolveImagePath("assets/diagram.png") == revealImgPath &&
+                   revealStore.ResolveImagePath("./assets/diagram.png") == revealImgPath,
+                   "v0.11.31 ResolveImagePath resolves relative local image paths for revealInExplorer");
+            bool blockedHttpReveal = false;
+            try { revealStore.ResolveImagePath("https://example.com/remote.png"); } catch (IOException) { blockedHttpReveal = true; }
+            Assert(blockedHttpReveal, "v0.11.31 ResolveImagePath rejects remote URLs safely");
+
+            // v0.11.32 P1-2: FormatReboundImageReference computes clean forward-slash relative path without creating sidecar files
+            string rebindImgSameFolder = Path.Combine(revealVault, "fixed name.png");
+            File.WriteAllBytes(rebindImgSameFolder, pngHeader);
+            string relSub = revealStore.FormatReboundImageReference(revealImgPath);
+            string relEscaped = revealStore.FormatReboundImageReference(rebindImgSameFolder);
+            Assert(relSub == "assets/diagram.png", "v0.11.32 FormatReboundImageReference returns clean relative path for subfolder asset");
+            Assert(relEscaped == "fixed%20name.png", "v0.11.32 FormatReboundImageReference encodes spaces cleanly for Markdown compatibility");
+            bool blockedMissingRebind = false;
+            try { revealStore.FormatReboundImageReference(Path.Combine(revealVault, "missing-404.png")); } catch (FileNotFoundException) { blockedMissingRebind = true; }
+            Assert(blockedMissingRebind, "v0.11.32 FormatReboundImageReference rejects missing files cleanly");
+
+            // v0.11.37 .. v0.11.49: AutoUpdater.CurrentAppVersion matches 0.11.49, IsVersionNewer orders 0.11.49 > 0.11.48, ReadImage resolves sibling assets, snippet atomic write leaves CurrentPath untouched, & zero .inklet* sidecars
+            Assert(AutoUpdater.CurrentAppVersion == "0.11.49", "v0.11.49 AutoUpdater.CurrentAppVersion equals 0.11.49");
+            Assert(AutoUpdater.IsVersionNewer("0.11.48", "0.11.49"), "v0.11.49 IsVersionNewer orders 0.11.49 newer than 0.11.48");
+            Assert(!AutoUpdater.IsVersionNewer("0.11.49", "0.11.48"), "v0.11.49 IsVersionNewer rejects downgrade to 0.11.48");
+            Assert(AutoUpdater.IsVersionNewer("0.11.9", "0.11.49"), "v0.11.49 multi-digit minor patch semver comparison orders 0.11.49 > 0.11.9");
+            object readImgPayload = revealStore.ReadImage("assets/diagram.png");
+            object readImgSibling = revealStore.ReadImage("fixed%20name.png");
+            Assert(readImgPayload != null, "v0.11.49 ReadImage resolves local image asset payload for InkletImageWindow");
+            Assert(readImgSibling != null, "v0.11.49 ReadImage resolves URL-encoded sibling image asset for InkletImageWindow prev/next & backdrop switching");
+            string snippetOut = Path.Combine(revealVault, "exported-snippet.py");
+            byte[] snippetBytes = new UTF8Encoding(false).GetBytes("def greet(name: str) -> str:\n    return f'Hello, {name}!'\n");
+            FileStore.AtomicWrite(snippetOut, snippetBytes);
+            Assert(File.Exists(snippetOut) && File.ReadAllText(snippetOut, Encoding.UTF8).Contains("def greet"), "v0.11.37 FileStore.AtomicWrite writes UTF-8 code snippet cleanly");
+            Assert(revealStore.CurrentPath == revealDocPath, "v0.11.37 snippet export does not mutate active FileStore.CurrentPath");
+            string[] sidecarEntries = Directory.GetFileSystemEntries(revealVault, ".inklet*");
+            Assert(sidecarEntries.Length == 0, "v0.11.49 user document directory contains zero .inklet* sidecar clutter");
+
             Console.WriteLine("INKLET_FILE_TESTS_OK " + checks);
             return 0;
         } catch (Exception error) {

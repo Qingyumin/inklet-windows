@@ -6,32 +6,61 @@ import '@fontsource/literata/600.css';
 import 'prosemirror-view/style/prosemirror.css';
 import 'prosemirror-tables/style/tables.css';
 import './inklet.css';
-import { createIcons, FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus } from 'lucide';
+import { createIcons, FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, ChevronLeft, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, Bookmark, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus, Scissors } from 'lucide';
 import { DocumentSession, highlightColors, minimalChange, serializeHighlights, restoreHighlights } from '../../core/document.mjs';
 import { formatMarkdownTypography, computeLineDiff } from '../../core/typography.mjs';
 import { RecoveryWriter } from '../../core/recovery.mjs';
 import { DocumentWorkspace, createDocumentState } from '../../core/workspace.mjs';
 import { shortcutCommands, shortcutFor, shortcutFromEvent, validateShortcuts, commandFromEvent } from '../../core/shortcuts.mjs';
-import { SourceEditor } from './source-editor.js';
+import { LazySourceEditor } from './lazy-source-editor.js';
 import { RichEditor } from './rich-editor.js';
 import { ScrollSynchronizer } from './scroll-sync.js';
 import { ReadingPositionTracker, resolveReadingPosition } from './reading-position.js';
-import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument } from './markdown.js';
+import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight } from './markdown.js';
 import { call, assetUrl, desktop, digest, selectDocument } from './bridge.js';
 import { sample } from './sample.js';
-import { codeLanguages, codeColorDefaults, codeColorLabels, codePalette } from './code-highlighting.js';
+import { codeLanguages, codeColorDefaults, codeColorLabels, codePalette, formatCodeBlockAsCollapsible, formatCodeBlockAsBlockquote, trimCodeHighlightCache } from './code-highlighting.js';
 import { headingIntent } from './document-toc.js';
-import { groupSearchMatches, captureSearchCursor, mapSearchCursor, resolveSearchCursor, stepSearchCursor, formatReplacement, searchWorkspaceDocuments } from './search-engine.js';
+import { groupSearchMatches, captureSearchCursor, mapSearchCursor, resolveSearchCursor, stepSearchCursor, formatReplacement, searchWorkspaceDocuments, SEARCH_SCOPES, SEARCH_SCOPE_LABELS, nextSearchScope } from './search-engine.js';
 import { renderMarkup } from './renderers.js';
 import { interfaceFamilies, interfaceThemes, paperFamilies, paperThemes as themes, paneCodeColors } from './appearance.js';
 import { isImagePlaceholder } from './image-references.js';
 import DOMPurify from 'dompurify';
-import { SpeechController, speechVoices, speechPitches, speechStopModes, renderSpeechVoiceOptions, defaultSpeechVoice, defaultSpeechRate, defaultSpeechPitch, normalizeSpeechVoice, normalizeSpeechRate, normalizeSpeechPitch } from './speech-reader.js';
-import { smartPasteMarkdown, isPositionInsideCodeFence } from './smart-paste.js';
-import { renderRichFragmentHtml, rasterizeShareCardToPng } from './rich-share.js';
+import { speechVoices, speechPitches, speechStopModes, renderSpeechVoiceOptions, defaultSpeechVoice, defaultSpeechRate, defaultSpeechPitch, normalizeSpeechVoice, normalizeSpeechRate, normalizeSpeechPitch } from './speech-options.js';
 import { rankCommandPaletteItems } from './command-palette.js';
 
-const iconSet = { FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus };
+let richShareModulePromise = null;
+function loadRichShare() {
+  if (!richShareModulePromise) richShareModulePromise = import('./rich-share.js');
+  return richShareModulePromise;
+}
+
+let smartPasteModulePromise = null;
+function loadSmartPaste() {
+  if (!smartPasteModulePromise) smartPasteModulePromise = import('./smart-paste.js');
+  return smartPasteModulePromise;
+}
+
+function isPositionInsideCodeFenceFast(source, pos) {
+  if (typeof source !== 'string' || pos <= 0) return false;
+  const prefix = source.slice(0, Math.min(pos, source.length));
+  const lines = prefix.split(/\r?\n/);
+  let openFence = null;
+  for (let i = 0; i < lines.length - 1; i++) {
+    const trimmed = lines[i].trimStart();
+    const match = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (!match) continue;
+    const marker = match[1];
+    if (!openFence) {
+      openFence = marker;
+    } else if (marker[0] === openFence[0] && marker.length >= openFence.length && /^\s*$/.test(trimmed.slice(marker.length))) {
+      openFence = null;
+    }
+  }
+  return openFence !== null;
+}
+
+const iconSet = { FilePlus2, FolderOpen, FolderPlus, RefreshCw, Terminal, AlignLeft, AlignRight, ChevronRight, ChevronLeft, Pencil, ExternalLink, Save, SaveAll, Download, PanelLeftClose, PanelLeftOpen, Code2, BookOpen, Search, Settings2, Info, Focus, AlignCenter, Undo2, Redo2, Bold, Italic, Strikethrough, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, Quote, ImagePlus, Table2, Sigma, Workflow, Link, Highlighter, Bookmark, X, ChevronUp, ChevronDown, Eraser, Columns2, Rows3, Trash2, FileText, MoreHorizontal, Printer, Check, ZoomIn, ZoomOut, ArrowUpRight, History, Maximize, ArrowUpToLine, CornerUpLeft, Volume2, Pause, Play, Square, SkipBack, SkipForward, Plus, Copy, Minus, Scissors };
 const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 const button = (name, label, action, extra = '') => `<button type="button" class="icon-button" title="${label}" aria-label="${label}" data-action="${action}" ${extra}>${icon(name)}</button>`;
 const swatchNames = { yellow: '淡黄', green: '浅绿', blue: '天蓝', pink: '浅粉', orange: '淡橙' };
@@ -69,6 +98,29 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.49', '高亮缓存治理、结构域查找替换、章节专注锁定与导出预检', '2026-12-10'],
+  ['0.11.48', '块级增量重映射、脚注顺序重排、复制章节与图片HTML', '2026-12-10'],
+  ['0.11.47', '代码块装饰缓存、表格列自动编号、待办复制与标题编辑', '2026-12-10'],
+  ['0.11.46', '表格结构缓存、按列一键去重、提示块标题与折叠块复制', '2026-12-10'],
+  ['0.11.45', '提示块按块缓存、表格列大小写、代码点选高亮与待办筛选', '2026-12-10'],
+  ['0.11.44', '待办按块缓存、代码块独立行号、表格前后缀与目录折展', '2026-12-10'],
+  ['0.11.43', '行内语义按块缓存、待办全选重置、表格代码列与棋盘背景', '2026-12-10'],
+  ['0.11.42', '章节字数增量缓存、独窗切图旋转、冻结首列与今日截止', '2026-12-10'],
+  ['0.11.41', '按块缓存字数、光标插图剪切独窗、表格中位极差任务移位', '2026-12-10'],
+  ['0.11.40', '表格合帧复用、列查重补空位、代码美化与章节升降级', '2026-12-10'],
+  ['0.11.39', '滚动几何缓存、表格转置统一对齐与选词贴链及引用解绑', '2026-12-10'],
+  ['0.11.38', '源码双栏增量同步缓存、表格千分位互换与链接浮窗编辑', '2026-12-09'],
+  ['0.11.37', '单趟替换缓存大纲、清行去空行、待办进度与代码导出', '2026-12-09'],
+  ['0.11.36', '视口分窗搜索、双栏大纲折展、表格拷复行与折行快拷', '2026-12-09'],
+  ['0.11.35', '导出分片防卡、长表吸顶拷列、Diff净拷与公式引用', '2026-12-09'],
+  ['0.11.34', '代码行号缓存、表格列移位填表、终端净拷与交互脚注', '2026-12-09'],
+  ['0.11.33', '增量解析提速、带行号复制、表格移位与页内书签', '2026-12-09'],
+  ['0.11.32', '大表采样缓存、代码行高亮吸顶、图片重绑与跳转回退', '2026-12-09'],
+  ['0.11.31', '大文档空闲统计、提示块切换、表格汇总与原图复制', '2026-12-08'],
+  ['0.11.30', '视口优先图表缓存、页内锚点预览、终端日志与高亮摘录', '2026-12-08'],
+  ['0.11.29', '源码懒加载瘦身、表格调宽快排、公式源码复制与章节折叠', '2026-12-08'],
+  ['0.11.28', '首屏瘦身与行级同步、冻结首列及高亮导出画廊', '2026-12-08'],
+  ['0.11.27', '零闪烁原生主题同步、折叠YAML属性与代码块行号', '2026-12-08'],
   ['0.11.26', '本地时光机、中英排版美化、表格排序统计与独立网页书', '2026-12-07'],
   ['0.11.25', '智能粘贴目录树、表格胶囊、命令面板与版式导出', '2026-12-05'],
   ['0.11.24', '选中快插斜杠菜单、高亮块与图片工具栏、多标签栏', '2026-12-02'],
@@ -136,36 +188,48 @@ const defaultSourceEnabled = !desktop && typeof window !== 'undefined' ? (Boolea
 const bootSource = bootSettings?.source !== undefined ? Boolean(bootSettings.source) : defaultSourceEnabled;
 const bootRich = bootSettings?.rich !== undefined ? Boolean(bootSettings.rich) : true;
 const bootViewMode = bootSource && bootRich ? 'split' : bootSource ? 'source' : bootRich ? 'rich' : 'empty';
+const bootSidebar = bootSettings?.sidebar !== undefined ? Boolean(bootSettings.sidebar) : true;
+const bootOutlineSide = bootSettings?.outlineSide === 'right' ? 'right' : 'left';
+const bootToolbarCompact = Boolean(bootSettings?.toolbarCompact);
+const bootLeftPaper = themes[bootSettings?.leftTheme] || themes.white;
+const bootRightPaper = themes[bootSettings?.rightTheme] || themes.white;
+const bootPaperTexture = bootSettings?.paperTexture !== false;
+const bootPaneStyle = theme => `--pane-bg:${theme.value};--pane-ink:${theme.ink || '#303831'};--pane-muted:${theme.muted || '#77847b'};--pane-accent:${theme.accent || '#286d5a'}`;
+if (!bootSidebar) document.body.classList.add('hide-sidebar');
 
 document.querySelector('#app').innerHTML = `
   <header class="app-header">
+    <div id="reading-progress-bar" class="reading-progress-bar" aria-hidden="true"></div>
     <div class="brand"><img class="brand-logo" src="/inklet.png?v=transparent-20261009" width="44" height="44" alt="Inklet 墨点标志"><span class="brand-copy"><span class="brand-name">Inklet <small>墨点</small></span><span class="brand-tagline">轻快落笔，顺手成文。</span></span></div>
     <div class="file-heading"><span id="file-name"></span><span id="dirty-dot" hidden></span><div class="workspace-tab-bar" id="workspace-tab-bar" role="tablist" aria-label="多文档标签栏"></div></div>
     <div class="header-actions">
       ${button('file-plus-2', '新建', 'new')}${button('folder-open', '打开文件', 'open')}${button('save', '保存', 'save')}${button('save-all', '另存为', 'save-as')}
       ${button('download', '导出文档', 'print')}
-      <span class="tool-separator"></span>${button('search', '查找与替换', 'search')}${button('terminal', '命令面板 (Ctrl+Shift+P)', 'command-palette', 'aria-haspopup="dialog" aria-controls="command-palette-dialog"')}${button('settings-2', '阅读设置', 'settings')}
+      <span class="tool-separator"></span>${button('search', '查找与替换', 'search')}${button('highlighter', '阅读高亮标记索引', 'toggle-highlight-index', 'id="highlight-index-trigger" aria-expanded="false" aria-controls="highlight-index-popover"')}${button('terminal', '命令面板 (Ctrl+Shift+P)', 'command-palette', 'aria-haspopup="dialog" aria-controls="command-palette-dialog"')}${button('settings-2', '阅读设置', 'settings')}
       <button type="button" class="update-pill-button" id="update-pill-button" data-action="open-update-modal" hidden title="发现新版本，点击打开一键在线更新"><span class="update-pill-dot" aria-hidden="true"></span><span id="update-pill-text">发现新版</span></button>
       ${button('info', '软件说明', 'about', 'aria-haspopup="dialog" aria-controls="about-dialog"')}
     </div>
   </header>
-  <div class="app-body">
+  <div class="app-body" data-outline-side="${bootOutlineSide}">
     <aside class="sidebar" id="document-sidebar" aria-label="文档导航">
       <div class="sidebar-heading workspace-tabs"><div class="nav-tabs" role="tablist" aria-label="文档导航视图"><button type="button" role="tab" data-tab="workspace">工作空间 <span id="workspace-count">0</span></button><button type="button" role="tab" data-tab="outline">目录</button><button type="button" role="tab" data-tab="marks">标记 <span id="mark-count">0</span></button></div>${button('panel-left-close', '收起文档导航', 'sidebar')}</div>
       <div id="workspace-panel"><div class="workspace-commands">${button('folder-open', '打开多个文件', 'open')}${button('folder-plus', '打开文件夹目录', 'open-folder', 'id="open-folder-button"')}${button('save-all', '保存全部文件', 'save-workspace')}${button('arrow-up-right', '在独立窗口中打开当前文件', 'detach-file', 'id="detach-file-button"')}${button('x', '关闭全部文件', 'close-workspace')}</div><div class="workspace-search-bar"><div class="workspace-search-row">${icon('search')}<input type="search" id="workspace-search-input" class="workspace-search-input" placeholder="跨文档全文检索..." aria-label="跨文档全文检索" autocomplete="off"><button type="button" id="workspace-case-toggle" class="text-toggle workspace-mini-toggle" title="区分大小写" aria-label="跨文档区分大小写" aria-pressed="false">Aa</button><button type="button" id="workspace-regex-toggle" class="text-toggle workspace-mini-toggle" title="正则表达式" aria-label="跨文档正则表达式" aria-pressed="false">.*</button></div><div id="workspace-search-status" class="workspace-search-status" role="status" hidden></div></div><div id="workspace-search-results" class="workspace-search-results" role="list" aria-label="跨文档搜索结果" hidden></div><section id="mounted-folder-section" class="mounted-folder-section" aria-label="文件夹目录树" hidden><div class="mounted-folder-bar"><button type="button" class="mounted-folder-title-btn" id="mounted-folder-toggle" aria-expanded="true" title="展开/收起文件夹目录"><span class="mounted-folder-caret">${icon('chevron-down')}</span><span class="mounted-folder-title-icon">${icon('folder-open')}</span><span id="mounted-folder-name" class="mounted-folder-name"></span></button><div class="mounted-folder-actions">${button('file-plus-2', '在文件夹中新建文档', 'folder-new-file')}${button('folder-plus', '新建子文件夹', 'folder-new-dir')}${button('refresh-cw', '刷新目录树', 'folder-refresh')}${button('x', '关闭文件夹', 'close-folder')}</div></div><div id="mounted-folder-tree" class="mounted-folder-tree" role="tree" aria-label="文件夹文件列表"></div></section><div id="workspace-files" role="list" aria-label="已打开文件"></div></div>
       <button class="current-file" id="active-file-label" data-action="document" hidden><span>${icon('file-text')}</span><span id="sidebar-file"></span></button>
-      <div class="outline-filter-bar" id="outline-filter-bar" hidden><input type="search" id="outline-filter-input" class="outline-filter-input" placeholder="筛选章节..." aria-label="筛选章节" autocomplete="off"><button type="button" class="icon-button outline-mindmap-btn" data-action="open-mindmap" title="章节结构思维导图" aria-label="章节结构思维导图">${icon('workflow')}</button></div>
+      <div class="outline-filter-bar" id="outline-filter-bar" hidden><input type="search" id="outline-filter-input" class="outline-filter-input" placeholder="筛选章节..." aria-label="筛选章节" autocomplete="off"><div class="outline-depth-group" role="group" aria-label="目录展开层级"><button type="button" class="outline-depth-btn active" data-outline-depth="0" title="展开全部章节层级" aria-pressed="true">全展</button><button type="button" class="outline-depth-btn" data-outline-depth="1" title="仅展开一级标题 (H1)" aria-pressed="false">H1</button><button type="button" class="outline-depth-btn" data-outline-depth="2" title="展开至二级标题 (H2)" aria-pressed="false">H2</button><button type="button" class="outline-depth-btn outline-fold-all-toggle" id="outline-fold-all-toggle" data-action="outline-toggle-fold-all" title="一键折叠全部目录子章节（不滚动正文）" aria-label="折叠全部目录层级" aria-pressed="false">折叠全部</button></div><button type="button" class="icon-button outline-fold-btn" data-action="fold-all-headings" title="收起全部章节内容" aria-label="收起全部章节内容">${icon('chevron-up')}</button><button type="button" class="icon-button outline-fold-btn" data-action="unfold-all-headings" title="展开全部已收起章节" aria-label="展开全部已收起章节">${icon('chevron-down')}</button><button type="button" class="icon-button outline-mindmap-btn" data-action="open-mindmap" title="章节结构思维导图" aria-label="章节结构思维导图">${icon('workflow')}</button></div>
       <nav id="outline" aria-label="文档目录" hidden></nav><div id="marks-list" hidden></div>
       <div class="sidebar-footer"><span class="local-indicator"></span><span>本地文档</span><small>${releaseNotes[0][0]}</small></div>
       <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-label="调整文档导航宽度" aria-controls="document-sidebar" aria-orientation="vertical" tabindex="0" title="拖动调整导航宽度，双击恢复默认"></div>
     </aside>
     <main class="main-area">
-      <div class="toolbar" role="toolbar" aria-label="编辑工具">
+      <div class="toolbar${bootToolbarCompact ? ' toolbar-compact' : ''}" role="toolbar" aria-label="编辑工具">
         <div class="toolbar-tools">
           ${button('panel-left-open', '显示或关闭目录', 'sidebar')}${button('undo-2', '撤销', 'undo')}${button('redo-2', '重做', 'redo')}
-          <span class="tool-separator"></span><div class="toolbar-dropdown-group" id="heading-dropdown-group">${button('heading-2', '标题', 'heading')}<button type="button" class="icon-button combo-arrow-button" title="选择标题层级" aria-label="选择标题层级" data-action="heading-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('chevron-down')}</button><div class="toolbar-menu" id="heading-menu" role="menu" aria-label="标题层级" hidden><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-1"><strong>H1</strong><span>一级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-2"><strong>H2</strong><span>二级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-3"><strong>H3</strong><span>三级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-4"><strong>H4</strong><span>四级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="paragraph"><strong>P</strong><span>普通段落</span></button></div></div>${button('bold', '加粗', 'bold')}${button('italic', '斜体', 'italic')}${button('strikethrough', '删除线', 'strike')}
-          <span class="tool-separator"></span>${button('list', '无序列表', 'bullet')}${button('list-ordered', '有序列表', 'ordered')}${button('quote', '引用', 'quote')}${button('link', '插入链接', 'link')}
-          <span class="tool-separator"></span>${button('image-plus', '插入图片', 'image')}${button('table-2', '插入表格', 'table')}<div class="toolbar-dropdown-group" id="insert-dropdown-group"><button type="button" class="icon-button toolbar-insert-trigger" title="插入代码块、公式、图表、任务列表或提示块" aria-label="插入扩展块" data-action="insert-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('plus')}<span class="insert-trigger-label">插入</span>${icon('chevron-down')}</button><div class="toolbar-menu" id="insert-menu" role="menu" aria-label="插入扩展内容" hidden><button type="button" class="toolbar-menu-item" role="menuitem" title="任务列表" aria-label="任务列表" data-action="task-list">${icon('check')}<span>任务列表</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="提示高亮块" aria-label="提示高亮块" data-action="callout-note">${icon('info')}<span>提示块 (Callout)</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="代码块" aria-label="代码块" data-action="code-block">${icon('code-2')}<span>代码块</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="数学公式" aria-label="数学公式" data-action="math">${icon('sigma')}<span>数学公式</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="Mermaid 图表" aria-label="Mermaid 图表" data-action="diagram">${icon('workflow')}<span>Mermaid 图表</span></button></div></div>
+          <div class="toolbar-format-group" id="toolbar-format-group">
+            <span class="tool-separator"></span><div class="toolbar-dropdown-group" id="heading-dropdown-group">${button('heading-2', '标题', 'heading')}<button type="button" class="icon-button combo-arrow-button" title="选择标题层级" aria-label="选择标题层级" data-action="heading-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('chevron-down')}</button><div class="toolbar-menu" id="heading-menu" role="menu" aria-label="标题层级" hidden><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-1"><strong>H1</strong><span>一级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-2"><strong>H2</strong><span>二级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-3"><strong>H3</strong><span>三级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-4"><strong>H4</strong><span>四级标题</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="paragraph"><strong>P</strong><span>普通段落</span></button><div class="toolbar-menu-divider"></div><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-promote-section"><strong>↑H</strong><span>章节整体升级</span></button><button type="button" class="toolbar-menu-item" role="menuitem" data-action="heading-demote-section"><strong>↓H</strong><span>章节整体降级</span></button></div></div>${button('bold', '加粗', 'bold')}${button('italic', '斜体', 'italic')}${button('strikethrough', '删除线', 'strike')}
+            <span class="tool-separator"></span>${button('list', '无序列表', 'bullet')}${button('list-ordered', '有序列表', 'ordered')}${button('quote', '引用', 'quote')}${button('link', '插入链接', 'link')}
+            <span class="tool-separator"></span>${button('image-plus', '插入图片', 'image')}${button('table-2', '插入表格', 'table')}<div class="toolbar-dropdown-group" id="insert-dropdown-group"><button type="button" class="icon-button toolbar-insert-trigger" title="插入代码块、公式、图表、任务列表或提示块" aria-label="插入扩展块" data-action="insert-menu-toggle" aria-haspopup="menu" aria-expanded="false">${icon('plus')}<span class="insert-trigger-label">插入</span>${icon('chevron-down')}</button><div class="toolbar-menu" id="insert-menu" role="menu" aria-label="插入扩展内容" hidden><button type="button" class="toolbar-menu-item" role="menuitem" title="任务列表" aria-label="任务列表" data-action="task-list">${icon('check')}<span>任务列表</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="提示高亮块" aria-label="提示高亮块" data-action="callout-note">${icon('info')}<span>提示块 (Callout)</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="代码块" aria-label="代码块" data-action="code-block">${icon('code-2')}<span>代码块</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="数学公式" aria-label="数学公式" data-action="math">${icon('sigma')}<span>数学公式</span></button><button type="button" class="toolbar-menu-item" role="menuitem" title="Mermaid 图表" aria-label="Mermaid 图表" data-action="diagram">${icon('workflow')}<span>Mermaid 图表</span></button></div></div>
+          </div>
+          <button type="button" class="toolbar-compact-pill${bootToolbarCompact ? ' active' : ''}" data-action="toggle-toolbar-compact" title="收起或展开排版工具图标" aria-label="切换精简工具栏" aria-pressed="${bootToolbarCompact}">${icon('more-horizontal')}<span id="toolbar-compact-label">${bootToolbarCompact ? '展开排版栏' : '精简'}</span></button>
         </div>
         <div class="view-tools">${button('volume-2', '书籍朗读', 'read-aloud', 'aria-pressed="false"')}<span class="tool-separator"></span>${button('focus', '专注模式', 'focus')}${button('align-center', '打字机模式', 'typewriter')}<span class="tool-separator"></span><div class="view-segment-group" role="group" aria-label="视图模式切换" data-view-mode="${bootViewMode}"><span class="view-segment-thumb" aria-hidden="true"></span><button type="button" class="icon-button segment-button${bootViewMode === 'source' ? ' active' : ''}" title="源码视图" aria-label="源码视图" data-action="source" aria-pressed="${bootViewMode === 'source'}">${icon('code-2')}<span class="segment-label">源码</span></button><button type="button" class="icon-button segment-button${bootViewMode === 'split' ? ' active' : ''}" title="双栏视图" aria-label="双栏视图" data-action="view-split" aria-pressed="${bootViewMode === 'split'}">${icon('columns-2')}<span class="segment-label">双栏</span></button><button type="button" class="icon-button segment-button${bootViewMode === 'rich' ? ' active' : ''}" title="阅读编辑视图" aria-label="阅读编辑视图" data-action="rich" aria-pressed="${bootViewMode === 'rich'}">${icon('book-open')}<span class="segment-label">阅读</span></button></div></div>
       </div>
@@ -180,16 +244,29 @@ document.querySelector('#app').innerHTML = `
         </div>
       </section>
       <section class="search-panel" id="search-panel" hidden aria-label="查找与替换">
-        <div class="search-line"><button type="button" class="icon-button search-replace-toggle" data-action="toggle-replace" title="展开或收起替换" aria-label="展开或收起替换" aria-expanded="true">${icon('chevron-down')}</button>${icon('search')}<input id="search-input" aria-label="查找内容" placeholder="查找" autocomplete="off"><button id="case-toggle" class="text-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button><button id="whole-toggle" class="text-toggle" title="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button><button id="regex-toggle" class="text-toggle" title="使用正则表达式 (支持 $1 捕获组替换)" aria-label="正则表达式" aria-pressed="false">.*</button><span id="search-count">0 处</span>${button('chevron-up', '上一个匹配', 'previous')}${button('chevron-down', '下一个匹配', 'next')}${button('x', '关闭查找', 'search-close')}</div>
+        <div class="search-line"><button type="button" class="icon-button search-replace-toggle" data-action="toggle-replace" title="展开或收起替换" aria-label="展开或收起替换" aria-expanded="true">${icon('chevron-down')}</button>${icon('search')}<input id="search-input" aria-label="查找内容" placeholder="查找" autocomplete="off"><button id="case-toggle" class="text-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button><button id="whole-toggle" class="text-toggle" title="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button><button id="regex-toggle" class="text-toggle" title="使用正则表达式 (支持 $1 捕获组替换)" aria-label="正则表达式" aria-pressed="false">.*</button><button type="button" id="search-scope-toggle" class="text-toggle search-scope-toggle" data-action="search-scope-cycle" data-search-scope="all" title="限定查找与替换结构范围（点击切换：全文 / 仅代码块 / 仅表格 / 仅标题）" aria-label="查找结构范围">全文</button><span id="search-count">0 处</span>${button('chevron-up', '上一个匹配', 'previous')}${button('chevron-down', '下一个匹配', 'next')}${button('x', '关闭查找', 'search-close')}</div>
         <div class="search-line search-replace-line" id="search-replace-line"><input id="replace-input" aria-label="替换内容" placeholder="替换为"><button class="small-command" data-action="replace">替换</button><button class="small-command" data-action="replace-all">全部替换</button><small id="search-time"></small></div>
       </section>
       <div id="external-change" class="external-change" role="status" hidden><span id="external-change-message"></span><div><button type="button" class="small-command" data-action="external-view">查看磁盘版本</button><button type="button" class="small-command" data-action="external-save-as">另存当前版本</button></div></div>
       <div id="image-access" class="external-change" role="status" hidden><span>部分图片无法读取，请确认文件路径及格式。</span><div><button type="button" class="small-command" data-action="retry-images">重新加载</button>${button('x', '关闭图片提示', 'dismiss-images')}</div></div>
       <div class="editor-layout">
       <div class="editor-workspace${bootSource && bootRich ? '' : ' one-pane'}" id="workspace">
-        <section class="editor-pane source-pane" aria-label="源码面板" ${bootSource ? '' : 'hidden'}><div class="pane-heading"><span>MARKDOWN</span><div><span id="line-info">Ln 1, Col 1</span>${button('x', '关闭源码视图', 'close-source')}</div></div><div id="source-editor"></div></section>
+        <section class="editor-pane source-pane" aria-label="源码面板" data-paper-mode="${bootLeftPaper.family === 'dark' ? 'dark' : 'light'}" data-paper="${Boolean(bootLeftPaper.paper && bootPaperTexture)}" style="${bootPaneStyle(bootLeftPaper)}" ${bootSource ? '' : 'hidden'}><div class="pane-heading"><span>MARKDOWN</span><div><span id="line-info">Ln 1, Col 1</span>${button('x', '关闭源码视图', 'close-source')}</div></div><div id="source-editor"></div></section>
         <div class="splitter" id="splitter" role="separator" aria-label="调整双栏宽度" aria-orientation="vertical" tabindex="0" ${bootSource && bootRich ? '' : 'hidden'}></div>
-        <section class="editor-pane rich-pane" aria-label="阅读面板" ${bootRich ? '' : 'hidden'}><div class="pane-heading"><span>阅读与编辑</span><div>${button('volume-2', '朗读本文档', 'read-aloud', 'id="pane-read-aloud-button" aria-pressed="false"')}${button('arrow-up-to-line', '回到文首', 'reading-start')}${button('corner-up-left', '回到上次阅读位置', 'reading-return', 'id="reading-return-button" disabled')}</div></div><div id="rich-editor"></div></section>
+        <section class="editor-pane rich-pane" aria-label="阅读面板" data-paper-mode="${bootRightPaper.family === 'dark' ? 'dark' : 'light'}" data-paper="${Boolean(bootRightPaper.paper && bootPaperTexture)}" style="${bootPaneStyle(bootRightPaper)}" ${bootRich ? '' : 'hidden'}>
+          <div class="pane-heading"><span>阅读与编辑</span><div>${button('focus', '章节专注锁定（仅高亮当前小节，其余半透明弱化）', 'section-focus-lock', 'id="pane-section-focus-button" aria-pressed="false"')}${button('volume-2', '朗读本文档', 'read-aloud', 'id="pane-read-aloud-button" aria-pressed="false"')}${button('bookmark', '在当前位置添加或移除页内书签 (Ctrl+Alt+B)', 'toggle-bookmark', 'id="pane-bookmark-button"')}<span class="jump-nav-group" role="group" aria-label="文档内跳转历史">${button('chevron-left', '后退到跳转前位置 (Alt+←)', 'jump-back', 'id="jump-back-button" disabled')}${button('chevron-right', '前进到跳转后位置 (Alt+→)', 'jump-forward', 'id="jump-forward-button" disabled')}</span>${button('arrow-up-to-line', '回到文首', 'reading-start')}${button('corner-up-left', '回到上次阅读位置', 'reading-return', 'id="reading-return-button" disabled')}</div></div>
+          <div id="rich-editor"></div>
+          <div id="empty-doc-watermark" class="empty-doc-watermark" aria-hidden="true" hidden>
+            <div class="empty-doc-watermark-inner">
+              <p class="empty-doc-watermark-title">轻快落笔，或从本地打开 Markdown 文档</p>
+              <div class="empty-doc-watermark-hints">
+                <span><kbd>/</kbd> 斜杠快插块</span>
+                <span><kbd>Ctrl+O</kbd> 打开文件</span>
+                <span><kbd>Ctrl+Shift+P</kbd> 命令面板</span>
+              </div>
+            </div>
+          </div>
+        </section>
         <div class="empty-workspace" id="empty-workspace" ${bootSource || bootRich ? 'hidden' : ''}>${icon('book-open')}<span>视图已关闭</span></div>
       </div>
       <aside id="search-results-panel" class="search-results-panel" aria-label="搜索结果" hidden><div class="search-results-heading"><h2>搜索结果</h2>${button('x', '关闭搜索结果', 'search-results-close')}</div><div id="search-results-summary" class="search-results-summary" role="status"></div><div id="search-results-list" class="search-results-list"></div></aside>
@@ -203,7 +280,9 @@ document.querySelector('#app').innerHTML = `
   <div class="slash-menu" id="slash-menu" role="listbox" aria-label="斜杠快捷插入菜单" hidden></div>
   <div class="image-tools" id="image-tools" role="toolbar" aria-label="图片排版工具" hidden>
     <div class="image-tool-group" role="group" aria-label="图片宽度">
+      <button type="button" class="image-tool-btn" data-image-width-action="25" title="宽度 25%" aria-pressed="false">25%</button>
       <button type="button" class="image-tool-btn" data-image-width-action="50" title="宽度 50%" aria-pressed="false">50%</button>
+      <button type="button" class="image-tool-btn" data-image-width-action="75" title="宽度 75%" aria-pressed="false">75%</button>
       <button type="button" class="image-tool-btn" data-image-width-action="80" title="宽度 80%（默认）" aria-pressed="true">80%</button>
       <button type="button" class="image-tool-btn" data-image-width-action="100" title="宽度 100%" aria-pressed="false">100%</button>
     </div>
@@ -215,16 +294,41 @@ document.querySelector('#app').innerHTML = `
     </div>
     <span class="tool-separator"></span>
     <div class="image-tool-group" role="group" aria-label="图片操作">
-      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="zoom" title="灯箱放大查看" aria-label="灯箱放大查看">${icon('zoom-in')}<span>放大</span></button>
-      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="copy" title="复制图片 Markdown" aria-label="复制图片 Markdown">${icon('copy')}<span>复制</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon image-rebind-btn" data-image-action="rebind-file" title="图片路径失效或需更换：重新选择本地图片修复路径" aria-label="重新绑定本地图片" hidden>${icon('refresh-cw')}<span>修复路径</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="zoom" title="放大查看图片（双击图片可独立窗口打开）" aria-label="放大查看图片">${icon('zoom-in')}<span>放大</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="open-window" title="在独立窗口中打开图片预览（双击图片也可打开）" aria-label="独立窗口打开图片">${icon('external-link')}<span>独窗</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="svg-source" title="查看只读 SVG / Draw.io 矢量图源码" aria-label="查看矢量图源码" hidden>${icon('code-2')}<span>源码</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="copy-bitmap" title="复制原图位图到剪贴板（可直接粘贴到微信/Word/飞书）" aria-label="复制原图到剪贴板">${icon('image-plus')}<span>原图</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="reveal-file" title="在资源管理器中定位该图片文件" aria-label="在资源管理器中定位图片">${icon('folder-open')}<span>定位</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="copy" title="复制图片 Markdown（按住 Shift 点击复制为 HTML <img> 标签）" aria-label="复制图片 Markdown">${icon('copy')}<span>MD</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon" data-image-action="copy-html" title="复制图片为带宽度与对齐属性的 HTML <img> 标签" aria-label="复制图片 HTML 标签">${icon('code-2')}<span>HTML</span></button>
+      <button type="button" class="image-tool-btn image-tool-icon danger" data-image-action="cut" title="剪切图片（复制图片 Markdown 并从当前位置移除，Ctrl+X / Ctrl+Z 可撤销）" aria-label="剪切图片">${icon('scissors')}<span>剪切</span></button>
     </div>
   </div>
-  <div class="footnote-popover" id="footnote-popover" role="tooltip" aria-label="脚注预览" hidden>
+  <div class="link-tools" id="link-tools" role="toolbar" aria-label="链接操作" hidden>
+    <div class="link-tools-bar" id="link-tools-bar">
+      <span class="link-tools-url" id="link-tools-url" title=""></span>
+      <span class="tool-separator"></span>
+      <button type="button" class="link-tool-btn primary" data-link-action="open" title="打开链接目标" aria-label="打开链接目标">${icon('external-link')}<span>打开</span></button>
+      <button type="button" class="link-tool-btn" data-link-action="copy" title="复制链接地址" aria-label="复制链接地址">${icon('copy')}<span>复制</span></button>
+      <button type="button" class="link-tool-btn" data-link-action="edit" title="行内编辑链接文字与地址" aria-label="编辑链接">${icon('pencil')}<span>编辑</span></button>
+      <button type="button" class="link-tool-btn danger" data-link-action="unlink" title="移除超链接并保留纯文本（Ctrl+Z 可撤销）" aria-label="取消链接">${icon('eraser')}<span>解绑</span></button>
+    </div>
+    <form class="link-tools-editor" id="link-tools-editor" hidden>
+      <input type="text" id="link-edit-text" class="link-edit-input" placeholder="显示文字" aria-label="链接显示文字" autocomplete="off" spellcheck="false">
+      <input type="text" id="link-edit-href" class="link-edit-input link-edit-href-input" placeholder="https:// 或 #章节锚点" aria-label="链接目标地址" autocomplete="off" spellcheck="false">
+      <button type="submit" class="link-tool-btn primary" data-link-edit-submit title="保存修改 (Enter)">保存</button>
+      <button type="button" class="link-tool-btn" data-link-action="cancel-edit" title="取消编辑 (Esc)">取消</button>
+    </form>
+  </div>
+  <div class="footnote-popover" id="footnote-popover" role="dialog" aria-label="脚注预览" hidden>
     <div class="footnote-popover-head">
       <span class="footnote-popover-badge" id="footnote-popover-badge">[1]</span>
-      <span class="footnote-popover-hint">点击定位至文末脚注</span>
+      <span class="footnote-popover-hint" id="footnote-popover-hint">点击定位至文末脚注</span>
     </div>
+    <div class="footnote-popover-title" id="footnote-popover-title" hidden></div>
     <div class="footnote-popover-body" id="footnote-popover-body"></div>
+    <div class="footnote-popover-actions" id="footnote-popover-actions" hidden></div>
   </div>
   <dialog id="settings-dialog" class="settings-dialog"><form method="dialog"><div class="dialog-heading"><h2>阅读设置</h2><div class="dialog-heading-actions"><button type="button" class="small-command settings-expand-toggle" data-action="settings-accordion-all" aria-pressed="false">展开全部</button><button class="icon-button" aria-label="关闭设置">${icon('x')}</button></div></div><div class="settings-content">
     <details class="settings-accordion" data-accordion="appearance">
@@ -271,6 +375,7 @@ document.querySelector('#app').innerHTML = `
         <label class="checkbox-setting"><input id="source-line-numbers-input" type="checkbox">显示源码行号与代码折叠</label>
         <label class="checkbox-setting"><input id="source-spellcheck-input" type="checkbox">开启源码英文拼写检查</label>
         <label class="checkbox-setting"><input id="focus-spotlight-input" type="checkbox">专注模式下启用段落聚光灯（淡化非当前编辑段）</label>
+        <label class="checkbox-setting"><input id="reading-progress-input" type="checkbox">显示顶部阅读进度细线</label>
         <label class="checkbox-setting"><input id="compress-input" type="checkbox">插入图片时压缩至最长边 1920 px</label>
         <label class="checkbox-setting"><input id="embed-images-input" type="checkbox">保存时内嵌图片到 MD</label>
         <label class="select-setting" for="image-folder-input">本地图片归档目录<select id="image-folder-input"><option value="inklet">.inklet-assets（隐藏目录 · 默认）</option><option value="assets">assets（通用资源目录）</option><option value="doc-assets">&lt;文档名&gt;.assets（按文档独立目录）</option></select></label>
@@ -325,7 +430,9 @@ document.querySelector('#app').innerHTML = `
       <label class="checkbox-setting" id="export-header-footer-row"><input id="export-header-footer" type="checkbox">显示 PDF 页眉标题与底部页码</label>
     </div>
     <label class="checkbox-setting"><input id="export-auto-toc" type="checkbox">自动在文档首部插入章节目录（TOC）</label>
-    <div class="export-quick-actions"><button type="button" class="small-command" data-action="copy-doc-rich">复制全文为富文本</button><button type="button" class="small-command" data-action="open-share-card">生成分享长图卡片</button></div>
+    <label class="checkbox-setting"><input id="export-include-highlights" type="checkbox" checked>导出包含阅读高亮标记（取消勾选则导出洁净终稿）</label>
+    <div class="export-quick-actions"><button type="button" class="small-command" data-action="copy-doc-rich">复制全文为富文本</button><button type="button" class="small-command" data-action="open-share-card">生成分享长图卡片</button><button type="button" class="small-command" data-action="export-preflight-check">文档规范预检</button></div>
+    <div id="export-preflight-banner" class="export-preflight-banner" role="region" aria-label="文档导出规范预检摘要" hidden></div>
     <p id="export-status" role="status"></p>
   </div><div class="dialog-footer"><button type="button" class="small-command" data-action="export-close">取消</button><button type="submit" class="primary-command" id="export-submit">导出</button></div></form></dialog>
   <dialog id="asset-cleanup-dialog" class="asset-cleanup-dialog" aria-labelledby="asset-cleanup-title"><form method="dialog"><div class="dialog-heading"><h2 id="asset-cleanup-title">本地图片资源清理</h2><button type="button" class="icon-button" data-action="asset-cleanup-close" aria-label="关闭资源清理">${icon('x')}</button></div><div class="asset-cleanup-content"><p id="asset-cleanup-summary" class="asset-cleanup-summary"></p><div id="asset-cleanup-list" class="asset-cleanup-list" role="list"></div></div><div class="dialog-footer"><button type="button" class="small-command" data-action="asset-cleanup-close">取消</button><button type="button" class="primary-command danger-primary" id="asset-cleanup-confirm" data-action="asset-cleanup-confirm">确认清理孤立图片</button></div></form></dialog>
@@ -389,7 +496,7 @@ document.querySelector('#app').innerHTML = `
   <dialog id="edit-dialog" class="edit-dialog"><form id="edit-form"><div class="dialog-heading"><h2 id="edit-title"></h2><button type="button" data-action="edit-close" class="icon-button" aria-label="关闭编辑">${icon('x')}</button></div><div class="edit-content" id="edit-content"></div><div class="dialog-footer"><button type="button" class="small-command" data-action="edit-close">取消</button><button type="submit" class="primary-command">确定</button></div></form></dialog>
   <dialog id="external-dialog" class="external-dialog" aria-labelledby="external-title"><form method="dialog"><div class="dialog-heading"><h2 id="external-title">磁盘版本</h2><button class="icon-button" aria-label="关闭磁盘版本">${icon('x')}</button></div><div class="external-preview-content"><textarea id="external-preview" aria-label="磁盘文件内容" readonly spellcheck="false"></textarea></div><div class="dialog-footer"><button class="small-command">保留当前</button><button type="button" class="primary-command" data-action="external-adopt">采用磁盘版本</button></div></form></dialog>
   <dialog id="image-dialog" class="image-dialog"><div class="dialog-heading"><h2 id="image-title">图片</h2><button class="icon-button" data-action="image-close" aria-label="关闭图片">${icon('x')}</button></div><img id="image-preview" alt="图片预览"></dialog>
-  <dialog id="diagram-dialog" class="diagram-dialog" aria-labelledby="diagram-title"><div class="dialog-heading"><h2 id="diagram-title">图表</h2><div class="diagram-view-controls">${button('zoom-out', '缩小图表', 'diagram-zoom-out')}<output id="diagram-zoom">100%</output>${button('zoom-in', '放大图表', 'diagram-zoom-in')}${button('maximize', '适应宽度', 'diagram-fit')}<span class="tool-separator"></span>${button('copy', '复制高清 PNG', 'diagram-copy-png')}${button('code-2', '编辑图表源码', 'diagram-source')}${button('x', '关闭图表', 'diagram-close')}</div></div><div id="diagram-viewport" class="diagram-viewport" tabindex="0" aria-label="图表浏览区"><div id="diagram-stage"></div></div></dialog>
+  <dialog id="diagram-dialog" class="diagram-dialog" aria-labelledby="diagram-title"><div class="dialog-heading"><div class="diagram-title-group"><h2 id="diagram-title">图表</h2><span id="diagram-gallery-counter" class="diagram-gallery-counter" hidden></span><span id="diagram-dimensions" class="diagram-dimensions" hidden></span></div><div class="diagram-view-controls">${button('chevron-left', '上一张图片 (←)', 'diagram-prev', 'hidden')}${button('chevron-right', '下一张图片 (→)', 'diagram-next', 'hidden')}${button('refresh-cw', '顺时针旋转 90° (R)', 'diagram-rotate', 'hidden')}<button type="button" class="small-command diagram-backdrop-btn" data-action="diagram-backdrop" title="循环切换预览背景：主题纸色 / 透明棋盘 / 深黑 / 纯白 (B)">背景: 主题</button>${button('zoom-out', '缩小图表', 'diagram-zoom-out')}<output id="diagram-zoom">100%</output>${button('zoom-in', '放大图表', 'diagram-zoom-in')}${button('maximize', '适应宽度', 'diagram-fit')}<span class="tool-separator"></span><button type="button" class="small-command diagram-export-btn" data-action="diagram-export-svg" title="导出图表为矢量 SVG 文件" aria-label="导出 SVG">导出 SVG</button><button type="button" class="small-command diagram-export-btn" data-action="diagram-export-png" title="导出图表为 2x 高清 PNG 文件" aria-label="导出 PNG">导出 PNG</button>${button('copy', '复制高清 PNG', 'diagram-copy-png')}${button('code-2', '编辑图表源码', 'diagram-source')}${button('x', '关闭图表', 'diagram-close')}</div></div><div id="diagram-viewport" class="diagram-viewport" data-backdrop="theme" tabindex="0" aria-label="图表浏览区"><div id="diagram-stage"></div></div></dialog>
   <dialog id="mindmap-dialog" class="mindmap-dialog" aria-labelledby="mindmap-title"><div class="dialog-heading"><h2 id="mindmap-title">章节结构思维导图</h2><div class="diagram-view-controls"><span class="mindmap-stats" id="mindmap-stats"></span><button type="button" class="icon-button" data-mindmap-zoom="out" title="缩小导图" aria-label="缩小导图">${icon('zoom-out')}</button><button type="button" class="small-command mindmap-zoom-reset" data-mindmap-zoom="reset" id="mindmap-zoom-label" title="重置缩放">100%</button><button type="button" class="icon-button" data-mindmap-zoom="in" title="放大导图" aria-label="放大导图">${icon('zoom-in')}</button><span class="tool-separator"></span><button type="button" class="icon-button" data-action="close-mindmap" title="关闭思维导图" aria-label="关闭思维导图">${icon('x')}</button></div></div><div id="mindmap-viewport" class="mindmap-viewport" tabindex="0" aria-label="思维导图浏览区"><div id="mindmap-stage" class="mindmap-stage"></div></div></dialog>
   <dialog id="share-card-dialog" class="share-card-dialog" aria-labelledby="share-card-title"><div class="dialog-heading"><h2 id="share-card-title">生成分享长图卡片</h2><div class="share-card-theme-group" role="group" aria-label="卡片主题"><button type="button" class="small-command share-card-theme-btn active" data-card-theme-option="jade" aria-pressed="true">竹青纸笺</button><button type="button" class="small-command share-card-theme-btn" data-card-theme-option="warm" aria-pressed="false">暖米宣纸</button><button type="button" class="small-command share-card-theme-btn" data-card-theme-option="dark" aria-pressed="false">玄墨夜读</button><span class="tool-separator"></span><button type="button" class="icon-button" data-action="share-card-close" aria-label="关闭分享卡片">${icon('x')}</button></div></div><div class="share-card-viewport"><article class="share-card-sheet" id="share-card-sheet" data-card-theme="jade"><header class="share-card-header"><span class="share-card-doc-title" id="share-card-doc-title"></span><time class="share-card-date" id="share-card-date"></time></header><div class="share-card-body" id="share-card-body"></div><footer class="share-card-footer"><span class="share-card-brand">Inklet 墨点 · 沉浸式读写工作台</span><span class="share-card-wordcount" id="share-card-wordcount"></span></footer></article></div><div class="dialog-footer"><button type="button" class="small-command" data-action="share-card-copy-rich">复制卡片富文本</button><button type="button" class="primary-command" data-action="share-card-download">导出高清 PNG 卡片</button></div></dialog>
   <dialog id="command-palette-dialog" class="command-palette-dialog" aria-labelledby="command-palette-title">
@@ -414,6 +521,16 @@ document.querySelector('#app').innerHTML = `
     <div class="word-stats-grid" id="word-stats-grid"></div>
     <div class="word-stats-footer" id="word-stats-footer"></div>
   </div>
+  <div id="highlight-index-popover" class="highlight-index-popover" role="region" aria-label="阅读高亮标记索引" hidden>
+    <div class="highlight-index-header">
+      <strong>高亮标记索引 <span id="highlight-index-count" class="highlight-index-badge">0</span></strong>
+      <div class="highlight-index-actions">
+        <button type="button" class="small-command highlight-copy-excerpts-btn" id="highlight-copy-excerpts-btn" data-action="copy-highlights-markdown" title="按章节分组复制全部高亮标记为 Markdown 引用摘录" hidden>${icon('copy')}<span>复制摘录</span></button>
+        <button type="button" class="icon-button" data-action="close-highlight-index" aria-label="关闭高亮索引">${icon('x')}</button>
+      </div>
+    </div>
+    <div id="highlight-index-list" class="highlight-index-list" role="list"></div>
+  </div>
   <div id="folder-context-menu" class="folder-context-menu" role="menu" aria-label="文件夹节点菜单" hidden>
     <button type="button" role="menuitem" data-folder-menu="open">${icon('file-text')}<span>打开文档</span></button>
     <button type="button" role="menuitem" data-folder-menu="new-file">${icon('file-plus-2')}<span>新建 Markdown 文档</span></button>
@@ -429,28 +546,67 @@ document.querySelector('#app').innerHTML = `
       ${button('align-left', '当前列左对齐', 'table-align-left', 'data-table-align="left" aria-pressed="false"')}
       ${button('align-center', '当前列居中对齐', 'table-align-center', 'data-table-align="center" aria-pressed="false"')}
       ${button('align-right', '当前列右对齐', 'table-align-right', 'data-table-align="right" aria-pressed="false"')}
-      <button type="button" class="table-tool-pill" data-action="table-sort-asc" title="按当前列升序排列" aria-label="按当前列升序排列">升序↑</button>
-      <button type="button" class="table-tool-pill" data-action="table-sort-desc" title="按当前列降序排列" aria-label="按当前列降序排列">降序↓</button>
+      <button type="button" class="table-tool-pill" data-action="table-sort-asc" title="按当前列升序排列（更新 Markdown）" aria-label="按当前列升序排列">升序↑</button>
+      <button type="button" class="table-tool-pill" data-action="table-sort-desc" title="按当前列降序排列（更新 Markdown）" aria-label="按当前列降序排列">降序↓</button>
+      <button type="button" class="table-tool-pill" data-action="table-view-sort" title="只读视图排序（不改动 Markdown 源码，循环切换：升序 / 降序 / 原序）" aria-label="视图排序" aria-pressed="false">视图⇅</button>
+      <button type="button" class="table-tool-pill" data-action="table-highlight-duplicates" title="标记当前列重复值单元格（只读视图标记，不改动 Markdown 源码）" aria-label="标记当前列重复值" aria-pressed="false">查重</button>
+      <button type="button" class="table-tool-pill" data-action="table-dedup-column" title="按当前列去重并仅保留首次出现的唯一行（自动跳过空白键并移除多余空行，Ctrl+Z 可撤销）" aria-label="按当前列去重">去重</button>
+      <button type="button" class="table-tool-pill" data-action="table-number-column" title="为当前列数据行一键生成连续序号 1, 2, 3…（按住 Shift 点击生成补零序号 01, 02…，Ctrl+Z 可撤销）" aria-label="当前列自动编号">编号</button>
+      <button type="button" class="table-tool-pill" data-action="table-fill-blanks" title="一键为空白单元格填入占位符 —（支持局部选区或整表，Ctrl+Z 可撤销）" aria-label="填充空白单元格">补空位</button>
+      <button type="button" class="table-tool-pill" data-action="table-format-numbers" title="将当前列数值统一格式化为千分位（自动跳过年份与编号，Ctrl+Z 可撤销）" aria-label="当前列千分位格式化">千分位</button>
+      <button type="button" class="table-tool-pill" data-action="table-code-column" title="为当前列数据单元格批量添加/移除行内代码反引号（自动跳过空白与占位符，Ctrl+Z 可撤销）" aria-label="当前列批量代码标记">代码列</button>
+      <button type="button" class="table-tool-pill" data-action="table-affix-column" title="为当前列数据单元格批量添加或剥离前后缀（如 ￥ / $ / % / ms，Ctrl+Z 可撤销）" aria-label="当前列批量前后缀" aria-expanded="false">前后缀</button>
+      <button type="button" class="table-tool-pill" data-action="table-case-column" title="循环转换当前列文本大小写与去多余空格（大写 → 小写 → 首字母大写，Ctrl+Z 可撤销）" aria-label="当前列大小写转换">大小写</button>
+      <button type="button" class="table-tool-pill" data-action="table-trim-column" title="清理当前列数据单元格首尾空白与连续空格（Ctrl+Z 可撤销）" aria-label="当前列清理空白">去空</button>
+      <button type="button" class="table-tool-pill" data-action="table-swap-header" title="互换表头与首行数据（保留列对齐方式，Ctrl+Z 可撤销）" aria-label="首行与表头互换">首行↔表头</button>
+      <button type="button" class="table-tool-pill" data-action="table-transpose" title="一键转置整张表格行列（R×C ↔ C×R，保留单元格内行内格式，Ctrl+Z 可撤销）" aria-label="行列转置">转置</button>
+      <button type="button" class="table-tool-pill" data-action="table-unify-align" title="将全表所有列统一设为当前列的对齐方式（Ctrl+Z 可撤销）" aria-label="统一全表列对齐">统一对齐</button>
+      <button type="button" class="table-tool-pill" data-action="table-freeze-col" title="横向滚动时冻结首列" aria-label="冻结首列" aria-pressed="false">冻结首列</button>
+      <button type="button" class="table-tool-pill" data-action="table-reset-colwidth" title="恢复自动列宽（也可双击列边线重置）" aria-label="重置列宽" hidden>重置列宽</button>
     </div>
     <span class="tool-separator"></span>
     <div class="table-tools-group" role="group" aria-label="插入行列">
+      <button type="button" class="table-tool-pill" data-action="row-move-up" title="当前行上移 (Alt+↑)" aria-label="当前行上移">↑移</button>
+      <button type="button" class="table-tool-pill" data-action="row-move-down" title="当前行下移 (Alt+↓)" aria-label="当前行下移">↓移</button>
+      <button type="button" class="table-tool-pill" data-action="column-move-left" title="当前列左移 (Alt+Shift+←)" aria-label="当前列左移">←移</button>
+      <button type="button" class="table-tool-pill" data-action="column-move-right" title="当前列右移 (Alt+Shift+→)" aria-label="当前列右移">→移</button>
       <button type="button" class="table-tool-pill" data-action="row-add-before" title="上方插入行" aria-label="上方插入行">↑+行</button>
       <button type="button" class="table-tool-pill" data-action="row-add" title="下方插入行" aria-label="下方插入行">↓+行</button>
+      <button type="button" class="table-tool-pill" data-action="table-duplicate-row" title="克隆当前行到下方 (Alt+Shift+↓)" aria-label="克隆当前行">复行</button>
       <button type="button" class="table-tool-pill" data-action="column-add-before" title="左侧插入列" aria-label="左侧插入列">←+列</button>
       <button type="button" class="table-tool-pill" data-action="column-add" title="右侧插入列" aria-label="右侧插入列">→+列</button>
     </div>
     <span class="tool-separator"></span>
     <div class="table-tools-group" role="group" aria-label="复制表格">
+      <button type="button" class="table-tool-pill" data-action="table-copy-row" title="复制当前行内容为 TSV（支持多行选区）" aria-label="复制当前行">拷行</button>
+      <button type="button" class="table-tool-pill" data-action="table-copy-column" title="复制当前列内容（多列选区时复制为 TSV）" aria-label="复制当前列">拷列</button>
       <button type="button" class="table-tool-pill" data-action="table-copy-tsv" title="复制为 TSV（可直接粘贴到 Excel / 飞书表格）" aria-label="复制表格为 TSV">${icon('copy')}<span>TSV</span></button>
       <button type="button" class="table-tool-pill" data-action="table-copy-csv" title="复制为标准 CSV" aria-label="复制表格为 CSV">CSV</button>
-      <span id="table-col-stats" class="table-col-stats" hidden></span>
+      <button type="button" class="table-tool-pill" data-action="table-copy-md" title="复制整张表格为 Markdown" aria-label="复制表格为 Markdown">MD</button>
+      <button type="button" id="table-col-stats" class="table-col-stats" data-action="table-copy-stats" title="点击复制统计摘要" aria-label="数值统计摘要（点击复制）" hidden></button>
     </div>
     <span class="tool-separator"></span>
     <div class="table-tools-group" role="group" aria-label="删除行列与表格">
+      <button type="button" class="table-tool-pill" data-action="table-clear-row" title="清空当前行数据（保留行列结构，支持多行选区，Ctrl+Z 可撤销）" aria-label="清空当前行数据">清行</button>
+      <button type="button" class="table-tool-pill" data-action="table-clear-column" title="清空当前列数据（保留表头与列对齐，Ctrl+Z 可撤销）" aria-label="清空当前列数据">清列</button>
+      <button type="button" class="table-tool-pill" data-action="table-compact-empty-rows" title="一键移除表内所有空白数据行（保留表头，Ctrl+Z 可撤销）" aria-label="移除表内空行">去空行</button>
       <button type="button" class="table-tool-pill danger" data-action="row-delete" title="删除当前行" aria-label="删除当前行">-行</button>
       <button type="button" class="table-tool-pill danger" data-action="column-delete" title="删除当前列" aria-label="删除当前列">-列</button>
       ${button('trash-2', '删除整张表格', 'table-delete', 'class="icon-button danger-icon"')}
     </div>
+    <form class="table-affix-editor" id="table-affix-editor" hidden>
+      <div class="table-affix-presets" role="group" aria-label="快捷前后缀">
+        <button type="button" class="table-tool-pill" data-table-affix-preset="%" title="切换百分号后缀 (%)">%</button>
+        <button type="button" class="table-tool-pill" data-table-affix-preset="￥|" title="切换人民币前缀 (￥)">￥</button>
+        <button type="button" class="table-tool-pill" data-table-affix-preset="$|" title="切换美元前缀 ($)">$</button>
+        <button type="button" class="table-tool-pill" data-table-affix-preset="| ms" title="切换毫秒单位后缀 ( ms)">ms</button>
+        <button type="button" class="table-tool-pill" data-table-affix-preset="| 元" title="切换元单位后缀 ( 元)">元</button>
+      </div>
+      <input type="text" id="table-affix-prefix" class="table-affix-input" placeholder="前缀 (如 ￥)" aria-label="列单元格前缀" autocomplete="off" spellcheck="false">
+      <input type="text" id="table-affix-suffix" class="table-affix-input" placeholder="后缀 (如 %)" aria-label="列单元格后缀" autocomplete="off" spellcheck="false">
+      <button type="submit" class="table-tool-pill primary" data-table-affix-apply title="为当前列应用或剥离前后缀 (Enter)">应用/剥离</button>
+      <button type="button" class="table-tool-pill" data-action="table-affix-cancel" title="关闭前后缀面板 (Esc)">收起</button>
+    </form>
   </div>
   <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple hidden>
   <div id="toast" role="status" hidden></div>
@@ -462,12 +618,13 @@ const startupDocument = startupSession ? { ...startupSession.info, id: startupSe
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, focusSpotlight: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, focusSpotlight: false, showReadingProgress: true, toolbarCompact: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, exportIncludeHighlights: true, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 settings = { ...settings, ...startupState.settings, typewriter: false };
 if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
 if (startupState.settings && startupState.settings.backgroundPaletteVersion === undefined) {
   const legacyReading = { gray: 'paper', cyan: 'cyan', ink: 'ink-paper' };
-  settings.rightTheme = legacyReading[startupState.settings?.rightTheme] || 'white';
+  const rawRight = startupState.settings?.rightTheme;
+  settings.rightTheme = legacyReading[rawRight] || (themes[rawRight] ? rawRight : 'white');
   if (startupState.settings?.unifiedPaper) settings.leftTheme = settings.rightTheme;
 }
 settings.backgroundPaletteVersion = 1;
@@ -503,11 +660,26 @@ let searchGroups = [];
 let searchId = 0;
 let searchTimer;
 let outlineTimer;
+let outlineIdleHandle = null;
+const LARGE_DOC_IDLE_THRESHOLD = 40000;
+let pendingWordCountDoc = null;
+let wordCountIdleHandle = null;
+let wordCountIdleKind = null;
+let wordCountScheduleRuns = 0;
 let outlineEntries = [];
 let outlineItems = [];
 let outlineModel = null;
 let activeOutlineItem = null;
 let outlineFollowFrame = null;
+let outlineMaxDepth = 0;
+let outlineStateLoadedKey = '';
+const OUTLINE_DEPTH_STORAGE_KEY = 'inklet:outlineDepthMap:v1';
+const BOOKMARKS_STORAGE_KEY = 'inklet:bookmarks:v1';
+let currentDocBookmarks = [];
+let bookmarksLoadedKey = '';
+let jumpHistoryBack = [];
+let jumpHistoryForward = [];
+let jumpRestoring = false;
 let sidebarDrag = null;
 let sidebarResizeFrame = null;
 let recoveryWriter;
@@ -578,33 +750,42 @@ function ensureSearchWorker() {
   return searchWorker;
 }
 const find = selector => document.querySelector(selector);
-const matchesForSource = () => paintedResults.map((match, index) => index === selectedResult ? { ...match, current: true } : match);
-const matchesForRich = () => {
-  const slice = paintedResults.slice(0, 250).map((match, index) => index === selectedResult ? { ...match, current: true } : match);
-  const current = results[selectedResult] || paintedResults[selectedResult];
-  return selectedResult >= 250 && current ? [...slice, { ...current, current: true }] : slice;
-};
+const matchesForSource = () => paintedResults;
+const matchesForRich = () => paintedResults;
+const selectedMatchIndex = () => selectedResult;
 const common = {
   source: documentSession.source, marks: () => documentSession.highlights,
   codeColors: () => settings.codeColors || {},
   undo: () => history('undo'), redo: () => history('redo'), save: () => save(), search: () => toggleSearch(true),
-  focus: pane => { activePane = pane; }, selection: setSelection, typewriter: () => settings.typewriter,
+  focus: pane => { activePane = pane; scheduleOutlineFollow(); }, selection: setSelection, typewriter: () => settings.typewriter,
   paste: event => pasteImages(event), drop: event => dropFiles(event), scroll: pane => synchronizeScroll(pane),
 };
-const sourceEditor = new SourceEditor(find('#source-editor'), { ...common, matches: matchesForSource, change: changes => {
+const sourceEditor = new LazySourceEditor(find('#source-editor'), { ...common, matches: matchesForSource, selectedMatchIndex, change: changes => {
   for (const change of [...changes].reverse()) changeDocument(change, 'source');
 }, codeColors: () => paneCodeColors(settings.leftTheme, settings.codeColors), dark: () => themes[settings.leftTheme]?.family === 'dark', lineNumbers: () => settings.sourceLineNumbers !== false, spellcheck: () => settings.sourceSpellcheck === true });
+if (settings.source) {
+  await sourceEditor.ensureLoaded();
+}
 let activeImageTarget = null;
+let pinnedImageTarget = null;
 let imageToolsHideTimer = null;
-function hideImageTools() {
+function hideImageTools(forceClearPin = false) {
   clearTimeout(imageToolsHideTimer);
+  if (forceClearPin) {
+    if (pinnedImageTarget?.dom) delete pinnedImageTarget.dom.dataset.imageSelected;
+    pinnedImageTarget = null;
+  } else if (pinnedImageTarget?.dom?.isConnected) {
+    activeImageTarget = pinnedImageTarget;
+    syncImageToolsState();
+    return;
+  }
   activeImageTarget = null;
   const bar = find('#image-tools');
   if (bar) bar.hidden = true;
 }
 function syncImageToolsState() {
   const bar = find('#image-tools');
-  if (!bar || !activeImageTarget?.dom?.isConnected) { hideImageTools(); return; }
+  if (!bar || !activeImageTarget?.dom?.isConnected) { hideImageTools(true); return; }
   const width = activeImageTarget.dom.dataset.imageWidth || '80';
   const align = activeImageTarget.dom.dataset.imageAlign || 'center';
   for (const btn of bar.querySelectorAll('[data-image-width-action]')) {
@@ -617,6 +798,23 @@ function syncImageToolsState() {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
+  const rawSrc = String(activeImageTarget.getAttrs?.()?.src || '');
+  const isNonLocal = !rawSrc || /^(data:|https?:|javascript:|\/\/)/i.test(rawSrc);
+  const isSvgAsset = /\.svg(?:[?#]|$)|^data:image\/svg\+xml/i.test(rawSrc);
+  const isBroken = Boolean(activeImageTarget.dom.classList?.contains('image-missing'));
+  const svgSourceBtn = bar.querySelector('[data-image-action="svg-source"]');
+  if (svgSourceBtn) svgSourceBtn.hidden = !isSvgAsset || isBroken;
+  const openWinBtn = bar.querySelector('[data-image-action="open-window"]');
+  if (openWinBtn) openWinBtn.hidden = !desktop || isBroken;
+  const revealBtn = bar.querySelector('[data-image-action="reveal-file"]');
+  if (revealBtn) revealBtn.hidden = isNonLocal || isBroken;
+  const rebindBtn = bar.querySelector('[data-image-action="rebind-file"]');
+  if (rebindBtn) {
+    rebindBtn.hidden = isNonLocal;
+    rebindBtn.classList.toggle('broken-emphasis', isBroken);
+    const labelSpan = rebindBtn.querySelector('span');
+    if (labelSpan) labelSpan.textContent = isBroken ? '修复路径' : '更换';
+  }
   const rect = activeImageTarget.dom.getBoundingClientRect();
   const paneRect = find('#rich-editor').getBoundingClientRect();
   if (rect.bottom < paneRect.top + 24 || rect.top > paneRect.bottom - 24) {
@@ -624,8 +822,16 @@ function syncImageToolsState() {
     return;
   }
   bar.hidden = false;
-  const top = Math.max(paneRect.top + 8, rect.top + 10);
-  const left = Math.min(window.innerWidth - (bar.offsetWidth || 320) - 16, Math.max(16, rect.right - (bar.offsetWidth || 320) - 10));
+  const barHeight = bar.offsetHeight || 36;
+  const barWidth = bar.offsetWidth || 320;
+  let top;
+  if (rect.height < 64) {
+    const aboveTop = rect.top - barHeight - 6;
+    top = aboveTop >= paneRect.top + 6 ? aboveTop : Math.min(paneRect.bottom - barHeight - 6, rect.bottom + 6);
+  } else {
+    top = Math.max(paneRect.top + 8, rect.top + 10);
+  }
+  const left = Math.min(window.innerWidth - barWidth - 16, Math.max(16, rect.right - barWidth - 10));
   bar.style.top = `${Math.round(top)}px`;
   bar.style.left = `${Math.round(left)}px`;
 }
@@ -634,15 +840,204 @@ function showImageTools(dom, getPos, getAttrs) {
   activeImageTarget = { dom, getPos, getAttrs };
   syncImageToolsState();
 }
+function selectImageTools(dom, getPos, getAttrs) {
+  clearTimeout(imageToolsHideTimer);
+  if (pinnedImageTarget?.dom && pinnedImageTarget.dom !== dom) {
+    delete pinnedImageTarget.dom.dataset.imageSelected;
+  }
+  pinnedImageTarget = { dom, getPos, getAttrs };
+  activeImageTarget = pinnedImageTarget;
+  syncImageToolsState();
+}
+function deselectImageTools(dom) {
+  if (pinnedImageTarget?.dom === dom) {
+    delete dom.dataset.imageSelected;
+    pinnedImageTarget = null;
+    if (activeImageTarget?.dom === dom) hideImageTools(true);
+  }
+}
 function scheduleHideImageTools(dom, event) {
   const bar = find('#image-tools');
   if (event?.relatedTarget && bar?.contains(event.relatedTarget)) return;
+  if (pinnedImageTarget?.dom === dom && dom?.isConnected) return;
   clearTimeout(imageToolsHideTimer);
   imageToolsHideTimer = setTimeout(() => {
-    if (activeImageTarget?.dom === dom) hideImageTools();
+    if (pinnedImageTarget?.dom === dom && dom?.isConnected) return;
+    if (activeImageTarget?.dom === dom) hideImageTools(false);
   }, 160);
 }
-const richEditor = new RichEditor(find('#rich-editor'), { ...common, matches: matchesForRich, sourceText: () => documentSession.source,
+async function openStandaloneImageWindow(path, alt) {
+  if (!path) return;
+  try {
+    const gallery = collectDocumentGalleryImages().map(item => ({ path: item.src, alt: item.alt || '图片' }));
+    let index = gallery.findIndex(item => item.path === path);
+    if (index < 0) {
+      gallery.push({ path, alt: alt || '图片' });
+      index = gallery.length - 1;
+    }
+    const opened = await call('openImageWindow', { path, alt: alt || '图片', images: gallery, index });
+    if (opened?.opened) {
+      window.__lastOpenedImageWindow = opened;
+      return;
+    }
+  } catch {}
+  await openImagePreview(path, alt);
+}
+async function cutActiveImage(targetOverride = null) {
+  const target = targetOverride || activeImageTarget || pinnedImageTarget;
+  let pos = target?.getPos?.();
+  let attrs = target?.getAttrs?.();
+  let domImg = target?.dom;
+  if (!Number.isInteger(pos) || !attrs?.src) {
+    const sel = richEditor.getSelectedImageInfo();
+    if (!sel) return false;
+    pos = sel.pos;
+    attrs = sel.attrs;
+    domImg = sel.dom;
+  }
+  if (!attrs?.src || !Number.isInteger(pos)) return false;
+  const md = `![${attrs.alt || '图片'}](${attrs.src}${attrs.title ? ` "${attrs.title}"` : ''})`;
+  window.__lastCutImageMarkdown = md;
+  try {
+    await navigator.clipboard?.writeText?.(md);
+  } catch {}
+  // Best-effort hide tools first and delete the image node in a single undoable transaction
+  hideImageTools(true);
+  const removed = richEditor.deleteImageAt(pos);
+  if (removed) {
+    toast('已剪切图片（已复制 Markdown，可粘贴到新位置或 Ctrl+Z 撤销）');
+  }
+  return removed;
+}
+let activeLinkTarget = null;
+let linkToolsHideTimer = null;
+let linkToolsEditing = false;
+function formatDisplayLinkUrl(rawHref) {
+  const href = String(rawHref || '').trim();
+  if (!href) return '';
+  if (href.length <= 44) return href;
+  return href.slice(0, 26) + '…' + href.slice(-14);
+}
+function hideLinkTools() {
+  clearTimeout(linkToolsHideTimer);
+  activeLinkTarget = null;
+  linkToolsEditing = false;
+  const bar = find('#link-tools');
+  if (bar) {
+    bar.hidden = true;
+    const quickBar = find('#link-tools-bar');
+    const editorForm = find('#link-tools-editor');
+    if (quickBar) quickBar.hidden = false;
+    if (editorForm) editorForm.hidden = true;
+  }
+}
+function positionLinkTools() {
+  const bar = find('#link-tools');
+  if (!bar || !activeLinkTarget?.dom?.isConnected) { hideLinkTools(); return; }
+  const rect = activeLinkTarget.dom.getBoundingClientRect();
+  const paneRect = find('#rich-editor').getBoundingClientRect();
+  if (rect.bottom < paneRect.top + 16 || rect.top > paneRect.bottom - 16) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const barHeight = bar.offsetHeight || 34;
+  const barWidth = bar.offsetWidth || 280;
+  const aboveTop = rect.top - barHeight - 7;
+  const top = aboveTop >= paneRect.top + 6
+    ? aboveTop
+    : Math.min(window.innerHeight - barHeight - 10, rect.bottom + 7);
+  const left = Math.min(window.innerWidth - barWidth - 14, Math.max(14, rect.left));
+  bar.style.top = `${Math.round(top)}px`;
+  bar.style.left = `${Math.round(left)}px`;
+}
+function syncLinkToolsState() {
+  const bar = find('#link-tools');
+  if (!bar || !activeLinkTarget?.dom?.isConnected) { hideLinkTools(); return; }
+  const span = activeLinkTarget.getSpan?.() || activeLinkTarget.cachedSpan || null;
+  if (span) activeLinkTarget.cachedSpan = span;
+  const href = span?.href || activeLinkTarget.dom.getAttribute('href') || '';
+  const urlEl = find('#link-tools-url');
+  if (urlEl) {
+    urlEl.textContent = formatDisplayLinkUrl(href);
+    urlEl.title = href;
+  }
+  const quickBar = find('#link-tools-bar');
+  const editorForm = find('#link-tools-editor');
+  if (quickBar) quickBar.hidden = linkToolsEditing;
+  if (editorForm) editorForm.hidden = !linkToolsEditing;
+  positionLinkTools();
+}
+function showLinkTools(dom, getSpan) {
+  clearTimeout(linkToolsHideTimer);
+  if (linkToolsEditing && activeLinkTarget?.dom === dom) return;
+  if (activeLinkTarget?.dom !== dom) linkToolsEditing = false;
+  activeLinkTarget = { dom, getSpan, cachedSpan: getSpan?.() || null };
+  syncLinkToolsState();
+}
+function scheduleHideLinkTools(dom, event) {
+  if (linkToolsEditing) return;
+  const bar = find('#link-tools');
+  if (event?.relatedTarget && bar?.contains(event.relatedTarget)) return;
+  clearTimeout(linkToolsHideTimer);
+  linkToolsHideTimer = setTimeout(() => {
+    if (!linkToolsEditing && activeLinkTarget?.dom === dom) hideLinkTools();
+  }, 180);
+}
+function enterLinkInlineEdit(targetSpan = null) {
+  const span = targetSpan || activeLinkTarget?.getSpan?.() || activeLinkTarget?.cachedSpan || richEditor.findActiveLinkContext();
+  if (!span) {
+    toast('请先将光标置于链接内部或悬停在链接上', true);
+    return false;
+  }
+  if (!activeLinkTarget?.dom?.isConnected) {
+    const candidate = [...document.querySelectorAll('#rich-editor .ProseMirror a[href]')].find(a => {
+      const s = richEditor.resolveAnchorLinkSpan(a);
+      return s && s.from === span.from && s.to === span.to;
+    });
+    if (candidate) {
+      activeLinkTarget = { dom: candidate, getSpan: () => richEditor.resolveAnchorLinkSpan(candidate), cachedSpan: span };
+    }
+  } else {
+    activeLinkTarget.cachedSpan = span;
+  }
+  if (!activeLinkTarget?.dom?.isConnected) return false;
+  linkToolsEditing = true;
+  const textInput = find('#link-edit-text');
+  const hrefInput = find('#link-edit-href');
+  if (textInput) textInput.value = span.text || '';
+  if (hrefInput) hrefInput.value = span.href || '';
+  syncLinkToolsState();
+  requestAnimationFrame(() => {
+    hrefInput?.focus();
+    hrefInput?.select();
+  });
+  return true;
+}
+async function copyImageBitmapToClipboard(srcUrl, domImg = null) {
+  const resolvedUrl = assetUrl(srcUrl) || domImg?.currentSrc || domImg?.src || '';
+  if (!resolvedUrl) throw new Error('图片尚未加载完成，无法复制原图。');
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = resolvedUrl;
+  await img.decode();
+  const w = Math.max(1, img.naturalWidth || domImg?.naturalWidth || 1);
+  const h = Math.max(1, img.naturalHeight || domImg?.naturalHeight || 1);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  const pngBlob = await new Promise((resolve, reject) => {
+    canvas.toBlob(b => (b ? resolve(b) : reject(new Error('无法编码 PNG 位图。'))), 'image/png');
+  });
+  window.__lastCopiedImageBitmap = { width: w, height: h, size: pngBlob.size, type: pngBlob.type, src: srcUrl };
+  if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+  }
+  return window.__lastCopiedImageBitmap;
+}
+const richEditor = new RichEditor(find('#rich-editor'), { ...common, matches: matchesForRich, selectedMatchIndex, sourceText: () => documentSession.source,
   codeColors: () => paneCodeColors(settings.rightTheme, settings.codeColors),
   diagramTheme: () => themes[settings.rightTheme]?.family === 'dark' ? 'dark' : 'neutral',
   parsed: updateWordCount,
@@ -650,14 +1045,98 @@ const richEditor = new RichEditor(find('#rich-editor'), { ...common, matches: ma
   diagram: (code, edit) => openDiagramPreview(code, edit).catch(showError),
   change: change => changeDocument(change, 'rich'), edit: openCodeDialog, asset: assetUrl,
   image: (path, alt) => openImagePreview(path, alt).catch(showError),
+  imageOpenWindow: (path, alt) => openStandaloneImageWindow(path, alt).catch(showError),
   imageSource: (path, alt) => openImageSource(path, alt).catch(showError),
+  imageSelect: (dom, getPos, getAttrs) => selectImageTools(dom, getPos, getAttrs),
+  imageDeselect: dom => deselectImageTools(dom),
   imageHover: (dom, getPos, getAttrs) => showImageTools(dom, getPos, getAttrs),
   imageLeave: (dom, event) => scheduleHideImageTools(dom, event),
-  imageDestroy: dom => { if (activeImageTarget?.dom === dom) hideImageTools(); },
-  imageError: (path, image) => { if (desktop && image.isConnected && !/^(?:https?:|data:|\/\/)/i.test(path)) find('#image-access').hidden = false; },
-  imageLoaded: () => { if (!find('#rich-editor .image-missing')) find('#image-access').hidden = true; },
-  codeCopy: codeText => { window.__lastCopiedCode = codeText; toast('代码已复制到剪贴板'); },
+  imageDestroy: dom => { if (activeImageTarget?.dom === dom || pinnedImageTarget?.dom === dom) hideImageTools(true); },
+  linkHover: (dom, getSpan) => showLinkTools(dom, getSpan),
+  linkLeave: (dom, event) => scheduleHideLinkTools(dom, event),
+  imageError: (path, image) => {
+    if (desktop && image.isConnected && !/^(?:https?:|data:|\/\/)/i.test(path)) find('#image-access').hidden = false;
+    if (activeImageTarget?.dom === image) syncImageToolsState();
+  },
+  imageLoaded: (_path, image) => {
+    if (!find('#rich-editor .image-missing')) find('#image-access').hidden = true;
+    if (activeImageTarget?.dom === image) syncImageToolsState();
+  },
+  documentStem: () => (documentInfo.name || 'snippet').replace(/\.(md|markdown|txt)$/i, '').trim() || 'snippet',
+  codeCopy: (codeText, meta) => {
+    window.__lastCopiedCode = codeText;
+    if (meta?.cleanDiff) toast('已剥离删改标记并复制更新后代码');
+    else if (meta?.cleanCommand) toast('已剥离终端提示符并复制纯命令');
+    else if (meta?.numbered) toast('已带行号复制代码到剪贴板');
+    else if (meta?.collapsible) toast('已复制为 <details> 折叠代码块到剪贴板');
+    else if (meta?.blockquote) toast('已复制为 > 引用代码块到剪贴板');
+    else toast('代码已复制到剪贴板');
+  },
+  codeExport: async (codeText, meta) => {
+    try {
+      const filename = meta?.filename || 'snippet.txt';
+      const result = await call('saveSnippet', { text: codeText, filename });
+      if (result) {
+        window.__lastExportedSnippet = result;
+        toast(`已导出代码文件：${result.name || filename}`);
+      }
+    } catch (error) {
+      showError(error);
+    }
+  },
+  codeTransformNotice: (message, isError = false) => {
+    toast(message, isError);
+  },
+  copyLatex: async tex => {
+    const clean = String(tex ?? '');
+    window.__lastCopiedLatex = clean;
+    try { await navigator.clipboard.writeText(clean); } catch {}
+    toast('已复制 LaTeX 公式源码');
+  },
+  copyEquationRef: async (refText, tag) => {
+    const clean = String(refText ?? '');
+    window.__lastCopiedEquationRef = clean;
+    try { await navigator.clipboard.writeText(clean); } catch {}
+    toast(`已复制公式引用 ${clean}`);
+  },
   copyGraphic: (kind, sourceValue) => copyRenderedGraphicAsPng(kind, sourceValue).catch(showError),
+  taskListAction: ({ action: taskAct, count, result }) => {
+    if (taskAct === 'sort') toast(`已将 ${count} 项已完成任务沉底排至末尾（Ctrl+Z 可撤销）`);
+    else if (taskAct === 'prune') toast(`已清理 ${count} 项已完成任务（Ctrl+Z 可撤销）`);
+    else if (taskAct === 'toggle-all' && result) {
+      toast(result.checked
+        ? `已勾选全部任务（共更新 ${result.count} 项，Ctrl+Z 可撤销）`
+        : `已重置全部任务为未完成（共更新 ${result.count} 项，Ctrl+Z 可撤销）`);
+    } else if (taskAct === 'due-today' && result) {
+      toast(result.action === 'removed' ? '已移除任务今日截止标记（Ctrl+Z 可撤销）' : `已标记今日截止 📅 ${result.date}（Ctrl+Z 可撤销）`);
+    } else if (taskAct === 'filter-pending' && result) {
+      toast(result.pendingOnly
+        ? `已开启「仅看未完成」只读视图（暂时隐藏 ${result.completed} 项已完成任务，不改动原文）`
+        : `已恢复显示本列表全部 ${result.total} 项任务`);
+    } else if (taskAct === 'copy-tasks' && result) {
+      if (result.count > 0) {
+        const kindLabel = result.mode === 'completed' ? '已完成' : '未完成';
+        toast(`已复制 ${result.count} 项${kindLabel}任务为 Markdown 清单`);
+      } else {
+        const kindLabel = result.mode === 'completed' ? '已完成' : '未完成';
+        toast(`当前任务列表没有${kindLabel}任务`, true);
+      }
+    }
+  },
+  calloutAction: ({ action: calloutAct, result }) => {
+    if (calloutAct === 'default-fold' && result) {
+      const modeText = result.foldSign === '+'
+        ? `默认展开 ([!${result.badge}]+)`
+        : result.foldSign === '-'
+          ? `默认收起 ([!${result.badge}]-)`
+          : `标准常驻 ([!${result.badge}])`;
+      toast(`提示块折叠状态已切换为：${modeText}（可 Ctrl+Z 撤销）`);
+    } else if (calloutAct === 'rename-title' && result?.changed) {
+      toast(result.customTitle
+        ? `已更新提示块标题为「${result.title}」（可 Ctrl+Z 撤销）`
+        : `已恢复提示块默认标题「${result.title}」（可 Ctrl+Z 撤销）`);
+    }
+  },
   link: url => { if (/^https?:\/\//i.test(url)) call('external', { url }).catch(showError); },
 });
 scrollSync = new ScrollSynchronizer({ source: sourceEditor, rich: richEditor, enabled: () => settings.syncScroll && settings.source && settings.rich, visible: pane => pane === 'source' ? settings.source : settings.rich });
@@ -669,11 +1148,16 @@ readingTracker = new ReadingPositionTracker({
   available: point => { find('#reading-return-button').disabled = !point; find('#reading-return-button').title = point ? '回到上次阅读位置' : '暂无阅读记录'; },
   onError: () => toast('阅读位置记录暂不可用，文档保存不受影响。', true),
 });
-for (const element of [sourceEditor.view.scrollDOM, richEditor.container]) {
+function bindReadingIntent(element) {
+  if (!element || element._readingIntentBound) return;
+  element._readingIntentBound = true;
   for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) element.addEventListener(type, () => {
     readingRestoreRequest++; readingTracker.suspended = false; readingTracker.intent();
   }, { passive: true });
 }
+bindReadingIntent(richEditor.container);
+if (sourceEditor.ready) bindReadingIntent(sourceEditor.view.scrollDOM);
+else sourceEditor.onMount(editor => bindReadingIntent(editor.view.scrollDOM));
 function captureReadingPosition() {
   const pane = settings.rich ? 'rich' : settings.source ? 'source' : null;
   if (!pane || !documentInfo.path) return null;
@@ -693,7 +1177,7 @@ async function moveToReadingPosition(point) {
     if (request !== readingRestoreRequest || id !== recoveryDocumentId) return;
     richEditor.flush();
     const anchor = resolveReadingPosition(point, { hash: dirty() ? null : documentInfo.hash, sourceLength: documentSession.source.length, headings: outlineOf(richEditor.parsed), ranges: richEditor.parsed.ranges });
-    const range = !anchor.edge && richEditor.parsed.ranges.find(item => item.from === anchor.from);
+    const range = !anchor.edge && findLastRangeBySourcePos(richEditor.parsed.ranges, anchor.from);
     if (range) richEditor.tables.ensure(range.position + 1);
     for (let frame = 0; frame < 8; frame++) {
       if (request !== readingRestoreRequest || id !== recoveryDocumentId) return;
@@ -714,7 +1198,7 @@ navigationResizeObserver.observe(richEditor.view.dom);
 navigationResizeObserver.observe(richEditor.container);
 richEditor.container.addEventListener('contentvisibilityautostatechange', scheduleOutlineFollow, true);
 
-const speechController = new SpeechController({
+const speechControllerOptions = {
   getVoice: () => normalizeSpeechVoice(settings.speechVoice),
   getRate: () => normalizeSpeechRate(settings.speechRate),
   getPitch: () => normalizeSpeechPitch(settings.speechPitch),
@@ -766,7 +1250,35 @@ const speechController = new SpeechController({
     find('[data-action="speech-prev"]').disabled = state.index <= 0;
     find('[data-action="speech-next"]').disabled = state.index >= state.total - 1;
   },
-});
+};
+
+let realSpeechController = null;
+let speechControllerPromise = null;
+async function ensureSpeechController() {
+  if (realSpeechController) return realSpeechController;
+  if (!speechControllerPromise) {
+    speechControllerPromise = import('./speech-reader.js').then(({ SpeechController }) => {
+      realSpeechController = new SpeechController(speechControllerOptions);
+      return realSpeechController;
+    }).catch(err => {
+      speechControllerPromise = null;
+      throw err;
+    });
+  }
+  return speechControllerPromise;
+}
+
+const speechController = {
+  get active() { return Boolean(realSpeechController?.active); },
+  stop() { realSpeechController?.stop(); },
+  updateVoiceOrRate(restartCurrent) { realSpeechController?.updateVoiceOrRate(restartCurrent); },
+  configureStopTimer() { realSpeechController?.configureStopTimer(); },
+  previewVoice() { ensureSpeechController().then(ctrl => ctrl.previewVoice()).catch(showError); },
+  toggle() { ensureSpeechController().then(ctrl => ctrl.toggle()).catch(showError); },
+  step(delta, manual) { ensureSpeechController().then(ctrl => ctrl.step(delta, manual)).catch(showError); },
+  speakSelection(text, pos) { ensureSpeechController().then(ctrl => ctrl.speakSelection(text, pos)).catch(showError); },
+  start(parsed, startOffset) { ensureSpeechController().then(ctrl => ctrl.start(parsed, startOffset)).catch(showError); },
+};
 
 function toggleReadAloud() {
   if (speechController.active) {
@@ -776,7 +1288,7 @@ function toggleReadAloud() {
   richEditor.flush();
   if (hasSelectedText() && selection.to > selection.from) {
     const selectedText = documentSession.source.slice(selection.from, selection.to);
-    const range = richEditor.parsed?.ranges?.find(r => selection.from >= r.from && selection.from <= r.to);
+    const range = findLastRangeBySourcePos(richEditor.parsed?.ranges, selection.from);
     find('#selection-tools').hidden = true;
     speechController.speakSelection(selectedText, range ? range.position : null);
     return;
@@ -792,7 +1304,7 @@ function speakSelectedRange() {
   }
   richEditor.flush();
   const selectedText = documentSession.source.slice(selection.from, selection.to);
-  const range = richEditor.parsed?.ranges?.find(r => selection.from >= r.from && selection.from <= r.to);
+  const range = findLastRangeBySourcePos(richEditor.parsed?.ranges, selection.from);
   find('#selection-tools').hidden = true;
   speechController.speakSelection(selectedText, range ? range.position : null);
 }
@@ -820,6 +1332,7 @@ function captureDocumentState() {
   entry.state.savedRevision = savedRevision;
   entry.state.selection = { ...selection };
   entry.state.view = { sourceTop: sourceEditor.view.scrollDOM.scrollTop, richTop: find('#rich-editor').scrollTop, activePane };
+  entry.state.jumpHistory = { back: [...jumpHistoryBack], forward: [...jumpHistoryForward] };
   entry.state.search = { query: find('#search-input').value, replacement: find('#replace-input')?.value || '' };
   entry.dirty = dirty();
   entry.info = { ...entry.info, ...documentInfo };
@@ -1180,6 +1693,7 @@ let shareCardRenderedHtml = '';
 
 async function buildAstRichHtml(markdownInput, theme = 'jade') {
   const raw = String(markdownInput ?? documentSession.source ?? '').trim();
+  const { renderRichFragmentHtml } = await loadRichShare();
   return renderRichFragmentHtml(raw, {
     theme,
     codeColors: settings.codeColors || {},
@@ -1253,6 +1767,7 @@ async function exportShareCardPng() {
     const title = (documentInfo.name || '未命名手稿').replace(/\.md$/i, '');
     const dateText = find('#share-card-date')?.textContent || '';
     const wordCountText = find('#share-card-wordcount')?.textContent || '';
+    const { rasterizeShareCardToPng } = await loadRichShare();
     const result = await rasterizeShareCardToPng({
       sheetElement: find('#share-card-sheet'),
       theme: shareCardTheme,
@@ -1554,6 +2069,12 @@ function promptCreateFolderEntry(parentDir, kind = 'file') {
       if (res?.opened) {
         if (workspaceEnabled) await addOpenedDocuments(res.opened);
         else await loadDocument(res.opened);
+        // Place cursor at the editable body line of the newly created Markdown file (not before `# 标题`)
+        const endPos = documentSession.source.length;
+        selection = { from: endPos, to: endPos };
+        setSelection(endPos, endPos);
+        if (activePane === 'source' && settings.source) sourceEditor.focus();
+        else if (settings.rich) richEditor.focus();
         renderMountedFolderTree();
       }
       toast(isDir ? `已创建文件夹：${res?.entry?.name || value}` : `已新建文档：${res?.entry?.name || value}`);
@@ -1640,23 +2161,88 @@ function promptDeleteFolderEntry(targetInfo) {
 }
 
 // --- P1-2: Floating #table-tools Positioning & TSV/CSV Copy ---
+let pinnedTableContext = null;
+function setTableAffixEditorOpen(open, focusInput = false) {
+  const editor = find('#table-affix-editor');
+  const trigger = find('[data-action="table-affix-column"]');
+  if (!editor) return;
+  editor.hidden = !open;
+  if (trigger) {
+    trigger.classList.toggle('active', Boolean(open));
+    trigger.setAttribute('aria-expanded', String(Boolean(open)));
+  }
+  if (open && focusInput) {
+    requestAnimationFrame(() => find('#table-affix-prefix')?.focus());
+  }
+}
+function runTableColumnAffix(prefix = '', suffix = '') {
+  const pre = String(prefix ?? '');
+  const suf = String(suffix ?? '');
+  if (!pre && !suf) {
+    toast('请输入至少一个前缀或后缀字符', true);
+    return false;
+  }
+  if (pinnedTableContext && richEditor?.view) {
+    const ctxNow = richEditor.findActiveTableContext();
+    if (!ctxNow && pinnedTableContext.tablePos < richEditor.view.state.doc.content.size) {
+      const resOp = richEditor.applyActiveTableColumnAffix(pre, suf, pinnedTableContext);
+      const applied = resOp.cmd(richEditor.view.state, richEditor.view.dispatch);
+      syncTableToolsState();
+      if (applied) {
+        const r = resOp.getResult();
+        const label = `${r.prefix}${r.prefix && r.suffix ? '…' : ''}${r.suffix}`;
+        toast(r.wrapped
+          ? `已为当前列 ${r.count} 个单元格添加前后缀 ${label}（可 Ctrl+Z 撤销）`
+          : `已剥离当前列 ${r.count} 个单元格的前后缀 ${label}（可 Ctrl+Z 撤销）`);
+        return true;
+      }
+    }
+  }
+  const res = richEditor.format('table-affix-column', { prefix: pre, suffix: suf });
+  syncTableToolsState();
+  if (res && res.count > 0) {
+    const label = `${res.prefix}${res.prefix && res.suffix ? '…' : ''}${res.suffix}`;
+    toast(res.wrapped
+      ? `已为当前列 ${res.count} 个单元格添加前后缀 ${label}（可 Ctrl+Z 撤销）`
+      : `已剥离当前列 ${res.count} 个单元格的前后缀 ${label}（可 Ctrl+Z 撤销）`);
+    return true;
+  }
+  toast('当前列没有可添加或剥离前后缀的文本单元格', true);
+  return false;
+}
 function syncTableToolsState() {
   const bar = find('#table-tools');
   if (!bar) return;
-  if (activePane !== 'rich' || !settings.rich || find('dialog[open]')) {
+  if (activePane !== 'rich' || !settings.rich || find('dialog[open]:not(#command-palette-dialog)')) {
+    pinnedTableContext = null;
+    setTableAffixEditorOpen(false);
     bar.hidden = true;
     return;
   }
-  const ctx = richEditor.findActiveTableContext();
+  if (find('#command-palette-dialog[open]')) {
+    bar.hidden = true;
+    return;
+  }
+  let ctx = richEditor.findActiveTableContext();
+  if (ctx) {
+    pinnedTableContext = ctx;
+  } else if (pinnedTableContext) {
+    ctx = pinnedTableContext;
+  } else {
+    pinnedTableContext = null;
+  }
   if (!ctx) {
+    setTableAffixEditorOpen(false);
     bar.hidden = true;
     return;
   }
-  let tableDom = null;
-  try {
-    const domAt = richEditor.view.domAtPos(ctx.tableStart);
-    tableDom = (domAt.node.nodeType === 1 ? domAt.node : domAt.node.parentElement)?.closest('table');
-  } catch {}
+  let tableDom = richEditor.tables?.getDomElement?.(ctx.tableNode)?.querySelector('table') || null;
+  if (!tableDom) {
+    try {
+      const domAt = richEditor.view.domAtPos(ctx.tableStart);
+      tableDom = (domAt.node.nodeType === 1 ? domAt.node : domAt.node.parentElement)?.closest('table');
+    } catch {}
+  }
   if (!tableDom) {
     tableDom = document.getSelection()?.anchorNode?.parentElement?.closest('#rich-editor table');
   }
@@ -1670,16 +2256,50 @@ function syncTableToolsState() {
     btn.classList.toggle('active', isPressed);
     btn.setAttribute('aria-pressed', String(isPressed));
   }
+  const freezeBtn = bar.querySelector('[data-action="table-freeze-col"]');
+  if (freezeBtn) {
+    const isFrozen = richEditor.isActiveTableFirstColFrozen(ctx);
+    freezeBtn.classList.toggle('active', isFrozen);
+    freezeBtn.setAttribute('aria-pressed', String(isFrozen));
+    freezeBtn.textContent = isFrozen ? '已冻首列' : '冻结首列';
+  }
+  const viewSortBtn = bar.querySelector('[data-action="table-view-sort"]');
+  if (viewSortBtn) {
+    const vs = richEditor.activeTableViewSortState(ctx);
+    const activeCol = ctx.columns?.[0] ?? 0;
+    const isSortedOnCol = Boolean(vs && vs.col === activeCol);
+    const hasAnyViewSort = Boolean(vs);
+    viewSortBtn.classList.toggle('active', hasAnyViewSort);
+    viewSortBtn.setAttribute('aria-pressed', String(hasAnyViewSort));
+    viewSortBtn.textContent = isSortedOnCol
+      ? (vs.dir === 'asc' ? '视图↑' : '视图↓')
+      : (hasAnyViewSort ? '恢复原序' : '视图⇅');
+  }
+  const resetWidthBtn = bar.querySelector('[data-action="table-reset-colwidth"]');
+  if (resetWidthBtn) {
+    resetWidthBtn.hidden = !richEditor.hasActiveTableCustomWidths(ctx);
+  }
+  const dupBtn = bar.querySelector('[data-action="table-highlight-duplicates"]');
+  if (dupBtn) {
+    const dupState = richEditor.activeTableDuplicateCheckState(ctx);
+    const activeCol = ctx.columns?.[0] ?? 0;
+    const isCheckedOnCol = Boolean(dupState && dupState.col === activeCol);
+    dupBtn.classList.toggle('active', Boolean(dupState));
+    dupBtn.setAttribute('aria-pressed', String(Boolean(dupState)));
+    dupBtn.textContent = isCheckedOnCol && dupState.dupCount > 0 ? `查重(${dupState.dupCount})` : '查重';
+  }
   const colStatsEl = find('#table-col-stats');
   if (colStatsEl) {
     const colStats = richEditor.activeTableColumnStats();
     if (colStats) {
       colStatsEl.hidden = false;
-      colStatsEl.textContent = `Σ ${colStats.sumText} · 均 ${colStats.avgText}`;
-      colStatsEl.title = `当前列共 ${colStats.count} 个数值单元格：合计 ${colStats.sumText}，均值 ${colStats.avgText}`;
+      colStatsEl.textContent = colStats.summaryText;
+      colStatsEl.dataset.statsDetail = colStats.detailText;
+      colStatsEl.title = `${colStats.detailText}（点击复制）`;
     } else {
       colStatsEl.hidden = true;
       colStatsEl.textContent = '';
+      delete colStatsEl.dataset.statsDetail;
     }
   }
   bar.hidden = false;
@@ -1712,7 +2332,41 @@ async function copyActiveTable(kind = 'tsv') {
   try {
     await navigator.clipboard?.writeText?.(content);
   } catch {}
-  toast(kind === 'csv' ? '已复制表格为 CSV' : '已复制表格为 TSV（可直接粘贴到 Excel）');
+  toast(kind === 'markdown' ? '已复制整张表格为 Markdown' : kind === 'csv' ? '已复制表格为 CSV' : '已复制表格为 TSV（可直接粘贴到 Excel）');
+}
+
+async function copyActiveTableColumn() {
+  const ctx = richEditor.findActiveTableContext() || pinnedTableContext;
+  const payload = richEditor.exportActiveTableColumn({ includeHeader: true, ctxOverride: ctx });
+  if (!payload?.text) {
+    toast('未检测到可复制的活动列', true);
+    return;
+  }
+  window.__lastCopiedTableColumn = payload.text;
+  try {
+    await navigator.clipboard?.writeText?.(payload.text);
+  } catch {}
+  const colLabel = payload.columns.length > 1
+    ? `${payload.columns.length} 列`
+    : (payload.header ? `「${payload.header}」列` : `第 ${payload.columns[0] + 1} 列`);
+  toast(`已复制${colLabel}数据（共 ${payload.rowCount} 行）`);
+}
+
+async function copyActiveTableRow() {
+  const ctx = richEditor.findActiveTableContext() || pinnedTableContext;
+  const payload = richEditor.exportActiveTableRow({ ctxOverride: ctx });
+  if (!payload || typeof payload.text !== 'string' || !payload.rows?.length) {
+    toast('未检测到可复制的活动行', true);
+    return;
+  }
+  window.__lastCopiedTableRow = payload.text;
+  try {
+    await navigator.clipboard?.writeText?.(payload.text);
+  } catch {}
+  const rowLabel = payload.rows.length > 1
+    ? `${payload.rows.length} 行`
+    : (payload.isHeader ? '表头行' : `第 ${payload.rows[0]} 行`);
+  toast(`已复制${rowLabel}数据（共 ${payload.colCount} 列）`);
 }
 
 // --- P1-3: Global Command Palette + Word & Reading Statistics Popover ---
@@ -1738,22 +2392,86 @@ function buildCommandPaletteCatalog() {
     { id: 'cmd:view-source', category: '视图与专注', label: '切换至纯 Markdown 源码视图', shortcut: '', icon: 'code-2', keywords: 'source markdown code 源码模式', run: () => action('source') },
     { id: 'cmd:sidebar', category: '视图与专注', label: settings.sidebar ? '隐藏左侧文档导航栏' : '展开左侧文档导航栏', shortcut: scMap['sidebar'] || 'Ctrl+Shift+O', icon: 'panel-left-open', keywords: 'sidebar outline workspace 侧边栏 大纲 目录', run: () => action('sidebar') },
     { id: 'cmd:focus', category: '视图与专注', label: settings.focus ? '退出专注模式' : '开启专注模式', shortcut: scMap['focus'] || 'F8', icon: 'focus', keywords: 'focus zen 专注 沉浸', run: () => action('focus') },
+    { id: 'cmd:toolbar-compact', category: '视图与专注', label: settings.toolbarCompact ? '展开完整排版工具栏' : '精简排版工具栏（阅读极简模式）', shortcut: '', icon: 'more-horizontal', keywords: 'toolbar compact minimal 精简 工具栏 收起 极简', run: () => action('toggle-toolbar-compact') },
     { id: 'cmd:focus-spotlight', category: '视图与专注', label: settings.focusSpotlight ? '关闭专注段落聚光灯' : '开启专注段落聚光灯（淡化非当前段）', shortcut: '', icon: 'focus', keywords: 'spotlight paragraph dim 聚光灯 段落专注 淡化', run: () => { settings.focusSpotlight = !settings.focusSpotlight; if (settings.focusSpotlight && !settings.focus) settings.focus = true; applySettings(); toast(settings.focusSpotlight ? '已开启段落聚光灯专注' : '已关闭段落聚光灯'); } },
     { id: 'cmd:typewriter', category: '视图与专注', label: settings.typewriter ? '关闭打字机居中滚动' : '开启打字机居中滚动', shortcut: scMap['typewriter'] || 'F9', icon: 'align-center', keywords: 'typewriter 打字机 居中', run: () => action('typewriter') },
     { id: 'cmd:format-typography', category: '排版与插入', label: '一键中英混排与空白规范美化（可撤销）', shortcut: scMap['format-typography'] || 'Ctrl+Shift+F', icon: 'pencil', keywords: 'format typography cjk spacing pangu 排版 美化 中英文 空格 规范', run: () => action('format-typography') },
     { id: 'cmd:time-machine', category: '文件与目录', label: '打开当前文档时光机（本地历史快照对比与恢复）', shortcut: '', icon: 'history', keywords: 'snapshot time machine version diff 时光机 本地历史 版本对比 恢复快照', run: () => openHistoryModal('snapshots') },
     { id: 'cmd:mindmap', category: '视图与专注', label: '打开章节结构思维导图', shortcut: '', icon: 'workflow', keywords: 'mindmap outline graph 思维导图 脑图 结构图', run: () => action('open-mindmap') },
+    { id: 'cmd:fold-all-headings', category: '视图与专注', label: '收起全部章节内容（仅保留标题骨架）', shortcut: '', icon: 'chevron-right', keywords: 'fold collapse headings sections 收起 折叠 全部章节 标题', run: () => action('fold-all-headings') },
+    { id: 'cmd:unfold-all-headings', category: '视图与专注', label: '展开全部已收起章节', shortcut: '', icon: 'chevron-down', keywords: 'unfold expand headings sections 展开 全部章节 标题', run: () => action('unfold-all-headings') },
+    { id: 'cmd:outline-toggle-fold-all', category: '视图与专注', label: '目录侧栏：一键折叠 / 展开全部目录层级', shortcut: '', icon: 'panel-left-open', keywords: 'outline tree collapse expand all 目录 大纲 树 一键 折叠全部 展开全部 层级', run: () => { if (!settings.sidebar) { settings.sidebar = true; applySettings(); } setNavigationTab('outline'); action('outline-toggle-fold-all'); } },
+    { id: 'cmd:highlight-index', category: '视图与专注', label: '打开阅读高亮标记索引（跳转与管理）', shortcut: '', icon: 'highlighter', keywords: 'highlight mark index 标记 高亮 批注 索引', run: () => action('toggle-highlight-index') },
     { id: 'cmd:word-stats', category: '视图与专注', label: '查看详细字数与阅读时长统计', shortcut: '', icon: 'file-text', keywords: 'word count statistics reading time 字数统计 阅读时间', run: () => openWordStatsPopover(true) },
     { id: 'cmd:search', category: '搜索与编辑', label: '在当前文档中查找与替换', shortcut: scMap['search'] || 'Ctrl+F', icon: 'search', keywords: 'find search replace regex 查找 替换 正则', run: () => action('search') },
     { id: 'cmd:workspace-search', category: '搜索与编辑', label: '跨文档工作空间全文检索', shortcut: '', icon: 'search', keywords: 'workspace global search 跨文档 全文搜索', run: () => { if (!settings.sidebar) { settings.sidebar = true; applySettings(); } setNavigationTab('workspace'); find('#workspace-search-input')?.focus(); } },
     { id: 'cmd:format-h1', category: '排版与插入', label: '设为一级标题 (H1)', shortcut: '', icon: 'heading-1', keywords: 'h1 heading 1 一级标题', run: () => action('heading-1') },
     { id: 'cmd:format-h2', category: '排版与插入', label: '设为二级标题 (H2)', shortcut: '', icon: 'heading-2', keywords: 'h2 heading 2 二级标题', run: () => action('heading-2') },
     { id: 'cmd:format-h3', category: '排版与插入', label: '设为三级标题 (H3)', shortcut: '', icon: 'heading-3', keywords: 'h3 heading 3 三级标题', run: () => action('heading-3') },
+    { id: 'cmd:section-promote', category: '排版与插入', label: '当前章节标题整体升级（含子章节 H3→H2）', shortcut: '', icon: 'heading-1', keywords: 'heading promote section level up 章节 标题 整体 升级 提升 层级', run: () => action('heading-promote-section') },
+    { id: 'cmd:section-demote', category: '排版与插入', label: '当前章节标题整体降级（含子章节 H2→H3）', shortcut: '', icon: 'heading-3', keywords: 'heading demote section level down 章节 标题 整体 降级 下调 层级', run: () => action('heading-demote-section') },
+    { id: 'cmd:task-move-up', category: '排版与插入', label: '任务列表当前待办项上移', shortcut: 'Alt+↑', icon: 'check', keywords: 'task todo list move up reorder 待办 任务 清单 上移 排序', run: () => action('task-move-up') },
+    { id: 'cmd:task-move-down', category: '排版与插入', label: '任务列表当前待办项下移', shortcut: 'Alt+↓', icon: 'check', keywords: 'task todo list move down reorder 待办 任务 清单 下移 排序', run: () => action('task-move-down') },
+    { id: 'cmd:insert-callout-note', category: '排版与插入', label: '插入/转为 备注提示块 ([!NOTE])', shortcut: '', icon: 'info', keywords: 'callout alert note 提示块 备注 说明', run: () => action('callout-note') },
+    { id: 'cmd:insert-callout-tip', category: '排版与插入', label: '插入/转为 技巧建议块 ([!TIP])', shortcut: '', icon: 'book-open', keywords: 'callout alert tip 技巧 建议 最佳实践', run: () => action('callout-tip') },
+    { id: 'cmd:insert-callout-important', category: '排版与插入', label: '插入/转为 重要高亮块 ([!IMPORTANT])', shortcut: '', icon: 'highlighter', keywords: 'callout alert important 重要 核心 要点', run: () => action('callout-important') },
+    { id: 'cmd:insert-callout-warning', category: '排版与插入', label: '插入/转为 注意警示块 ([!WARNING])', shortcut: '', icon: 'info', keywords: 'callout alert warning 注意 警示 风险', run: () => action('callout-warning') },
+    { id: 'cmd:insert-callout-caution', category: '排版与插入', label: '插入/转为 高危警告块 ([!CAUTION])', shortcut: '', icon: 'info', keywords: 'callout alert caution danger 警告 高危 禁止', run: () => action('callout-caution') },
+    { id: 'cmd:callout-default-fold', category: '排版与插入', label: '提示块：切换默认折叠标记 ([!TYPE] ↔ + ↔ -)', shortcut: '', icon: 'info', keywords: 'callout fold default collapse expand plus minus 提示块 默认折叠 默认展开 默认收起 折叠标记', run: () => action('callout-default-fold') },
+    { id: 'cmd:callout-rename-title', category: '排版与插入', label: '提示块：自定义提示块标题 ([!TYPE] 标题)', shortcut: '', icon: 'pencil', keywords: 'callout rename title custom header 提示块 自定义标题 改标题 重命名', run: () => action('callout-rename-title') },
+    { id: 'cmd:quote-unwrap', category: '排版与插入', label: '解除引用/提示块层级（还原为正文段落）', shortcut: '', icon: 'quote', keywords: 'blockquote callout unwrap lift plain paragraph 解除引用 取消引用 还原正文 提示块', run: () => action('quote-unwrap') },
+    { id: 'cmd:quote-merge', category: '排版与插入', label: '合并相邻引用块（合并连续 > 引用）', shortcut: '', icon: 'quote', keywords: 'blockquote merge join adjacent 合并引用 相邻引用 连续引用', run: () => action('quote-merge') },
     { id: 'cmd:insert-table', category: '排版与插入', label: '插入 Markdown 表格…', shortcut: '', icon: 'table-2', keywords: 'table insert 插入表格', run: () => action('table') },
+    { id: 'cmd:table-col-left', category: '排版与插入', label: '表格当前列左移', shortcut: 'Alt+Shift+←', icon: 'table-2', keywords: 'table column move left 表格 列左移 左移列', run: () => action('column-move-left') },
+    { id: 'cmd:table-col-right', category: '排版与插入', label: '表格当前列右移', shortcut: 'Alt+Shift+→', icon: 'table-2', keywords: 'table column move right 表格 列右移 右移列', run: () => action('column-move-right') },
+    { id: 'cmd:table-copy-column', category: '排版与插入', label: '复制表格当前列数据', shortcut: '', icon: 'copy', keywords: 'table copy column 表格 拷列 复制当前列 提取列', run: () => action('table-copy-column') },
+    { id: 'cmd:table-clear-column', category: '排版与插入', label: '清空表格当前列数据（保留表头）', shortcut: '', icon: 'table-2', keywords: 'table clear column 表格 清列 清空列 保留表头', run: () => action('table-clear-column') },
     { id: 'cmd:insert-code', category: '排版与插入', label: '插入代码块…', shortcut: '', icon: 'code-2', keywords: 'code block fence 代码块', run: () => action('code-block') },
+    { id: 'cmd:code-format', category: '排版与插入', label: '代码块美化格式化（JSON / YAML 2 空格缩进）', shortcut: '', icon: 'code-2', keywords: 'code format json yaml pretty 美化 格式化 代码块 缩进', run: () => action('code-format') },
+    { id: 'cmd:code-normalize-indent', category: '排版与插入', label: '代码块规范缩进（剥离公共缩进与行尾空白）', shortcut: '', icon: 'code-2', keywords: 'code normalize dedent indent tab 代码块 规范缩进 去缩进 清理空白', run: () => action('code-normalize-indent') },
+    { id: 'cmd:code-toggle-linenos', category: '排版与插入', label: '代码块：显示 / 隐藏当前代码块独立行号', shortcut: '', icon: 'code-2', keywords: 'code block line numbers linenos toggle 代码块 行号 独立行号 切换', run: () => action('code-toggle-linenos') },
+    { id: 'cmd:code-clear-highlights', category: '排版与插入', label: '代码块：清除当前代码块全部高亮行标记', shortcut: '', icon: 'code-2', keywords: 'code block highlight clear lines 代码块 高亮行 清除 取消高亮', run: () => action('code-clear-highlights') },
+    { id: 'cmd:code-copy-details', category: '导出与分享', label: '代码块：复制为 <details> 折叠块', shortcut: '', icon: 'copy', keywords: 'code block copy details summary collapsible 折叠块 复制 代码块 details', run: () => action('code-copy-details') },
+    { id: 'cmd:code-copy-quote', category: '导出与分享', label: '代码块：复制为 > 引用代码块', shortcut: '', icon: 'quote', keywords: 'code block copy blockquote quote 引用块 复制 代码块', run: () => action('code-copy-quote') },
     { id: 'cmd:insert-math', category: '排版与插入', label: '插入 LaTeX 数学公式块…', shortcut: '', icon: 'sigma', keywords: 'math latex formula 数学公式', run: () => action('math') },
     { id: 'cmd:insert-diagram', category: '排版与插入', label: '插入 Mermaid 流程图…', shortcut: '', icon: 'workflow', keywords: 'mermaid diagram chart 流程图 时序图', run: () => action('diagram') },
+    { id: 'cmd:table-copy-row', category: '排版与插入', label: '复制当前表格行内容 (TSV)', shortcut: '', icon: 'rows-3', keywords: 'table copy row tsv 复制 表格 当前行 拷行', run: () => action('table-copy-row') },
+    { id: 'cmd:table-duplicate-row', category: '排版与插入', label: '克隆当前表格行到下方', shortcut: 'Alt+Shift+↓', icon: 'rows-3', keywords: 'table duplicate clone row 克隆 复制行 复行 表格', run: () => action('table-duplicate-row') },
+    { id: 'cmd:table-clear-row', category: '排版与插入', label: '清空表格当前行内容（保留行结构）', shortcut: '', icon: 'rows-3', keywords: 'table clear row 表格 清行 清空当前行 保留行结构', run: () => action('table-clear-row') },
+    { id: 'cmd:table-compact-empty-rows', category: '排版与插入', label: '移除表格内全部空白数据行', shortcut: '', icon: 'rows-3', keywords: 'table compact remove empty rows 表格 去空行 删除空行 紧凑化', run: () => action('table-compact-empty-rows') },
+    { id: 'cmd:table-format-numbers', category: '排版与插入', label: '表格当前列千分位数字格式化', shortcut: '', icon: 'table-2', keywords: 'table format thousands number comma 表格 千分位 数字 金额 格式化 逗号', run: () => action('table-format-numbers') },
+    { id: 'cmd:table-code-column', category: '排版与插入', label: '表格当前列批量包裹 / 解除行内代码 (`code`)', shortcut: '', icon: 'code-2', keywords: 'table column inline code backtick wrap unwrap 表格 代码列 反引号 字段名 等宽 批量包裹', run: () => action('table-code-column') },
+    { id: 'cmd:table-affix-column', category: '排版与插入', label: '表格当前列批量添加 / 剥离前后缀（￥ / $ / % / 单位）…', shortcut: '', icon: 'table-2', keywords: 'table column prefix suffix unit currency percent affix 表格 前缀 后缀 前后缀 单位 货币 百分号 批量', run: () => { syncTableToolsState(); setTableAffixEditorOpen(true, true); } },
+    { id: 'cmd:table-case-upper', category: '排版与插入', label: '表格当前列批量转为全大写 (UPPERCASE)', shortcut: '', icon: 'table-2', keywords: 'table column uppercase case 表格 当前列 大写 全大写 大小写', run: () => action('table-case-upper') },
+    { id: 'cmd:table-case-lower', category: '排版与插入', label: '表格当前列批量转为全小写 (lowercase)', shortcut: '', icon: 'table-2', keywords: 'table column lowercase case 表格 当前列 小写 全小写 大小写', run: () => action('table-case-lower') },
+    { id: 'cmd:table-case-title', category: '排版与插入', label: '表格当前列批量转为首字母大写 (Title Case)', shortcut: '', icon: 'table-2', keywords: 'table column title case capitalize 表格 当前列 首字母大写 大小写', run: () => action('table-case-title') },
+    { id: 'cmd:table-trim-column', category: '排版与插入', label: '表格当前列批量清理首尾空白与多余空格', shortcut: '', icon: 'table-2', keywords: 'table column trim whitespace spaces 表格 当前列 去空 去空白 清理空格', run: () => action('table-trim-column') },
+    { id: 'cmd:table-swap-header', category: '排版与插入', label: '表格首行与表头一键互换 (首行↔表头)', shortcut: '', icon: 'table-2', keywords: 'table swap header first row 表格 表头 首行 互换 交换', run: () => action('table-swap-header') },
+    { id: 'cmd:table-transpose', category: '排版与插入', label: '表格行列一键转置 (R×C ↔ C×R)', shortcut: '', icon: 'table-2', keywords: 'table transpose rows columns pivot 表格 转置 行列互换 行转列 列转行', run: () => action('table-transpose') },
+    { id: 'cmd:table-freeze-col', category: '排版与插入', label: '表格首列横向冻结 / 解冻（不改动源码）', shortcut: '', icon: 'columns-2', keywords: 'table freeze sticky first column 表格 冻结首列 固定首列 横向滚动', run: () => action('table-freeze-col') },
+    { id: 'cmd:table-highlight-duplicates', category: '排版与插入', label: '表格当前列重复项视图查重标记', shortcut: '', icon: 'table-2', keywords: 'table duplicate check highlight column 表格 查重 重复项 重复值 标记', run: () => action('table-highlight-duplicates') },
+    { id: 'cmd:table-dedup-column', category: '排版与插入', label: '表格按当前列一键去重（仅保留唯一行）', shortcut: '', icon: 'table-2', keywords: 'table deduplicate unique rows column remove duplicates 表格 去重 唯一行 删除重复行 按列去重', run: () => action('table-dedup-column') },
+    { id: 'cmd:table-number-column', category: '排版与插入', label: '表格当前列一键自动编号 / 生成序号列 (1, 2, 3…)', shortcut: '', icon: 'list-ordered', keywords: 'table number sequence auto index column 表格 编号 自动编号 序号列 连续序号', run: () => action('table-number-column') },
+    { id: 'cmd:table-fill-blanks', category: '排版与插入', label: '表格空白单元格批量填入占位符（—）', shortcut: '', icon: 'table-2', keywords: 'table fill blank empty cells placeholder 表格 补空位 填充 空白 单元格 占位符', run: () => action('table-fill-blanks') },
+    { id: 'cmd:table-align-all-left', category: '排版与插入', label: '表格全表列统一左对齐', shortcut: '', icon: 'align-left', keywords: 'table align all left unify 表格 全表 统一 左对齐', run: () => action('table-align-all-left') },
+    { id: 'cmd:table-align-all-center', category: '排版与插入', label: '表格全表列统一居中对齐', shortcut: '', icon: 'align-center', keywords: 'table align all center unify 表格 全表 统一 居中对齐', run: () => action('table-align-all-center') },
+    { id: 'cmd:table-align-all-right', category: '排版与插入', label: '表格全表列统一右对齐', shortcut: '', icon: 'align-right', keywords: 'table align all right unify 表格 全表 统一 右对齐', run: () => action('table-align-all-right') },
+    { id: 'cmd:edit-link', category: '排版与插入', label: '行内编辑当前位置超链接…', shortcut: '', icon: 'link', keywords: 'link edit url href 编辑 链接 地址 标题', run: () => enterLinkInlineEdit() },
+    { id: 'cmd:code-rename-title', category: '排版与插入', label: '代码块：行内修改或新增头部文件名标题 (title="...")', shortcut: '', icon: 'code-2', keywords: 'code block rename title filename header 代码块 标题 文件名 重命名 头部标签', run: () => action('code-rename-title') },
+    { id: 'cmd:task-toggle-all', category: '排版与插入', label: '任务列表：全选完成 / 重置当前列表全部任务', shortcut: '', icon: 'check', keywords: 'task todo checklist check all uncheck reset toggle 待办 任务列表 全选 全部完成 重置全部 批量勾选', run: () => action('task-toggle-all') },
+    { id: 'cmd:task-copy-pending', category: '阅读与标记', label: '任务列表：一键仅复制未完成任务清单为 Markdown', shortcut: '', icon: 'copy', keywords: 'task todo copy pending uncompleted markdown 待办 任务列表 复制 未完成 清单', run: () => action('task-copy-pending') },
+    { id: 'cmd:task-copy-completed', category: '阅读与标记', label: '任务列表：一键仅复制已完成任务清单为 Markdown', shortcut: '', icon: 'copy', keywords: 'task todo copy completed done markdown 待办 任务列表 复制 已完成 清单', run: () => action('task-copy-completed') },
+    { id: 'cmd:task-filter-pending', category: '阅读与标记', label: '任务列表：仅看未完成 / 显示全部（不改动原文）', shortcut: '', icon: 'check', keywords: 'task todo checklist filter pending hide completed 待办 任务列表 仅看未完成 隐藏已完成 筛选 只读', run: () => action('task-filter-pending') },
+    { id: 'cmd:task-due-today', category: '排版与插入', label: '任务列表：添加 / 移除今日截止标记 (📅 YYYY-MM-DD)', shortcut: 'Alt+D', icon: 'check', keywords: 'task todo due today deadline date 待办 任务列表 今日截止 截止日期 期限', run: () => action('task-due-today') },
+    { id: 'cmd:task-sort-completed', category: '排版与插入', label: '任务列表：将已勾选任务自动沉底', shortcut: '', icon: 'check', keywords: 'task todo checklist sort completed 待办 任务列表 已完成 沉底 排序 归底', run: () => action('task-sort-completed') },
+    { id: 'cmd:task-prune-completed', category: '排版与插入', label: '任务列表：清理已勾选的完成项', shortcut: '', icon: 'trash-2', keywords: 'task todo checklist clear prune archive completed 待办 任务列表 清理 删除 已完成 归档', run: () => action('task-prune-completed') },
+    { id: 'cmd:footnote-renumber', category: '排版与插入', label: '脚注：按正文引用顺序一键重排全文数字脚注编号 ([^1], [^2]…)', shortcut: '', icon: 'list-ordered', keywords: 'footnote renumber sequence citation 脚注 重排 顺序编号 引用编号', run: () => action('footnote-renumber') },
+    { id: 'cmd:outline-copy-section', category: '阅读与标记', label: '目录：复制当前章节及子章节纯净 Markdown', shortcut: '', icon: 'copy', keywords: 'outline section heading copy markdown 目录 章节 复制 当前章节 纯净', run: () => action('outline-copy-section') },
+    { id: 'cmd:section-focus-lock', category: '阅读与标记', label: richEditor.sectionFocusLock ? '章节专注锁定：关闭（恢复全篇正常显示）' : '章节专注锁定：开启（仅高亮当前小节，其余半透明弱化）', shortcut: '', icon: 'focus', keywords: 'section focus lock dim current chapter 章节专注 专注锁定 仅看当前节 半透明', run: () => action('section-focus-lock') },
+    { id: 'cmd:image-copy-markdown', category: '导出与分享', label: '图片：复制当前选中图片为标准 Markdown 链接', shortcut: '', icon: 'copy', keywords: 'image copy markdown link 图片 复制 链接', run: () => action('image-copy-markdown') },
+    { id: 'cmd:image-copy-html', category: '导出与分享', label: '图片：复制当前选中图片为带尺寸/对齐的 HTML <img> 标签', shortcut: '', icon: 'code-2', keywords: 'image copy html img tag width align 图片 复制 HTML 标签 尺寸 对齐', run: () => action('image-copy-html') },
     { id: 'cmd:export', category: '导出与分享', label: '导出文档 (PDF / HTML / Word)…', shortcut: scMap['print'] || 'Ctrl+P', icon: 'download', keywords: 'export pdf html docx word print 导出 打印', run: () => action('print') },
+    { id: 'cmd:export-preflight-check', category: '导出与分享', label: '导出文档前规范化预检摘要（空链接 / 断链锚点 / 未定义脚注 / 未闭合围栏）', shortcut: '', icon: 'check', keywords: 'export preflight lint check broken link anchor fence footnote 导出 预检 规范 检查 断链 锚点', run: () => action('export-preflight-check') },
     { id: 'cmd:copy-rich', category: '导出与分享', label: '复制全文为公众号/飞书内联富文本', shortcut: '', icon: 'copy', keywords: 'copy rich html wechat feishu 富文本 公众号 飞书', run: () => copyMarkdownAsRichText(documentSession.source) },
     { id: 'cmd:share-card', category: '导出与分享', label: '生成高清分享长图卡片…', shortcut: '', icon: 'image-plus', keywords: 'share card png poster 分享长图 卡片 海报', run: () => openShareCardDialog(documentSession.source.slice(Math.min(selection.from, selection.to), Math.max(selection.from, selection.to))) },
     { id: 'cmd:extract-embedded', category: '工具与设置', label: '提取文档内嵌 Base64 图片到本地归档目录', shortcut: '', icon: 'image-plus', keywords: 'extract base64 embedded image 提取 内嵌图片 本地目录', run: () => handleExtractEmbeddedImages() },
@@ -1764,6 +2482,10 @@ function buildCommandPaletteCatalog() {
     { id: 'cmd:settings', category: '工具与设置', label: '打开阅读与排版设置', shortcut: '', icon: 'settings-2', keywords: 'settings theme font 外观 主题 字体 设置', run: () => action('settings') },
     { id: 'cmd:shortcuts', category: '工具与设置', label: '自定义键盘快捷键…', shortcut: '', icon: 'terminal', keywords: 'shortcuts keybindings 快捷键', run: () => action('shortcuts') },
     { id: 'cmd:history', category: '工具与设置', label: '最近打开文档历史记录', shortcut: '', icon: 'history', keywords: 'recent history 历史记录 最近打开', run: () => action('open-history') },
+    { id: 'cmd:toggle-bookmark', category: '阅读与标记', label: findBookmarkNearSelection() ? '移除当前行页内书签' : '在当前位置添加页内书签', shortcut: scMap['toggle-bookmark'] || 'Ctrl+Alt+B', icon: 'bookmark', keywords: 'bookmark mark 添加 移除 页内书签 书签 阅读定位', run: () => action('toggle-bookmark') },
+    { id: 'cmd:jump-back', category: '阅读与标记', label: '后退到文档内跳转前位置', shortcut: 'Alt+←', icon: 'chevron-left', keywords: 'jump back history 后退 返回 跳转前 位置', run: () => action('jump-back') },
+    { id: 'cmd:jump-forward', category: '阅读与标记', label: '前进到文档内跳转后位置', shortcut: 'Alt+→', icon: 'chevron-right', keywords: 'jump forward history 前进 跳转后 位置', run: () => action('jump-forward') },
+    { id: 'cmd:copy-highlights', category: '阅读与标记', label: '复制全部高亮标记为 Markdown 章节摘录', shortcut: '', icon: 'highlighter', keywords: 'highlights excerpts copy markdown 高亮 标记 摘录 复制 引用', run: () => action('copy-highlights-markdown') },
     { id: 'cmd:about', category: '工具与设置', label: '关于 Inklet 墨点与检查更新', shortcut: scMap['about'] || 'F1', icon: 'info', keywords: 'about version update 关于 版本 检查更新', run: () => action('about') },
   ];
 
@@ -1788,6 +2510,18 @@ function buildCommandPaletteCatalog() {
         if (settings.rich) richEditor.navigateHeading(headingIntent(headings, idx));
         else reveal(h.from, h.from);
       },
+    });
+  });
+
+  ensureBookmarksLoadedForDocument().forEach((bm, idx) => {
+    items.push({
+      id: `bookmark:${idx}:${bm.id}`,
+      category: '标记跳转',
+      label: `[书签 L${bm.line || 1}] ${bm.label || '阅读书签'}`,
+      shortcut: '书签',
+      icon: 'bookmark',
+      keywords: `@ bookmark 书签 页内书签 L${bm.line || 1} ${bm.label || ''}`,
+      run: () => reveal(bm.from, bm.from),
     });
   });
 
@@ -1889,6 +2623,7 @@ function executeCommandPaletteItem(index = commandPaletteActiveIndex) {
 function renderWordStatsPopover() {
   const pop = find('#word-stats-popover');
   if (!pop || pop.hidden) return;
+  flushWordCount();
   const stats = detailedDocumentStatistics(documentSession.source, richEditor.parsed?.doc, selection);
   const banner = find('#word-stats-selection-banner');
   if (stats.selection) {
@@ -1938,6 +2673,167 @@ function openWordStatsPopover(forceOpen = null) {
   renderWordStatsPopover();
 }
 
+function deleteHighlightRange(from, to) {
+  if (!documentSession.paint(from, to, null, settings.opacity)) return;
+  sourceEditor.refresh();
+  richEditor.refresh();
+  changed();
+  updateNavigation();
+  updateSelectionToolsState();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+}
+
+async function copyHighlightsAsMarkdown() {
+  const marks = documentSession.highlights || [];
+  if (!marks.length) {
+    toast('当前文档暂无可复制的高亮标记', true);
+    return;
+  }
+  const headings = outlineOf(richEditor.parsed);
+  const title = documentInfo.name || documentTitle() || '文档';
+  const markdown = formatHighlightsAsMarkdown({
+    source: documentSession.source,
+    highlights: marks,
+    title,
+    headings,
+    colorLabels: swatchNames,
+  });
+  if (!markdown) {
+    toast('当前文档暂无有效高亮摘录', true);
+    return;
+  }
+  window.__lastCopiedHighlightsMarkdown = markdown;
+  try {
+    await navigator.clipboard?.writeText?.(markdown);
+  } catch {}
+  toast(`已按章节复制 ${marks.length} 处高亮摘录（Markdown）`);
+}
+
+function renderHighlightIndexPopover() {
+  const pop = find('#highlight-index-popover');
+  if (!pop || pop.hidden) return;
+  const listEl = find('#highlight-index-list');
+  const countEl = find('#highlight-index-count');
+  const copyBtn = find('#highlight-copy-excerpts-btn');
+  const marks = documentSession.highlights || [];
+  const bookmarks = ensureBookmarksLoadedForDocument();
+  if (countEl) countEl.textContent = String(marks.length + bookmarks.length);
+  if (copyBtn) copyBtn.hidden = marks.length === 0;
+  listEl.replaceChildren();
+  if (!marks.length && !bookmarks.length) {
+    const empty = document.createElement('p');
+    empty.className = 'highlight-index-empty';
+    empty.textContent = '当前文档暂无阅读高亮或页内书签。选中文字可添加荧光高亮，按 Ctrl+Alt+B 可添加页内书签。';
+    listEl.append(empty);
+    return;
+  }
+  for (const bm of bookmarks) {
+    const row = document.createElement('div');
+    row.className = 'mark-row bookmark-row';
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'mark-item bookmark-item';
+    const badge = document.createElement('span');
+    badge.className = 'bookmark-line-badge';
+    badge.textContent = `L${bm.line || 1}`;
+    const textSpan = document.createElement('span');
+    textSpan.className = 'bookmark-label-text';
+    textSpan.textContent = bm.label || '阅读书签';
+    jumpBtn.append(badge, textSpan);
+    jumpBtn.title = `页内书签 · 第 ${bm.line || 1} 行`;
+    jumpBtn.addEventListener('click', () => reveal(bm.from, bm.from));
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'mark-delete-btn';
+    delBtn.title = '移除此页内书签';
+    delBtn.setAttribute('aria-label', '移除此页内书签');
+    delBtn.innerHTML = icon('x');
+    delBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      removeBookmarkById(bm.id);
+    });
+    row.append(jumpBtn, delBtn);
+    listEl.append(row);
+  }
+  for (const mark of marks) {
+    const row = document.createElement('div');
+    row.className = 'mark-row';
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'mark-item';
+    jumpBtn.style.borderLeftColor = highlightColors[mark.color] || highlightColors.yellow;
+    const snippet = documentSession.source.slice(mark.from, mark.to).replace(/\s+/g, ' ').trim();
+    jumpBtn.textContent = snippet.slice(0, 120) || '（空白选区）';
+    jumpBtn.title = `${swatchNames[mark.color] || '高亮'} · 点击定位`;
+    jumpBtn.addEventListener('click', () => {
+      reveal(mark.from, mark.to);
+    });
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'mark-delete-btn';
+    delBtn.title = '移除此高亮标记';
+    delBtn.setAttribute('aria-label', '移除此高亮标记');
+    delBtn.innerHTML = icon('x');
+    delBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      deleteHighlightRange(mark.from, mark.to);
+    });
+    row.append(jumpBtn, delBtn);
+    listEl.append(row);
+  }
+  createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.8 }, root: listEl });
+}
+
+function closeHighlightIndexPopover() {
+  const pop = find('#highlight-index-popover');
+  const trigger = find('#highlight-index-trigger');
+  if (pop && !pop.hidden) {
+    pop.hidden = true;
+    trigger?.setAttribute('aria-expanded', 'false');
+    trigger?.classList.remove('active');
+  }
+}
+
+function openHighlightIndexPopover(forceOpen = null) {
+  const pop = find('#highlight-index-popover');
+  const trigger = find('#highlight-index-trigger');
+  if (!pop || !trigger) return;
+  const shouldOpen = forceOpen !== null ? forceOpen : pop.hidden;
+  if (!shouldOpen) {
+    closeHighlightIndexPopover();
+    return;
+  }
+  closeWordStatsPopover();
+  pop.hidden = false;
+  trigger.setAttribute('aria-expanded', 'true');
+  trigger.classList.add('active');
+  renderHighlightIndexPopover();
+}
+
+let readingProgressFrame = null;
+function updateReadingProgressBar() {
+  readingProgressFrame = null;
+  const bar = find('#reading-progress-bar');
+  if (!bar) return;
+  if (settings.showReadingProgress === false) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const scroller = (settings.rich && (activePane === 'rich' || !settings.source))
+    ? find('#rich-editor')
+    : sourceEditor?.view?.scrollDOM;
+  if (!scroller) return;
+  const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  const ratio = maxScroll > 4 ? Math.max(0, Math.min(1, scroller.scrollTop / maxScroll)) : 0;
+  bar.style.setProperty('--reading-progress', ratio.toFixed(4));
+}
+
+function scheduleReadingProgressUpdate() {
+  if (readingProgressFrame !== null) return;
+  readingProgressFrame = requestAnimationFrame(updateReadingProgressBar);
+}
+
 function setNavigationTab(tab) {
   navigationTab = tab;
   for (const button of document.querySelectorAll('[data-tab]')) { const selected = button.dataset.tab === tab; button.classList.toggle('active', selected); button.setAttribute('aria-selected', String(selected)); }
@@ -1964,7 +2860,7 @@ async function switchDocument(id, internal = false) {
     captureDocumentState();
     document.activeElement?.blur();
     if (!workspace.active?.pinned) await recoveryWriter?.flush();
-    clearTimeout(searchTimer); clearTimeout(outlineTimer); clearTimeout(externalTimer); clearTimeout(window.selectionTimer); clearTimeout(statusTimer);
+    clearTimeout(searchTimer); cancelScheduledOutline(); cancelScheduledWordCount(); clearTimeout(externalTimer); clearTimeout(window.selectionTimer); clearTimeout(statusTimer);
     scrollSync.reset();
     const previous = workspace.active;
     if (previous && documentSession.source.length <= 128 * 1024) previous.rendered = richEditor.parsed;
@@ -1975,6 +2871,12 @@ async function switchDocument(id, internal = false) {
     selectDocument(id);
     documentSession = entry.state.session; documentInfo = entry.state.info; savedRevision = entry.state.savedRevision;
     selection = { ...entry.state.selection }; activePane = entry.state.view?.activePane || 'rich';
+    jumpHistoryBack = Array.isArray(entry.state.jumpHistory?.back) ? [...entry.state.jumpHistory.back] : [];
+    jumpHistoryForward = Array.isArray(entry.state.jumpHistory?.forward) ? [...entry.state.jumpHistory.forward] : [];
+    outlineStateLoadedKey = '';
+    lastOutlineStructureKey = null;
+    bookmarksLoadedKey = '';
+    updateJumpHistoryButtons();
     externalSnapshot = null; externalPreviewSnapshot = null; externalRetry = 0; externalRefreshQueued = false;
     find('#external-change').hidden = true;
     find('#image-access').hidden = true;
@@ -2165,6 +3067,8 @@ async function closeDocuments(ids, exit = false) {
     await call('closeDocuments', { ids, discard: modified.length > 0 });
     for (const id of ids) workspace.remove(id);
     readingTracker.forget(ids);
+    if (workspace.entries.size <= 2) trimCodeHighlightCache(320, 4 * 1024 * 1024);
+    else trimCodeHighlightCache();
     renderWorkspace();
     if (exit) await call('finishClose');
     return true;
@@ -2188,11 +3092,60 @@ function toast(message, error = false) {
 }
 function dirty() { return savedRevision !== documentSession.revision; }
 function annotationPayload() { return { version: 1, marks: [...serializeHighlights(documentSession.source, documentSession.highlights), ...documentSession.unresolved] }; }
-function updateWordCount(doc) {
+
+function cancelScheduledWordCount() {
+  if (wordCountIdleHandle !== null) {
+    if (wordCountIdleKind === 'idle' && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(wordCountIdleHandle);
+    } else {
+      clearTimeout(wordCountIdleHandle);
+    }
+    wordCountIdleHandle = null;
+    wordCountIdleKind = null;
+  }
+}
+
+function applyWordCountNow(doc) {
+  if (!doc) return;
+  pendingWordCountDoc = null;
   const counts = wordStatistics(doc);
   find('#word-count').textContent = counts.total.toLocaleString() + ' 字';
   find('#word-count').title = `汉字 ${counts.han.toLocaleString()} · 字母 ${counts.letters.toLocaleString()} · 数字 ${counts.numbers.toLocaleString()}`;
   if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
+}
+
+function flushWordCount() {
+  cancelScheduledWordCount();
+  if (richEditor?.pending !== undefined) {
+    richEditor.flush();
+  }
+  if (pendingWordCountDoc) {
+    applyWordCountNow(pendingWordCountDoc);
+  }
+}
+
+function updateWordCount(doc, opts = null) {
+  const isImmediate = Boolean(opts?.immediate) || documentSession.source.length < LARGE_DOC_IDLE_THRESHOLD;
+  if (isImmediate) {
+    cancelScheduledWordCount();
+    applyWordCountNow(doc);
+    return;
+  }
+  pendingWordCountDoc = doc;
+  if (wordCountIdleHandle !== null) return;
+  wordCountScheduleRuns++;
+  const runIdle = () => {
+    wordCountIdleHandle = null;
+    wordCountIdleKind = null;
+    if (pendingWordCountDoc) applyWordCountNow(pendingWordCountDoc);
+  };
+  if (typeof requestIdleCallback === 'function') {
+    wordCountIdleKind = 'idle';
+    wordCountIdleHandle = requestIdleCallback(runIdle, { timeout: 360 });
+  } else {
+    wordCountIdleKind = 'timeout';
+    wordCountIdleHandle = setTimeout(runIdle, 180);
+  }
 }
 let lastExternalSyncLabel = '';
 function updateStatus() {
@@ -2208,6 +3161,10 @@ function updateStatus() {
   find('#line-info').textContent = `Ln ${line.number}, Col ${Math.max(1, selection.from - line.from + 1)}`;
   find('[data-action="undo"]').disabled = !documentSession.past.length;
   find('[data-action="redo"]').disabled = !documentSession.future.length;
+  const emptyWatermark = find('#empty-doc-watermark');
+  if (emptyWatermark) {
+    emptyWatermark.hidden = Boolean(documentSession.source.length > 0 || richEditor.view?.composing);
+  }
   document.title = (dirty() ? '* ' : '') + documentInfo.name + ' - Inklet 墨点';
   clearTimeout(statusTimer);
   if (workspace.active?.state) {
@@ -2225,10 +3182,31 @@ function updateStatus() {
   const state = { documentId: recoveryDocumentId, dirty: dirty(), name: documentInfo.name, characters: documentSession.source.length };
   if (!incomingTransfer && !detaching) statusTimer = setTimeout(() => call('state', state).catch(() => {}), 50);
 }
+function cancelScheduledOutline() {
+  clearTimeout(outlineTimer);
+  outlineTimer = null;
+  if (outlineIdleHandle !== null) {
+    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(outlineIdleHandle);
+    outlineIdleHandle = null;
+  }
+}
 function changed() {
   updateStatus();
-  clearTimeout(outlineTimer);
-  outlineTimer = setTimeout(updateNavigation, 180);
+  cancelScheduledOutline();
+  const srcLen = documentSession.source.length;
+  const navDelay = srcLen >= 100000 ? 320 : srcLen >= LARGE_DOC_IDLE_THRESHOLD ? 250 : 180;
+  outlineTimer = setTimeout(() => {
+    outlineTimer = null;
+    if (srcLen >= LARGE_DOC_IDLE_THRESHOLD && typeof requestIdleCallback === 'function') {
+      outlineIdleHandle = requestIdleCallback(() => {
+        outlineIdleHandle = null;
+        if (richEditor.pending !== undefined) richEditor.flush();
+        updateNavigation();
+      }, { timeout: 450 });
+    } else {
+      updateNavigation();
+    }
+  }, navDelay);
   if (!find('#search-panel').hidden && find('#search-input').value) scheduleSearch(true);
   if (find('#workspace-search-input')?.value?.trim()) scheduleWorkspaceSearch();
   recoveryWriter?.schedule();
@@ -2365,15 +3343,40 @@ function executeSlashCommand(commandId) {
     changeDocument({ from, to, insert: spec.text }, 'command');
     const nextPos = from + spec.cursorOffset;
     selection = { from: nextPos, to: nextPos };
-    richEditor.load(documentSession.source);
+    richEditor.syncFromSource(documentSession.source);
     if (activePane === 'source') { sourceEditor.reveal(nextPos); sourceEditor.focus(); }
     else { richEditor.reveal(nextPos); richEditor.focus(); }
     setSelection(nextPos, nextPos);
     return;
   }
+  if (commandId === 'image') {
+    if (activePane === 'rich' && settings.rich && richEditor.view) {
+      // Remove `/img` directly in ProseMirror so the empty paragraph on that exact line stays intact!
+      const pmState = richEditor.view.state;
+      const $head = pmState.selection.$head;
+      if ($head.parent.isTextblock) {
+        const blockStart = $head.start();
+        const blockEnd = $head.end();
+        const blockText = $head.parent.textContent || '';
+        if (/^\s*\/[a-zA-Z0-9\u4e00-\u9fa5_-]*\s*$/.test(blockText)) {
+          richEditor.view.dispatch(pmState.tr.delete(blockStart, blockEnd));
+        }
+      }
+      pendingImageInsertTarget = captureCurrentImageInsertTarget();
+      find('#image-input').click();
+      return;
+    }
+    changeDocument({ from, to, insert: '' }, 'command');
+    selection = { from, to: from };
+    richEditor.syncFromSource(documentSession.source);
+    setSelection(from, from);
+    pendingImageInsertTarget = { pane: 'source', sourceFrom: from, sourceTo: from };
+    find('#image-input').click();
+    return;
+  }
   changeDocument({ from, to, insert: '' }, 'command');
   selection = { from, to: from };
-  richEditor.load(documentSession.source);
+  richEditor.syncFromSource(documentSession.source);
   setSelection(from, from);
   action(commandId).catch(showError);
 }
@@ -2414,6 +3417,7 @@ function updateSelectionToolsState() {
 
 function changeDocument(change, origin) {
   if (!documentSession.replace(change)) return;
+  shiftBookmarksOnChange(change);
   searchCursor = mapSearchCursor(searchCursor, change);
   searchWorker?.postMessage({ type: 'change', change, revision: documentSession.revision });
   if (origin !== 'source') sourceEditor.replace(change);
@@ -2431,7 +3435,7 @@ function history(action) {
     searchCursor = mapSearchCursor(searchCursor, diff);
     sourceEditor.replace(diff);
   }
-  richEditor.load(documentSession.source);
+  richEditor.syncFromSource(documentSession.source);
   sourceEditor.refresh();
   searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
   changed();
@@ -2471,6 +3475,8 @@ function setSelection(from, to) {
     } catch { toolbar.hidden = true; }
   }, 130);
   syncTableToolsState();
+  syncBookmarkButtonState();
+  if (activePane === 'source' || !settings.rich) scheduleOutlineFollow();
   if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
 }
 function paint(color) {
@@ -2479,8 +3485,239 @@ function paint(color) {
   updateSelectionToolsState();
   find('#selection-tools').hidden = true;
 }
+function readBookmarksMap() {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function ensureBookmarksLoadedForDocument() {
+  const key = currentOutlineStorageId();
+  if (bookmarksLoadedKey !== key) {
+    bookmarksLoadedKey = key;
+    const map = readBookmarksMap();
+    const list = Array.isArray(map[key]) ? map[key] : [];
+    currentDocBookmarks = list
+      .filter(b => b && Number.isFinite(b.from) && b.from >= 0)
+      .map(b => ({
+        id: String(b.id || `bm-${b.from}`),
+        from: Math.max(0, Math.min(documentSession.source.length, Math.floor(b.from))),
+        label: String(b.label || '').slice(0, 80),
+        line: Math.max(1, Number(b.line) || 1),
+      }))
+      .sort((a, b) => a.from - b.from);
+  }
+  return currentDocBookmarks;
+}
+function persistCurrentBookmarks() {
+  try {
+    const map = readBookmarksMap();
+    const key = currentOutlineStorageId();
+    delete map[key];
+    if (currentDocBookmarks.length > 0) {
+      map[key] = currentDocBookmarks.slice(0, 50);
+    }
+    const keys = Object.keys(map);
+    while (keys.length > 60) delete map[keys.shift()];
+    localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+function computeLineBoundsAt(source, pos) {
+  const safe = Math.max(0, Math.min(source.length, pos));
+  const lineStart = safe > 0 ? source.lastIndexOf('\n', safe - 1) + 1 : 0;
+  const nl = source.indexOf('\n', safe);
+  const lineEnd = nl >= 0 ? nl : source.length;
+  let line = 1;
+  for (let i = 0; i < lineStart; i++) {
+    if (source.charCodeAt(i) === 10) line++;
+  }
+  return { lineStart, lineEnd, line };
+}
+function findBookmarkNearSelection() {
+  ensureBookmarksLoadedForDocument();
+  if (!currentDocBookmarks.length) return null;
+  const { lineStart, lineEnd } = computeLineBoundsAt(documentSession.source, selection.from);
+  return currentDocBookmarks.find(b => b.from >= lineStart && b.from <= lineEnd) || null;
+}
+function syncBookmarkButtonState() {
+  const btn = find('#pane-bookmark-button');
+  if (!btn) return;
+  const active = Boolean(findBookmarkNearSelection());
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
+  btn.title = active ? '移除当前行页内书签 (Ctrl+Alt+B)' : '在当前位置添加页内书签 (Ctrl+Alt+B)';
+}
+function shiftBookmarksOnChange(change) {
+  ensureBookmarksLoadedForDocument();
+  if (!currentDocBookmarks.length || !change) return;
+  const delta = (change.insert?.length || 0) - (change.to - change.from);
+  if (delta === 0) return;
+  let mutated = false;
+  for (const bm of currentDocBookmarks) {
+    if (bm.from >= change.to) {
+      bm.from = Math.max(0, bm.from + delta);
+      mutated = true;
+    } else if (bm.from > change.from) {
+      bm.from = change.from;
+      mutated = true;
+    }
+  }
+  if (mutated) {
+    for (const bm of currentDocBookmarks) {
+      bm.line = computeLineBoundsAt(documentSession.source, bm.from).line;
+    }
+    persistCurrentBookmarks();
+  }
+}
+function toggleBookmarkAtSelection() {
+  richEditor.flush();
+  ensureBookmarksLoadedForDocument();
+  const existing = findBookmarkNearSelection();
+  if (existing) {
+    currentDocBookmarks = currentDocBookmarks.filter(b => b.id !== existing.id);
+    persistCurrentBookmarks();
+    syncBookmarkButtonState();
+    updateNavigation();
+    toast('已移除当前行页内书签');
+    return false;
+  }
+  const src = documentSession.source;
+  const { lineStart, lineEnd, line } = computeLineBoundsAt(src, selection.from);
+  let rawLabel = src.slice(lineStart, lineEnd).replace(/^[#>*\-\d.\s[\]xX]+/, '').replace(/[`*_~=]/g, '').trim();
+  if (!rawLabel) {
+    const headings = outlineOf(richEditor.parsed);
+    const parentH = [...headings].reverse().find(h => h.from <= lineStart);
+    rawLabel = parentH?.text ? `${parentH.text} · 第 ${line} 行` : `第 ${line} 行书签`;
+  }
+  const label = rawLabel.length > 56 ? rawLabel.slice(0, 56) + '…' : rawLabel;
+  currentDocBookmarks.push({
+    id: `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    from: lineStart,
+    line,
+    label,
+  });
+  currentDocBookmarks.sort((a, b) => a.from - b.from);
+  persistCurrentBookmarks();
+  syncBookmarkButtonState();
+  updateNavigation();
+  toast(`已添加页内书签：${label}`);
+  return true;
+}
+function removeBookmarkById(bookmarkId) {
+  ensureBookmarksLoadedForDocument();
+  const next = currentDocBookmarks.filter(b => b.id !== bookmarkId);
+  if (next.length === currentDocBookmarks.length) return;
+  currentDocBookmarks = next;
+  persistCurrentBookmarks();
+  syncBookmarkButtonState();
+  updateNavigation();
+}
 let collapsedOutlineFroms = new Set();
 let outlineFilterQuery = '';
+function currentOutlineStorageId() {
+  const raw = documentInfo?.path || recoveryDocumentId || documentInfo?.name || 'untitled';
+  return String(raw).replaceAll('\\', '/');
+}
+function readOutlineDepthMap() {
+  try {
+    const raw = localStorage.getItem(OUTLINE_DEPTH_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function persistOutlineDepthPreference(depth) {
+  try {
+    const map = readOutlineDepthMap();
+    const key = currentOutlineStorageId();
+    delete map[key];
+    if (depth > 0) map[key] = depth;
+    const keys = Object.keys(map);
+    while (keys.length > 60) delete map[keys.shift()];
+    localStorage.setItem(OUTLINE_DEPTH_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+function collectCollapsibleOutlineFroms() {
+  const froms = [];
+  for (const [index, heading] of outlineEntries.entries()) {
+    const lvl = Math.min(heading.level, 4);
+    const hasChildren = lvl <= 3 && index + 1 < outlineEntries.length && outlineEntries[index + 1].level > heading.level;
+    if (hasChildren) froms.push(heading.from);
+  }
+  return froms;
+}
+function syncOutlineDepthButtons() {
+  const bar = find('#outline-filter-bar');
+  if (!bar) return;
+  for (const btn of bar.querySelectorAll('[data-outline-depth]')) {
+    const active = Number(btn.dataset.outlineDepth) === outlineMaxDepth;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  const foldAllBtn = bar.querySelector('#outline-fold-all-toggle');
+  if (foldAllBtn) {
+    const parentFroms = collectCollapsibleOutlineFroms();
+    const allCollapsed = parentFroms.length > 0 && parentFroms.every(from => collapsedOutlineFroms.has(from));
+    foldAllBtn.classList.toggle('active', allCollapsed);
+    foldAllBtn.setAttribute('aria-pressed', String(allCollapsed));
+    foldAllBtn.textContent = allCollapsed ? '展开全部' : '折叠全部';
+    foldAllBtn.title = allCollapsed ? '一键展开全部目录子章节（不滚动正文）' : '一键折叠全部目录子章节（不滚动正文）';
+  }
+}
+function toggleOutlineFoldAll() {
+  const parentFroms = collectCollapsibleOutlineFroms();
+  if (!parentFroms.length) return { collapsedAll: false, count: 0 };
+  const allCollapsed = parentFroms.every(from => collapsedOutlineFroms.has(from));
+  if (allCollapsed) {
+    applyOutlineDepthRule(0, true);
+    return { collapsedAll: false, count: parentFroms.length };
+  }
+  outlineMaxDepth = -1;
+  collapsedOutlineFroms.clear();
+  for (const from of parentFroms) collapsedOutlineFroms.add(from);
+  syncOutlineDepthButtons();
+  applyOutlineVisibility();
+  return { collapsedAll: true, count: parentFroms.length };
+}
+function applyOutlineDepthRule(depth, persist = true) {
+  const normalized = [0, 1, 2].includes(Number(depth)) ? Number(depth) : 0;
+  outlineMaxDepth = normalized;
+  collapsedOutlineFroms.clear();
+  if (normalized > 0) {
+    for (const [index, heading] of outlineEntries.entries()) {
+      const hasChildren = heading.level <= 3 && index + 1 < outlineEntries.length && outlineEntries[index + 1].level > heading.level;
+      if (hasChildren && heading.level >= normalized) {
+        collapsedOutlineFroms.add(heading.from);
+      }
+    }
+  }
+  syncOutlineDepthButtons();
+  if (persist) persistOutlineDepthPreference(normalized);
+  applyOutlineVisibility();
+}
+function ensureOutlineDepthLoadedForDocument() {
+  const key = currentOutlineStorageId();
+  if (outlineStateLoadedKey !== key) {
+    outlineStateLoadedKey = key;
+    const map = readOutlineDepthMap();
+    const saved = Number(map[key] || 0);
+    outlineMaxDepth = [0, 1, 2].includes(saved) ? saved : 0;
+  }
+  if (outlineMaxDepth > 0) {
+    collapsedOutlineFroms.clear();
+    for (const [index, heading] of outlineEntries.entries()) {
+      const hasChildren = heading.level <= 3 && index + 1 < outlineEntries.length && outlineEntries[index + 1].level > heading.level;
+      if (hasChildren && heading.level >= outlineMaxDepth) {
+        collapsedOutlineFroms.add(heading.from);
+      }
+    }
+  }
+  syncOutlineDepthButtons();
+}
 function applyOutlineVisibility() {
   const query = outlineFilterQuery.trim().toLowerCase();
   let hiddenBelowLevel = Infinity;
@@ -2507,69 +3744,262 @@ function applyOutlineVisibility() {
     cur.classList.toggle('end-l3', nextLvl < 3);
     cur.classList.toggle('end-l4', nextLvl < 4);
   }
+  syncOutlineDepthButtons();
 }
+let lastOutlineStructureKey = null;
+let outlineRebuildCount = 0;
+let outlineItemPatchCount = 0;
+let outlineItemSkipCount = 0;
+window.__inkletOutlineStats = {
+  get rebuildCount() { return outlineRebuildCount; },
+  get itemPatchCount() { return outlineItemPatchCount; },
+  get itemSkipCount() { return outlineItemSkipCount; },
+};
+
+function computeOutlineStructureKey(headings) {
+  if (!headings.length) return '';
+  const parts = new Array(headings.length);
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    const lvl = Math.min(h.level, 4);
+    const hasChildren = lvl <= 3 && i + 1 < headings.length && headings[i + 1].level > h.level ? 1 : 0;
+    parts[i] = `${lvl}:${hasChildren}:${h.text || ''}`;
+  }
+  return parts.join('\0');
+}
+
 function updateNavigation() {
   const outline = find('#outline');
-  outline.replaceChildren();
   const headings = outlineOf(richEditor.parsed);
+  const structureKey = computeOutlineStructureKey(headings);
   outlineEntries = headings;
-  outlineItems = [];
   outlineModel = richEditor.parsed;
-  activeOutlineItem = null;
-  let hasFoldToggles = false;
-  for (const [index, heading] of headings.entries()) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.textContent = heading.text || '未命名标题';
-    item.className = 'outline-item';
-    item.dataset.outlineFrom = String(heading.from);
-    const lvl = Math.min(heading.level, 4);
-    const hasChildren = lvl <= 3 && index + 1 < headings.length && headings[index + 1].level > heading.level;
-    item.dataset.level = String(lvl);
-    item.style.paddingLeft = (hasChildren ? 9 + (lvl - 1) * 13 : 10 + (lvl - 1) * 13) + 'px';
-    item.title = heading.text;
-    if (hasChildren) {
-      hasFoldToggles = true;
-      item.classList.add('has-children');
-      const fold = document.createElement('span');
-      fold.className = 'outline-fold-toggle';
-      fold.dataset.outlineToggle = String(heading.from);
-      fold.setAttribute('role', 'button');
-      fold.setAttribute('aria-label', '展开或收起子章节');
-      fold.setAttribute('aria-expanded', String(!collapsedOutlineFroms.has(heading.from)));
-      fold.innerHTML = icon('chevron-down');
-      fold.addEventListener('pointerdown', event => { event.stopPropagation(); event.preventDefault(); });
-      fold.addEventListener('click', event => {
-        event.stopPropagation(); event.preventDefault();
-        if (collapsedOutlineFroms.has(heading.from)) collapsedOutlineFroms.delete(heading.from);
-        else collapsedOutlineFroms.add(heading.from);
-        applyOutlineVisibility();
-      });
-      item.prepend(fold);
+  lastOutlineFollowState = null;
+
+  if (structureKey === lastOutlineStructureKey && outlineItems.length === headings.length && outline.childElementCount === headings.length) {
+    if (outlineMaxDepth === -1 && collapsedOutlineFroms.size > 0) {
+      const remapped = new Set();
+      for (let index = 0; index < headings.length; index++) {
+        const prevFrom = Number(outlineItems[index]._lastFrom ?? outlineItems[index].dataset.outlineFrom);
+        if (collapsedOutlineFroms.has(prevFrom)) remapped.add(headings[index].from);
+      }
+      collapsedOutlineFroms.clear();
+      for (const f of remapped) collapsedOutlineFroms.add(f);
     }
-    const intent = headingIntent(headings, index);
-    item.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || event.target.closest('.outline-fold-toggle')) return;
-      event.preventDefault();
-      richEditor.navigateHeading(intent);
-    });
-    item.addEventListener('click', event => { if (event.detail === 0 && !event.target.closest('.outline-fold-toggle')) richEditor.navigateHeading(intent); });
-    outline.appendChild(item);
-    outlineItems.push(item);
+    ensureOutlineDepthLoadedForDocument();
+    let foldStateDirtied = false;
+    for (let index = 0; index < headings.length; index++) {
+      const heading = headings[index];
+      const item = outlineItems[index];
+      const secWords = Number(heading.sectionWords) || 0;
+      const secMins = Number(heading.sectionMinutes) || 1;
+      const isExpanded = !collapsedOutlineFroms.has(heading.from);
+      if (item._lastFrom === heading.from && item._lastSectionWords === secWords && item._lastExpanded === isExpanded) {
+        outlineItemSkipCount++;
+        continue;
+      }
+      outlineItemPatchCount++;
+      if (item._lastFrom !== heading.from) {
+        item._lastFrom = heading.from;
+        item.dataset.outlineFrom = String(heading.from);
+        if (item._foldToggle) item._foldToggle.dataset.outlineToggle = String(heading.from);
+        if (item._copyBtn) item._copyBtn.dataset.outlineCopySection = String(heading.from);
+      }
+      if (item._lastSectionWords !== secWords) {
+        item._lastSectionWords = secWords;
+        item.dataset.sectionWords = String(secWords);
+        if (secWords > 0) {
+          item.dataset.sectionMeta = secWords >= 1000 ? `${(secWords / 1000).toFixed(1)}k` : `${secWords}字`;
+        } else {
+          delete item.dataset.sectionMeta;
+        }
+        item.title = secWords > 0 ? `${heading.text || '未命名标题'} · 约 ${secWords} 字（约 ${secMins} 分钟）` : (heading.text || '未命名标题');
+      }
+      if (item._lastExpanded !== isExpanded) {
+        item._lastExpanded = isExpanded;
+        foldStateDirtied = true;
+        if (item._foldToggle) item._foldToggle.setAttribute('aria-expanded', String(isExpanded));
+      }
+    }
+    if (foldStateDirtied) applyOutlineVisibility();
+  } else {
+    lastOutlineStructureKey = structureKey;
+    outlineRebuildCount++;
+    outline.replaceChildren();
+    outlineItems = [];
+    activeOutlineItem = null;
+    ensureOutlineDepthLoadedForDocument();
+    let hasFoldToggles = false;
+    for (const [index, heading] of headings.entries()) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = heading.text || '未命名标题';
+      item.className = 'outline-item';
+      item.dataset.outlineFrom = String(heading.from);
+      const lvl = Math.min(heading.level, 4);
+      const hasChildren = lvl <= 3 && index + 1 < headings.length && headings[index + 1].level > heading.level;
+      item.dataset.level = String(lvl);
+      item.style.paddingLeft = (hasChildren ? 9 + (lvl - 1) * 13 : 10 + (lvl - 1) * 13) + 'px';
+      const secWords = Number(heading.sectionWords) || 0;
+      const secMins = Number(heading.sectionMinutes) || 1;
+      const isExpanded = !collapsedOutlineFroms.has(heading.from);
+      item._lastFrom = heading.from;
+      item._lastSectionWords = secWords;
+      item._lastExpanded = isExpanded;
+      item._foldToggle = null;
+      item.dataset.sectionWords = String(secWords);
+      if (secWords > 0) {
+        item.dataset.sectionMeta = secWords >= 1000 ? `${(secWords / 1000).toFixed(1)}k` : `${secWords}字`;
+      }
+      item.title = secWords > 0 ? `${heading.text || '未命名标题'} · 约 ${secWords} 字（约 ${secMins} 分钟）` : (heading.text || '未命名标题');
+      if (hasChildren) {
+        hasFoldToggles = true;
+        item.classList.add('has-children');
+        const fold = document.createElement('span');
+        fold.className = 'outline-fold-toggle';
+        fold.dataset.outlineToggle = String(heading.from);
+        fold.setAttribute('role', 'button');
+        fold.setAttribute('aria-label', '展开或收起子章节');
+        fold.setAttribute('aria-expanded', String(isExpanded));
+        fold.innerHTML = icon('chevron-down');
+        fold.addEventListener('pointerdown', event => { event.stopPropagation(); event.preventDefault(); });
+        fold.addEventListener('click', event => {
+          event.stopPropagation(); event.preventDefault();
+          const curFrom = Number(fold.dataset.outlineToggle);
+          outlineMaxDepth = -1;
+          syncOutlineDepthButtons();
+          if (collapsedOutlineFroms.has(curFrom)) collapsedOutlineFroms.delete(curFrom);
+          else collapsedOutlineFroms.add(curFrom);
+          item._lastExpanded = !collapsedOutlineFroms.has(curFrom);
+          applyOutlineVisibility();
+        });
+        item._foldToggle = fold;
+        item.prepend(fold);
+      }
+      item.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || event.target.closest('.outline-fold-toggle') || event.target.closest('[data-outline-copy-section]')) return;
+        event.preventDefault();
+        richEditor.navigateHeading(headingIntent(outlineEntries, index));
+      });
+      item.addEventListener('click', event => { if (event.detail === 0 && !event.target.closest('.outline-fold-toggle') && !event.target.closest('[data-outline-copy-section]')) richEditor.navigateHeading(headingIntent(outlineEntries, index)); });
+      const copySecBtn = document.createElement('span');
+      copySecBtn.className = 'outline-copy-section-btn';
+      copySecBtn.dataset.outlineCopySection = String(heading.from);
+      copySecBtn.setAttribute('role', 'button');
+      copySecBtn.setAttribute('tabindex', '-1');
+      copySecBtn.title = `复制「${heading.text || '本节'}」含子章节 Markdown`;
+      copySecBtn.setAttribute('aria-label', `复制「${heading.text || '本节'}」含子章节 Markdown`);
+      copySecBtn.addEventListener('pointerdown', event => { event.stopPropagation(); event.preventDefault(); });
+      copySecBtn.addEventListener('click', event => {
+        event.stopPropagation(); event.preventDefault();
+        const targetFrom = Number(copySecBtn.dataset.outlineCopySection);
+        copyOutlineSectionByFrom(targetFrom);
+      });
+      item._copyBtn = copySecBtn;
+      item.appendChild(copySecBtn);
+      outline.appendChild(item);
+      outlineItems.push(item);
+    }
+    if (hasFoldToggles) createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.7 }, root: outline });
+    applyOutlineVisibility();
   }
-  if (hasFoldToggles) createIcons({ icons: iconSet, attrs: { 'stroke-width': 1.7 } });
-  applyOutlineVisibility();
   const marks = find('#marks-list');
   marks.replaceChildren();
-  find('#mark-count').textContent = documentSession.highlights.length;
+  const bookmarks = ensureBookmarksLoadedForDocument();
+  const highlightTotal = documentSession.highlights.length;
+  const markTotal = highlightTotal + bookmarks.length;
+  find('#mark-count').textContent = markTotal;
+  const hlTrigger = find('#highlight-index-trigger');
+  if (hlTrigger) {
+    hlTrigger.dataset.markCount = markTotal > 0 ? String(markTotal) : '';
+    hlTrigger.title = markTotal > 0 ? `阅读标记与书签索引（${markTotal} 处）` : '阅读高亮标记索引';
+  }
+  const marksBar = document.createElement('div');
+  marksBar.className = 'marks-sidebar-toolbar';
+  const addBmBtn = document.createElement('button');
+  addBmBtn.type = 'button';
+  addBmBtn.className = 'small-command marks-add-bookmark-btn';
+  addBmBtn.dataset.action = 'toggle-bookmark';
+  addBmBtn.title = '在当前光标所在行添加或移除页内书签 (Ctrl+Alt+B)';
+  addBmBtn.innerHTML = `${icon('bookmark')}<span>${findBookmarkNearSelection() ? '移除当前行书签' : '添加页内书签'}</span>`;
+  marksBar.append(addBmBtn);
+  if (highlightTotal > 0) {
+    const copyAllBtn = document.createElement('button');
+    copyAllBtn.type = 'button';
+    copyAllBtn.className = 'small-command marks-copy-excerpts-btn';
+    copyAllBtn.dataset.action = 'copy-highlights-markdown';
+    copyAllBtn.title = '按章节分组复制全部高亮标记为 Markdown 引用摘录';
+    copyAllBtn.innerHTML = `${icon('copy')}<span>复制摘录 (${highlightTotal})</span>`;
+    marksBar.append(copyAllBtn);
+  }
+  marks.appendChild(marksBar);
+  if (bookmarks.length > 0) {
+    const bmHeader = document.createElement('div');
+    bmHeader.className = 'marks-group-heading';
+    bmHeader.textContent = `页内书签 (${bookmarks.length})`;
+    marks.appendChild(bmHeader);
+    for (const bm of bookmarks) {
+      const row = document.createElement('div');
+      row.className = 'mark-row bookmark-row';
+      row.dataset.bookmarkId = bm.id;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'mark-item bookmark-item';
+      item.dataset.bookmarkFrom = String(bm.from);
+      const badge = document.createElement('span');
+      badge.className = 'bookmark-line-badge';
+      badge.textContent = `L${bm.line || 1}`;
+      const textSpan = document.createElement('span');
+      textSpan.className = 'bookmark-label-text';
+      textSpan.textContent = bm.label || '阅读书签';
+      item.append(badge, textSpan);
+      item.title = `跳转到第 ${bm.line || 1} 行：${bm.label || '阅读书签'}`;
+      item.addEventListener('click', () => reveal(bm.from, bm.from));
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'mark-delete-btn';
+      delBtn.title = '移除此页内书签';
+      delBtn.setAttribute('aria-label', '移除此页内书签');
+      delBtn.innerHTML = icon('x');
+      delBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        removeBookmarkById(bm.id);
+      });
+      row.append(item, delBtn);
+      marks.appendChild(row);
+    }
+  }
+  if (highlightTotal > 0 && bookmarks.length > 0) {
+    const hlHeader = document.createElement('div');
+    hlHeader.className = 'marks-group-heading';
+    hlHeader.textContent = `荧光高亮 (${highlightTotal})`;
+    marks.appendChild(hlHeader);
+  }
   for (const mark of documentSession.highlights) {
+    const row = document.createElement('div');
+    row.className = 'mark-row';
     const item = document.createElement('button');
+    item.type = 'button';
     item.className = 'mark-item';
     item.style.borderLeftColor = highlightColors[mark.color];
     item.textContent = documentSession.source.slice(mark.from, mark.to).slice(0, 120);
     item.addEventListener('click', () => reveal(mark.from, mark.to));
-    marks.appendChild(item);
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'mark-delete-btn';
+    delBtn.title = '移除此高亮标记';
+    delBtn.setAttribute('aria-label', '移除此高亮标记');
+    delBtn.innerHTML = icon('x');
+    delBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      deleteHighlightRange(mark.from, mark.to);
+    });
+    row.append(item, delBtn);
+    marks.appendChild(row);
   }
+  createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.8 }, root: marks });
+  syncBookmarkButtonState();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
   if (documentSession.unresolved.length) {
     const notice = document.createElement('p');
     notice.className = 'unresolved';
@@ -2583,18 +4013,56 @@ function scheduleOutlineFollow() {
   outlineFollowFrame = requestAnimationFrame(() => { outlineFollowFrame = null; followOutline(); });
 }
 
+let lastOutlineFollowState = null;
+
 function followOutline() {
   if (navigationTab !== 'outline' || !settings.sidebar || settings.focus || workspaceBusy || !outlineEntries.length || outlineModel !== richEditor.parsed) return;
-  const pane = settings.rich ? 'rich' : settings.source ? 'source' : null;
+  const preferSource = settings.source && (!settings.rich || activePane === 'source');
+  const pane = preferSource ? 'source' : settings.rich ? 'rich' : settings.source ? 'source' : null;
   if (!pane) return;
+  if (pane === 'source' && !sourceEditor.ready) {
+    let left = 0;
+    let right = outlineEntries.length - 1;
+    while (left < right) {
+      const middle = Math.ceil((left + right) / 2);
+      if (outlineEntries[middle].from <= selection.from) left = middle;
+      else right = middle - 1;
+    }
+    const item = outlineItems[left];
+    if (item && activeOutlineItem !== item) {
+      activeOutlineItem?.removeAttribute('aria-current');
+      activeOutlineItem = item;
+      item.setAttribute('aria-current', 'location');
+    }
+    return;
+  }
   const container = pane === 'rich' ? richEditor.container : sourceEditor.view.scrollDOM;
-  if (!container.clientHeight || !find('#outline').clientHeight) return;
+  const clientH = container.clientHeight;
+  if (!clientH || !find('#outline').clientHeight) return;
+  const scrollTop = container.scrollTop;
+  const scrollHeight = container.scrollHeight;
+  const isNav = Boolean(scrollSync?.navigating && scrollSync.anchor);
+  const cursorKey = pane === 'source' ? selection.from : -1;
+  if (
+    !isNav &&
+    lastOutlineFollowState &&
+    lastOutlineFollowState.model === outlineModel &&
+    lastOutlineFollowState.pane === pane &&
+    lastOutlineFollowState.clientH === clientH &&
+    lastOutlineFollowState.scrollHeight === scrollHeight &&
+    lastOutlineFollowState.cursorKey === cursorKey &&
+    Math.abs(lastOutlineFollowState.scrollTop - scrollTop) < 3
+  ) {
+    return;
+  }
+  lastOutlineFollowState = { model: outlineModel, pane, clientH, scrollHeight, scrollTop, cursorKey };
   let position;
-  if (scrollSync?.navigating && scrollSync.anchor) position = scrollSync.anchor.text ?? scrollSync.anchor.from ?? 0;
-  else if (container.scrollTop > 0 && container.scrollTop + container.clientHeight >= container.scrollHeight - 2) position = documentSession.source.length;
+  if (isNav) position = scrollSync.anchor.text ?? scrollSync.anchor.from ?? 0;
+  else if (pane === 'source' && sourceEditor.view?.hasFocus) position = selection.from;
+  else if (scrollTop > 0 && scrollTop + clientH >= container.scrollHeight - 2) position = documentSession.source.length;
   else if (pane === 'source') position = sourceEditor.topPosition;
   else {
-    const range = richEditor.parsed.ranges[scrollSync.richIndex(container.getBoundingClientRect().top + 32)];
+    const range = richEditor.parsed.ranges[scrollSync.richTopIndex(32)];
     if (!range) return;
     position = range.from;
   }
@@ -2607,30 +4075,133 @@ function followOutline() {
   }
   const item = outlineItems[left];
   if (!item) return;
-  if (activeOutlineItem !== item) {
+  const changed = activeOutlineItem !== item;
+  if (changed) {
     activeOutlineItem?.removeAttribute('aria-current');
     activeOutlineItem = item;
     item.setAttribute('aria-current', 'location');
+    const outline = find('#outline');
+    const bounds = outline.getBoundingClientRect();
+    const target = item.getBoundingClientRect();
+    if (target.top < bounds.top + 8 || target.bottom > bounds.bottom - 8) outline.scrollTop += target.top - bounds.top - outline.clientHeight * .35;
   }
-  const outline = find('#outline');
-  const bounds = outline.getBoundingClientRect();
-  const target = item.getBoundingClientRect();
-  if (target.top < bounds.top + 8 || target.bottom > bounds.bottom - 8) outline.scrollTop += target.top - bounds.top - outline.clientHeight * .35;
+}
+const JUMP_HISTORY_LIMIT = 40;
+function captureJumpSnapshot() {
+  return {
+    from: Math.max(0, Math.min(selection.from, documentSession.source.length)),
+    to: Math.max(0, Math.min(selection.to, documentSession.source.length)),
+    richTop: find('#rich-editor')?.scrollTop || 0,
+    sourceTop: sourceEditor?.view?.scrollDOM?.scrollTop || 0,
+  };
+}
+function isMeaningfulJumpDifference(a, b) {
+  if (!a || !b) return false;
+  if (Math.abs((a.from || 0) - (b.from || 0)) >= 20) return true;
+  if (Math.abs((a.richTop || 0) - (b.richTop || 0)) >= 48) return true;
+  if (Math.abs((a.sourceTop || 0) - (b.sourceTop || 0)) >= 48) return true;
+  return false;
+}
+function updateJumpHistoryButtons() {
+  const backBtn = find('#jump-back-button');
+  const fwdBtn = find('#jump-forward-button');
+  if (backBtn) {
+    backBtn.disabled = jumpHistoryBack.length === 0;
+    backBtn.title = jumpHistoryBack.length > 0 ? `后退到跳转前位置 (Alt+←，共 ${jumpHistoryBack.length} 步)` : '暂无可后退的跳转记录 (Alt+←)';
+  }
+  if (fwdBtn) {
+    fwdBtn.disabled = jumpHistoryForward.length === 0;
+    fwdBtn.title = jumpHistoryForward.length > 0 ? `前进到跳转后位置 (Alt+→，共 ${jumpHistoryForward.length} 步)` : '暂无可前进的跳转记录 (Alt+→)';
+  }
+}
+function recordJumpCheckpoint(snapshot = captureJumpSnapshot()) {
+  if (jumpRestoring || !snapshot) return;
+  const last = jumpHistoryBack[jumpHistoryBack.length - 1];
+  if (last && !isMeaningfulJumpDifference(last, snapshot)) return;
+  jumpHistoryBack.push(snapshot);
+  if (jumpHistoryBack.length > JUMP_HISTORY_LIMIT) jumpHistoryBack.shift();
+  jumpHistoryForward = [];
+  updateJumpHistoryButtons();
+}
+function resetJumpHistory() {
+  jumpHistoryBack = [];
+  jumpHistoryForward = [];
+  updateJumpHistoryButtons();
+}
+function applyJumpSnapshot(snap) {
+  if (!snap) return;
+  jumpRestoring = true;
+  try {
+    readingRestoreRequest++;
+    if (readingTracker) { readingTracker.suspended = false; readingTracker.intent(); }
+    richEditor.flush();
+    scrollSync?.reset();
+    const docLen = documentSession.source.length;
+    const from = Math.max(0, Math.min(snap.from ?? 0, docLen));
+    const to = Math.max(0, Math.min(snap.to ?? from, docLen));
+    selection = { from, to };
+    if (settings.source) sourceEditor.reveal(from, to, false);
+    if (settings.rich) richEditor.reveal(from, to, true, false);
+    const richEl = find('#rich-editor');
+    if (richEl && Number.isFinite(snap.richTop)) richEl.scrollTop = snap.richTop;
+    if (sourceEditor?.view?.scrollDOM && Number.isFinite(snap.sourceTop)) sourceEditor.view.scrollDOM.scrollTop = snap.sourceTop;
+    scrollSync?.reset();
+    requestAnimationFrame(() => {
+      if (richEl && Number.isFinite(snap.richTop)) richEl.scrollTop = snap.richTop;
+      if (sourceEditor?.view?.scrollDOM && Number.isFinite(snap.sourceTop)) sourceEditor.view.scrollDOM.scrollTop = snap.sourceTop;
+      scrollSync?.reset();
+      scheduleOutlineFollow();
+      scheduleReadingProgressUpdate();
+    });
+    readingTracker?.moved();
+    scheduleOutlineFollow();
+  } finally {
+    jumpRestoring = false;
+  }
+}
+function navigateJumpHistory(direction) {
+  if (direction < 0) {
+    if (!jumpHistoryBack.length) return false;
+    const current = captureJumpSnapshot();
+    const target = jumpHistoryBack.pop();
+    jumpHistoryForward.push(current);
+    if (jumpHistoryForward.length > JUMP_HISTORY_LIMIT) jumpHistoryForward.shift();
+    applyJumpSnapshot(target);
+    updateJumpHistoryButtons();
+    return true;
+  }
+  if (!jumpHistoryForward.length) return false;
+  const current = captureJumpSnapshot();
+  const target = jumpHistoryForward.pop();
+  jumpHistoryBack.push(current);
+  if (jumpHistoryBack.length > JUMP_HISTORY_LIMIT) jumpHistoryBack.shift();
+  applyJumpSnapshot(target);
+  updateJumpHistoryButtons();
+  return true;
 }
 function reveal(from, to = from) {
+  const beforeJump = !jumpRestoring ? captureJumpSnapshot() : null;
   readingRestoreRequest++;
   if (readingTracker) { readingTracker.suspended = false; readingTracker.intent(); }
   richEditor.flush();
+  selection = { from, to };
   if (settings.source) sourceEditor.reveal(from, to, false);
   if (settings.rich) richEditor.reveal(from, to, true, false);
   scrollSync?.navigate(from);
+  if (beforeJump && !jumpRestoring) {
+    const afterJump = captureJumpSnapshot();
+    if (isMeaningfulJumpDifference(beforeJump, afterJump)) {
+      recordJumpCheckpoint(beforeJump);
+    }
+  }
   readingTracker?.moved();
   scheduleOutlineFollow();
 }
 function synchronizeScroll(pane) {
   scrollSync?.scroll(pane);
   readingTracker?.moved();
-  if (pane === 'rich' || !settings.rich) scheduleOutlineFollow();
+  scheduleReadingProgressUpdate();
+  if (pane === 'rich' || !settings.rich || activePane === pane) scheduleOutlineFollow();
 }
 function sidebarLimits() {
   const sidebar = find('.sidebar');
@@ -2706,7 +4277,10 @@ sidebarHandle.addEventListener('keydown', event => {
   else if (event.key === 'End') saveSidebarWidth(limits.maximum);
   else saveSidebarWidth(applySidebarWidth() + (event.key === 'ArrowRight' ? 20 : -20) * (settings.outlineSide === 'right' ? -1 : 1));
 });
-window.addEventListener('resize', () => applySidebarWidth(sidebarDrag ? sidebarDrag.next ?? sidebarDrag.width : settings.sidebarWidth));
+window.addEventListener('resize', () => {
+  applySidebarWidth(sidebarDrag ? sidebarDrag.next ?? sidebarDrag.width : settings.sidebarWidth);
+  scheduleReadingProgressUpdate();
+});
 function applySettings(persist = true) {
   if (!interfaceThemes[settings.interfaceTheme]) settings.interfaceTheme = 'jade';
   const shell = interfaceThemes[settings.interfaceTheme];
@@ -2763,6 +4337,16 @@ function applySettings(persist = true) {
   applySidebarWidth();
   document.body.classList.toggle('focus-mode', settings.focus);
   document.body.classList.toggle('focus-spotlight', Boolean(settings.focus && settings.focusSpotlight));
+  const compactToolbar = Boolean(settings.toolbarCompact);
+  const toolbarEl = find('.toolbar');
+  const compactBtn = find('[data-action="toggle-toolbar-compact"]');
+  const compactLabel = find('#toolbar-compact-label');
+  if (toolbarEl) toolbarEl.classList.toggle('toolbar-compact', compactToolbar);
+  if (compactBtn) {
+    compactBtn.classList.toggle('active', compactToolbar);
+    compactBtn.setAttribute('aria-pressed', String(compactToolbar));
+  }
+  if (compactLabel) compactLabel.textContent = compactToolbar ? '展开排版栏' : '精简';
   find('.source-pane').hidden = !settings.source;
   find('.rich-pane').hidden = !settings.rich;
   find('#splitter').hidden = !(settings.source && settings.rich);
@@ -2827,6 +4411,7 @@ function applySettings(persist = true) {
   if (find('#source-line-numbers-input')) find('#source-line-numbers-input').checked = settings.sourceLineNumbers !== false;
   if (find('#source-spellcheck-input')) find('#source-spellcheck-input').checked = settings.sourceSpellcheck === true;
   if (find('#focus-spotlight-input')) find('#focus-spotlight-input').checked = settings.focusSpotlight === true;
+  if (find('#reading-progress-input')) find('#reading-progress-input').checked = settings.showReadingProgress !== false;
   find('#compress-input').checked = settings.compress;
   find('#embed-images-input').checked = settings.embedImages === true;
   settings.imageFolderMode = ['inklet', 'assets', 'doc-assets'].includes(settings.imageFolderMode) ? settings.imageFolderMode : 'inklet';
@@ -2839,6 +4424,7 @@ function applySettings(persist = true) {
   if (find('#export-margins')) find('#export-margins').value = settings.exportMargins;
   if (find('#export-header-footer')) find('#export-header-footer').checked = settings.exportHeaderFooter === true;
   if (find('#export-auto-toc')) find('#export-auto-toc').checked = settings.exportAutoToc === true;
+  if (find('#export-include-highlights')) find('#export-include-highlights').checked = settings.exportIncludeHighlights !== false;
   if (find('#auto-update-input')) find('#auto-update-input').checked = settings.autoCheckUpdate !== false;
   settings.speechVoice = normalizeSpeechVoice(settings.speechVoice);
   settings.speechRate = normalizeSpeechRate(settings.speechRate);
@@ -2875,23 +4461,38 @@ function applySettings(persist = true) {
   rateSelect.value = rateString;
   const palette = codePalette(codeColorScope, settings.codeColors || {});
   for (const input of document.querySelectorAll('[data-code-color]')) input.value = palette[input.dataset.codeColor];
+  if (settings.source && !sourceEditor.ready) {
+    sourceEditor.ensureLoaded().then(editor => {
+      if (!editor) return;
+      editor.view?.requestMeasure?.();
+      scrollSync?.refresh();
+      scheduleOutlineFollow();
+    }).catch(showError);
+  }
   sourceEditor.refresh(); richEditor.refresh();
-  if (settings.source) sourceEditor.view?.requestMeasure?.();
+  if (settings.source && sourceEditor.ready) sourceEditor.view?.requestMeasure?.();
   for (const item of richEditor.tables.entries.values()) {
     if (item.active && item.tableView && item.dom.isConnected) richEditor.tables.fitColumns(item);
   }
   renderSearchResults();
   scrollSync?.refresh();
   scheduleOutlineFollow();
+  scheduleReadingProgressUpdate();
   try {
     localStorage.setItem('inklet:boot-settings', JSON.stringify({
       source: settings.source,
       rich: settings.rich,
       sidebar: settings.sidebar,
       outlineSide: settings.outlineSide,
+      sidebarWidth: settings.sidebarWidth,
+      toolbarCompact: Boolean(settings.toolbarCompact),
       interfaceTheme: settings.interfaceTheme,
       leftTheme: settings.leftTheme,
       rightTheme: settings.rightTheme,
+      paperTexture: settings.paperTexture,
+      fontSize: settings.fontSize,
+      readingWidth: settings.readingWidth,
+      readingFullWidth: settings.readingFullWidth,
     }));
   } catch {}
   if (persist) call('settings', settings).catch(showError);
@@ -2919,6 +4520,8 @@ async function loadDocument(data, restored = false) {
   externalSnapshot = null;
   find('#external-change').hidden = true;
   clearTimeout(searchTimer);
+  cancelScheduledOutline();
+  cancelScheduledWordCount();
   recoveryWriter?.reset();
   selectDocument(recoveryDocumentId);
   richEditor.pending = undefined;
@@ -2931,6 +4534,10 @@ async function loadDocument(data, restored = false) {
   documentSession.past = []; documentSession.future = [];
   documentInfo = { name: data.name || '未命名.md', path: data.path || null, hash: data.hash || null, ...(data.readingPosition !== undefined ? { readingPosition: data.readingPosition } : {}) };
   selection = { from: 0, to: 0 };
+  outlineStateLoadedKey = '';
+  lastOutlineStructureKey = null;
+  bookmarksLoadedKey = '';
+  resetJumpHistory();
   sourceEditor.setText(documentSession.source);
   richEditor.load(documentSession.source);
   results = []; paintedResults = []; totalResults = 0; resultsRevision = -1; selectedResult = -1; searchCursor = null; pendingSearchStep = 0; searchId++;
@@ -2938,11 +4545,12 @@ async function loadDocument(data, restored = false) {
   find('#selection-tools').hidden = true;
   sourceEditor.view.scrollDOM.scrollTop = 0;
   find('#rich-editor').scrollTop = 0;
-  updateStatus(); updateNavigation();
+  updateStatus(); updateNavigation(); scheduleReadingProgressUpdate();
   if (!find('#search-panel').hidden) scheduleSearch();
   if (restored) recoveryWriter?.schedule();
   if (data.historyWarning) toast(data.historyWarning, true);
   await initializeReadingPosition(!restored);
+  scheduleReadingProgressUpdate();
 }
 function confirmImageSave(issues) {
   const dialog = find('#save-images-dialog');
@@ -3399,24 +5007,151 @@ function openCodeDialog(kind, value, apply) {
   find('#block-input').focus();
 }
 
+let diagramRotation = 0;
+
 function resizeDiagramPreview() {
   if (!find('#diagram-dialog').open) return;
   const viewport = find('#diagram-viewport');
-  const width = diagramSize?.width || Math.max(180, viewport.clientWidth - 40);
-  find('#diagram-stage').style.width = Math.round(width * diagramZoom) + 'px';
-  find('#diagram-stage').style.height = diagramSize ? Math.round(diagramSize.height * diagramZoom) + 'px' : '';
+  const swapped = diagramRotation === 90 || diagramRotation === 270;
+  const rawW = diagramSize?.width || Math.max(180, viewport.clientWidth - 40);
+  const rawH = diagramSize?.height || 0;
+  const effW = swapped && rawH > 0 ? rawH : rawW;
+  const effH = swapped && rawH > 0 ? rawW : rawH;
+  const stage = find('#diagram-stage');
+  stage.style.width = Math.round(effW * diagramZoom) + 'px';
+  stage.style.height = effH > 0 ? Math.round(effH * diagramZoom) + 'px' : '';
+  stage.dataset.rotation = String(diagramRotation);
+  const img = stage.querySelector('img');
+  if (img) {
+    img.dataset.rotation = String(diagramRotation);
+    img.style.transform = diagramRotation ? `rotate(${diagramRotation}deg)` : '';
+    img.style.transformOrigin = 'center center';
+  }
   find('#diagram-zoom').textContent = Math.round(diagramZoom * 100) + '%';
   find('[data-action="diagram-zoom-out"]').disabled = diagramZoom <= .25;
   find('[data-action="diagram-zoom-in"]').disabled = diagramZoom >= 4;
 }
 
+let galleryImages = [];
+let galleryIndex = -1;
+
+const DIAGRAM_BACKDROP_MODES = ['theme', 'checker', 'dark', 'light'];
+const DIAGRAM_BACKDROP_LABELS = {
+  theme: '背景: 主题',
+  checker: '背景: 棋盘',
+  dark: '背景: 深黑',
+  light: '背景: 纯白',
+};
+let diagramBackdropMode = 'theme';
+
+function syncDiagramBackdropUi() {
+  const vp = find('#diagram-viewport');
+  if (vp) vp.dataset.backdrop = diagramBackdropMode;
+  const btn = find('[data-action="diagram-backdrop"]');
+  if (btn) btn.textContent = DIAGRAM_BACKDROP_LABELS[diagramBackdropMode] || '背景: 主题';
+}
+
+function cycleDiagramBackdrop() {
+  if (!find('#diagram-dialog')?.open) return;
+  const idx = DIAGRAM_BACKDROP_MODES.indexOf(diagramBackdropMode);
+  diagramBackdropMode = DIAGRAM_BACKDROP_MODES[(idx + 1) % DIAGRAM_BACKDROP_MODES.length];
+  syncDiagramBackdropUi();
+}
+
+function rotateDiagramImage90() {
+  if (!find('#diagram-dialog')?.open || currentDiagramCode) return;
+  diagramRotation = (diagramRotation + 90) % 360;
+  if (diagramSize?.width > 0 && diagramSize?.height > 0) {
+    const swapped = diagramRotation === 90 || diagramRotation === 270;
+    const w = swapped ? diagramSize.height : diagramSize.width;
+    const h = swapped ? diagramSize.width : diagramSize.height;
+    updateDiagramGalleryControls(`${w} × ${h} px${diagramRotation ? ` · ${diagramRotation}°` : ''}`);
+  }
+  resizeDiagramPreview();
+}
+
+function collectDocumentGalleryImages() {
+  const list = [];
+  richEditor.parsed?.doc?.descendants(node => {
+    if (node.type.name === 'image' && node.attrs?.src && !isImagePlaceholder(node.attrs.src)) {
+      list.push({ src: node.attrs.src, alt: node.attrs.alt || '图片' });
+    }
+  });
+  return list;
+}
+
+function updateDiagramGalleryControls(dimensionsText = '') {
+  const prevBtn = find('[data-action="diagram-prev"]');
+  const nextBtn = find('[data-action="diagram-next"]');
+  const counterEl = find('#diagram-gallery-counter');
+  const dimsEl = find('#diagram-dimensions');
+  const hasGallery = galleryImages.length > 1 && galleryIndex >= 0;
+  if (prevBtn) {
+    prevBtn.hidden = !hasGallery;
+    prevBtn.disabled = !hasGallery;
+  }
+  if (nextBtn) {
+    nextBtn.hidden = !hasGallery;
+    nextBtn.disabled = !hasGallery;
+  }
+  if (counterEl) {
+    counterEl.hidden = !hasGallery;
+    counterEl.textContent = hasGallery ? `${galleryIndex + 1} / ${galleryImages.length}` : '';
+  }
+  if (dimsEl) {
+    dimsEl.hidden = !dimensionsText;
+    dimsEl.textContent = dimensionsText;
+  }
+}
+
+async function stepImageGallery(delta) {
+  if (galleryImages.length <= 1 || galleryIndex < 0) return;
+  const nextIdx = (galleryIndex + delta + galleryImages.length) % galleryImages.length;
+  const target = galleryImages[nextIdx];
+  if (target) await openImagePreview(target.src, target.alt, nextIdx);
+}
+
+async function exportCurrentDiagram(format) {
+  if (!currentDiagramCode) return;
+  try {
+    const baseStem = (documentInfo.name || 'diagram').replace(/\.(md|markdown|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'diagram';
+    const suggestedStem = `${baseStem}-图表`;
+    if (format === 'svg') {
+      const svgEl = find('#diagram-stage > svg');
+      const rawSvg = svgEl ? new XMLSerializer().serializeToString(svgEl) : await renderMarkup('mermaid', currentDiagramCode, themes[settings.rightTheme]?.family === 'dark' ? 'dark' : 'neutral');
+      const svgContent = rawSvg.startsWith('<?xml') ? rawSvg : `<?xml version="1.0" encoding="UTF-8"?>\n${rawSvg}`;
+      window.__lastExportedDiagram = { format: 'svg', length: svgContent.length };
+      const saved = await call('export', { format: 'svg', name: suggestedStem, svg: svgContent });
+      if (saved) toast('已导出图表矢量 SVG 文件');
+      return;
+    }
+    if (format === 'png') {
+      const { renderGraphicPng } = await import('./export-document.js');
+      const png = await renderGraphicPng('mermaid', currentDiagramCode);
+      window.__lastExportedDiagram = { format: 'png', width: png.width, height: png.height, length: png.data?.length || 0 };
+      const saved = await call('export', { format: 'png', name: suggestedStem, data: png.data });
+      if (saved) toast('已导出 2x 高清图表 PNG 文件');
+    }
+  } catch (error) {
+    showError(error);
+  }
+}
+
 async function openDiagramPreview(code, edit) {
   const request = ++diagramRequest;
   currentDiagramCode = code || '';
+  galleryImages = [];
+  galleryIndex = -1;
+  diagramRotation = 0;
+  syncDiagramBackdropUi();
+  updateDiagramGalleryControls('');
+  if (find('[data-action="diagram-rotate"]')) find('[data-action="diagram-rotate"]').hidden = true;
   diagramZoom = .8; diagramEdit = edit; diagramSize = null;
   find('#diagram-title').textContent = '图表';
   find('[data-action="diagram-source"]').hidden = !edit;
-  if (find('[data-action="diagram-copy-png"]')) find('[data-action="diagram-copy-png"]').hidden = false;
+  for (const sel of ['[data-action="diagram-copy-png"]', '[data-action="diagram-export-svg"]', '[data-action="diagram-export-png"]']) {
+    if (find(sel)) find(sel).hidden = false;
+  }
   find('#diagram-stage').textContent = '正在准备图表...';
   if (!find('#diagram-dialog').open) find('#diagram-dialog').showModal();
   resizeDiagramPreview();
@@ -3443,14 +5178,30 @@ async function openImageSource(path, alt) {
   openCodeDialog('svg', source, null);
   find('#edit-title').textContent = /^\s*<mxfile\b/.test(source) ? '查看 draw.io 源码（只读）' : '查看 SVG 源码（只读）';
 }
-async function openImagePreview(path, alt) {
+async function openImagePreview(path, alt, explicitGalleryIndex = null) {
   const request = ++diagramRequest;
   currentDiagramCode = '';
+  diagramRotation = 0;
+  if (explicitGalleryIndex !== null && galleryImages[explicitGalleryIndex]) {
+    galleryIndex = explicitGalleryIndex;
+  } else {
+    galleryImages = collectDocumentGalleryImages();
+    galleryIndex = galleryImages.findIndex(item => item.src === path);
+    if (galleryIndex < 0 && path) {
+      galleryImages.push({ src: path, alt: alt || '图片' });
+      galleryIndex = galleryImages.length - 1;
+    }
+  }
+  updateDiagramGalleryControls('');
+  syncDiagramBackdropUi();
+  if (find('[data-action="diagram-rotate"]')) find('[data-action="diagram-rotate"]').hidden = false;
   diagramZoom = .8; diagramSize = null;
   const svg = /\.svg(?:[?#]|$)|^data:image\/svg\+xml/i.test(path);
   diagramEdit = svg ? () => openImageSource(path, alt).catch(showError) : null;
   find('[data-action="diagram-source"]').hidden = !diagramEdit;
-  if (find('[data-action="diagram-copy-png"]')) find('[data-action="diagram-copy-png"]').hidden = true;
+  for (const sel of ['[data-action="diagram-copy-png"]', '[data-action="diagram-export-svg"]', '[data-action="diagram-export-png"]']) {
+    if (find(sel)) find(sel).hidden = true;
+  }
   find('#diagram-title').textContent = alt || '图片';
   find('#diagram-stage').textContent = '正在准备图片...';
   if (!find('#diagram-dialog').open) find('#diagram-dialog').showModal();
@@ -3459,6 +5210,7 @@ async function openImagePreview(path, alt) {
   catch { if (request === diagramRequest) find('#diagram-stage').textContent = '图片无法显示，请检查文件路径和格式。'; return; }
   if (request !== diagramRequest || !find('#diagram-dialog').open) return;
   diagramSize = { width: image.naturalWidth, height: image.naturalHeight };
+  updateDiagramGalleryControls(image.naturalWidth > 0 && image.naturalHeight > 0 ? `${image.naturalWidth} × ${image.naturalHeight} px` : '');
   find('#diagram-stage').replaceChildren(image);
   resizeDiagramPreview(); find('#diagram-viewport').scrollTop = 0; find('#diagram-viewport').scrollLeft = 0;
 }
@@ -3539,10 +5291,38 @@ function format(action) {
   }
   if (action.startsWith('callout-')) {
     const tag = action.slice('callout-'.length).toUpperCase();
-    const start = documentSession.source.lastIndexOf('\n', selection.from - 1) + 1;
-    const endIndex = documentSession.source.indexOf('\n', selection.to);
-    const end = endIndex < 0 ? documentSession.source.length : endIndex;
-    const currentLines = documentSession.source.slice(start, end).trim();
+    const src = documentSession.source;
+    const start = src.lastIndexOf('\n', selection.from - 1) + 1;
+    const endIndex = src.indexOf('\n', selection.to);
+    const end = endIndex < 0 ? src.length : endIndex;
+    const lineText = src.slice(start, end);
+    const existingTagRe = /^(\s*>\s*\[!)(NOTE|TIP|IMPORTANT|WARNING|CAUTION)(\][+-]?[^\r\n]*)$/i;
+    if (existingTagRe.test(lineText)) {
+      const updated = lineText.replace(existingTagRe, `$1${tag}$3`);
+      changeDocument({ from: start, to: end, insert: updated }, 'command');
+      richEditor.flush();
+      return;
+    }
+    if (/^\s*>\s*/.test(lineText) && selection.from === selection.to) {
+      let blockStart = start;
+      while (blockStart > 0) {
+        const prevEnd = blockStart - 1;
+        const prevStart = src.lastIndexOf('\n', prevEnd - 1) + 1;
+        const prevLine = src.slice(prevStart, prevEnd);
+        if (!/^\s*>/.test(prevLine)) break;
+        blockStart = prevStart;
+      }
+      const firstLineEndIdx = src.indexOf('\n', blockStart);
+      const firstLineEnd = firstLineEndIdx < 0 ? src.length : firstLineEndIdx;
+      const firstLine = src.slice(blockStart, firstLineEnd);
+      if (existingTagRe.test(firstLine)) {
+        const updatedFirst = firstLine.replace(existingTagRe, `$1${tag}$3`);
+        changeDocument({ from: blockStart, to: firstLineEnd, insert: updatedFirst }, 'command');
+        richEditor.flush();
+        return;
+      }
+    }
+    const currentLines = lineText.trim();
     const body = currentLines ? currentLines.split('\n').map(line => '> ' + line.replace(/^>\s*/, '')).join('\n') : '> 请输入提示内容';
     const replacement = `> [!${tag}]\n${body}`;
     changeDocument({ from: start, to: end, insert: replacement }, 'command');
@@ -3582,7 +5362,7 @@ async function handleExtractEmbeddedImages() {
     const diff = minimalChange(beforeSource, result.source);
     if (diff.from !== diff.to || diff.insert.length > 0) {
       changeDocument(diff, 'command');
-      richEditor.load(documentSession.source);
+      richEditor.syncFromSource(documentSession.source);
     }
     toast(`已提取 ${result.extracted} 张内嵌图片至本地归档目录`);
   } catch (error) {
@@ -3695,10 +5475,33 @@ function reloadDocumentImages() {
     image.src = url && !url.startsWith('data:') ? url + (url.includes('?') ? '&' : '?') + 'reload=' + Date.now() : url;
   }
 }
-async function importImages(files) {
+let pendingImageInsertTarget = null;
+function captureCurrentImageInsertTarget(explicitRichPos = null) {
+  if (activePane === 'rich' && settings.rich && richEditor.view) {
+    const pmState = richEditor.view.state;
+    const prosePos = Number.isInteger(explicitRichPos) ? explicitRichPos : pmState.selection.from;
+    return {
+      pane: 'rich',
+      prosePos,
+      sourceFrom: selection.from,
+      sourceTo: selection.to,
+    };
+  }
+  return {
+    pane: 'source',
+    sourceFrom: selection.from,
+    sourceTo: selection.to,
+  };
+}
+async function importImages(files, explicitTarget = null) {
   if (incomingTransfer || detaching || draggingFile || workspaceBusy || closingWorkspace || imageImportBusy) return;
+  const insertTarget = explicitTarget || pendingImageInsertTarget || captureCurrentImageInsertTarget();
+  pendingImageInsertTarget = null;
   imageImportBusy = true;
   try {
+  let runningRichPos = insertTarget.pane === 'rich' ? insertTarget.prosePos : null;
+  let runningSourceFrom = insertTarget.sourceFrom;
+  let runningSourceTo = insertTarget.sourceTo;
   for (const file of files) {
     if (!/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) { toast('支持 PNG、JPEG、WebP、GIF 和 BMP 图片。', true); continue; }
     if (file.size > 25 * 1024 * 1024) { toast('单张图片不能超过 25 MB。', true); continue; }
@@ -3717,10 +5520,20 @@ async function importImages(files) {
     const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
     const result = await call('importImage', { name: file.name || '图片', mime: blob.type, data: dataUrl.split(',')[1], folderMode: settings.imageFolderMode || 'inklet' });
     if (result) {
-      const inserted = imageInsertion(documentSession.source, selection.from, selection.to, { src: result.path, alt: file.name || '图片' });
+      if (insertTarget.pane === 'rich' && settings.rich && richEditor.view) {
+        const richRes = richEditor.insertImageAt({ src: result.path, alt: file.name || '图片' }, runningRichPos);
+        if (richRes) {
+          runningRichPos = richRes.nextProsePos;
+          selection = { from: richRes.sourceCursor, to: richRes.sourceCursor };
+          continue;
+        }
+      }
+      const inserted = imageInsertion(documentSession.source, runningSourceFrom, runningSourceTo, { src: result.path, alt: file.name || '图片' });
       if (inserted.change) changeDocument(inserted.change, 'command');
       richEditor.flush();
       selection = { from: inserted.cursor, to: inserted.cursor };
+      runningSourceFrom = inserted.cursor;
+      runningSourceTo = inserted.cursor;
       if (activePane === 'source') { sourceEditor.reveal(inserted.cursor); sourceEditor.focus(); }
       else { richEditor.reveal(inserted.cursor); richEditor.focus(); }
     }
@@ -3743,7 +5556,7 @@ function pasteImages(event) {
   const files = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
   if (files.length) {
     event.preventDefault();
-    importImages(files).catch(showError);
+    importImages(files, captureCurrentImageInsertTarget()).catch(showError);
     return true;
   }
   const clipboard = event.clipboardData;
@@ -3760,49 +5573,79 @@ function pasteImages(event) {
   }
   const from = Math.min(selection.from, selection.to);
   const to = Math.max(selection.from, selection.to);
-  if (isPositionInsideCodeFence(documentSession.source, from)) return false;
+  if (isPositionInsideCodeFenceFast(documentSession.source, from)) return false;
   if (activePane === 'rich') {
     const $from = richEditor.view?.state?.selection?.$from;
     if ($from?.parent?.type?.name === 'code_block') return false;
-  }
-  const trimmedUrl = plain.trim();
-  if (to > from && /^https?:\/\/[^\s<>"')]+$/i.test(trimmedUrl)) {
-    const selectedRaw = documentSession.source.slice(from, to);
-    if (
-      selectedRaw.trim() &&
-      !selectedRaw.includes('\n') &&
-      !selectedRaw.includes('[') &&
-      !selectedRaw.includes(']') &&
-      !/^https?:\/\//i.test(selectedRaw.trim())
-    ) {
+    if (plain.includes('\t') && richEditor.findActiveTableContext()) {
       event.preventDefault();
-      changeDocument({ from, to, insert: `[${selectedRaw}](${trimmedUrl})` }, 'command');
-      toast('已将选中文字包装为超链接');
+      loadSmartPaste().then(mod => {
+        const filled = richEditor.pasteTsvGridIntoActiveTable(plain, mod.parseTsvGrid);
+        if (filled) {
+          syncTableToolsState();
+          toast(filled.expanded
+            ? `已填充 ${filled.rows}×${filled.cols} 单元格并自动扩充表格`
+            : `已将 ${filled.rows}×${filled.cols} 单元格填充至当前表格`);
+        } else {
+          insert(plain.replace(/\r\n/g, '\n'), true);
+        }
+      }).catch(() => {
+        insert(plain.replace(/\r\n/g, '\n'), true);
+      });
+      return true;
+    }
+  }
+  if (activePane === 'rich' && richEditor.hasTextSelection) {
+    const richApplied = richEditor.pasteSmartUrlOnSelection(plain);
+    if (richApplied) {
+      event.preventDefault();
+      updateSelectionToolsState();
+      toast(richApplied.updatedExisting ? '已更新选中文字的超链接地址（可 Ctrl+Z 撤销）' : '已将选中文字包装为超链接（可 Ctrl+Z 撤销）');
+      return true;
+    }
+  }
+  if (to > from) {
+    const selectedRaw = documentSession.source.slice(from, to);
+    const smartUrl = applySmartUrlToMarkdownSelection(selectedRaw, plain);
+    if (smartUrl) {
+      event.preventDefault();
+      changeDocument({ from, to, insert: smartUrl.markdown }, 'command');
+      toast(smartUrl.updatedExisting ? '已更新选中文字的超链接地址（可 Ctrl+Z 撤销）' : '已将选中文字包装为超链接（可 Ctrl+Z 撤销）');
       return true;
     }
   }
   const rawHtml = clipboard.getData('text/html') || '';
+  const hasRichCandidate = (rawHtml && /<(?:h[1-6]|strong|b|em|i|del|s|strike|mark|sup|sub|code|pre|blockquote|ul|ol|li|table|thead|tbody|tr|th|td|a|img|hr)\b/i.test(rawHtml)
+    && (!/<div\b/i.test(rawHtml) || /<(?:h[1-6]|strong|b|em|i|del|s|strike|mark|sup|sub|blockquote|ul|ol|li|table|a|img|hr|pre)\b/i.test(rawHtml)))
+    || (plain.includes('\t') && plain.includes('\n'));
+  if (!hasRichCandidate) return false;
   const sanitizedHtml = rawHtml
     ? DOMPurify.sanitize(rawHtml, {
         FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'canvas', 'meta', 'link', 'template'],
         FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
       })
     : '';
-  const smart = smartPasteMarkdown({ html: sanitizedHtml, plain });
-  if (!smart.converted || !smart.markdown) return false;
   event.preventDefault();
-  const isBlockPaste = smart.kind === 'table' || smart.kind === 'tsv' || smart.markdown.includes('\n');
-  let toInsert = smart.markdown;
-  if (isBlockPaste) {
-    const beforeChar = from > 0 ? documentSession.source[from - 1] : '\n';
-    const to = Math.max(selection.from, selection.to);
-    const afterChar = to < documentSession.source.length ? documentSession.source[to] : '\n';
-    const prefix = beforeChar === '\n' ? '' : '\n\n';
-    const suffix = afterChar === '\n' ? '' : '\n\n';
-    toInsert = prefix + toInsert + suffix;
-  }
-  insert(toInsert, true);
-  toast(smart.kind === 'tsv' || smart.kind === 'table' ? '已智能转换为 Markdown 表格' : '已智能粘贴为 Markdown 格式');
+  loadSmartPaste().then(({ smartPasteMarkdown }) => {
+    const smart = smartPasteMarkdown({ html: sanitizedHtml, plain });
+    if (!smart.converted || !smart.markdown) {
+      if (plain) insert(plain.replace(/\r\n/g, '\n'), true);
+      return;
+    }
+    const curFrom = Math.min(selection.from, selection.to);
+    const curTo = Math.max(selection.from, selection.to);
+    const isBlockPaste = smart.kind === 'table' || smart.kind === 'tsv' || smart.markdown.includes('\n');
+    let toInsert = smart.markdown;
+    if (isBlockPaste) {
+      const beforeChar = curFrom > 0 ? documentSession.source[curFrom - 1] : '\n';
+      const afterChar = curTo < documentSession.source.length ? documentSession.source[curTo] : '\n';
+      const prefix = beforeChar === '\n' ? '' : '\n\n';
+      const suffix = afterChar === '\n' ? '' : '\n\n';
+      toInsert = prefix + toInsert + suffix;
+    }
+    insert(toInsert, true);
+    toast(smart.kind === 'tsv' || smart.kind === 'table' ? '已智能转换为 Markdown 表格' : '已智能粘贴为 Markdown 格式');
+  }).catch(showError);
   return true;
 }
 function dropFiles(event) {
@@ -3810,7 +5653,16 @@ function dropFiles(event) {
   if (!files.length) return false;
   event.preventDefault();
   const images = files.filter(file => file.type.startsWith('image/'));
-  if (images.length) importImages(images).catch(showError);
+  if (images.length) {
+    let dropTarget = null;
+    if (activePane === 'rich' && settings.rich && richEditor.view && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      const coordPos = richEditor.posAtClientCoords(event.clientX, event.clientY);
+      dropTarget = captureCurrentImageInsertTarget(coordPos);
+    } else {
+      dropTarget = captureCurrentImageInsertTarget();
+    }
+    importImages(images, dropTarget).catch(showError);
+  }
   else if (/\.(md|markdown|txt)$/i.test(files[0].name)) (async () => {
     for (const file of files.filter(file => /\.(md|markdown|txt)$/i.test(file.name))) {
       if (file.size > 24 * 1024 * 1024) throw new Error('当前版本支持不超过 24 MB 的 Markdown 文件。');
@@ -3911,11 +5763,26 @@ function invalidateSearch(clearPainted = true, preserveSelection = false) {
   if (painted) refreshSearchPresentation();
   renderSearchResults();
 }
+let activeSearchScope = 'all';
+function syncSearchScopeButton() {
+  const btn = find('#search-scope-toggle');
+  if (!btn) return;
+  btn.dataset.searchScope = activeSearchScope;
+  btn.textContent = SEARCH_SCOPE_LABELS[activeSearchScope] || '全文';
+  btn.setAttribute('aria-pressed', String(activeSearchScope !== 'all'));
+}
+function setSearchScope(scope) {
+  const next = SEARCH_SCOPES.includes(scope) ? scope : 'all';
+  activeSearchScope = next;
+  syncSearchScopeButton();
+  scheduleSearch();
+}
 function currentSearchOptions() {
   return {
     sensitive: find('#case-toggle')?.getAttribute('aria-pressed') === 'true',
     whole: find('#whole-toggle')?.getAttribute('aria-pressed') === 'true',
     regex: find('#regex-toggle')?.getAttribute('aria-pressed') === 'true',
+    scope: activeSearchScope,
   };
 }
 function setSearchRegexInvalid(errorMessage) {
@@ -4053,7 +5920,7 @@ async function replaceAll() {
     insert: formatReplacement(previous, match, replacement, query, opts),
   })))) {
     sourceEditor.replace(minimalChange(previous, documentSession.source));
-    richEditor.load(documentSession.source);
+    richEditor.syncFromSource(documentSession.source);
     searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
     changed();
   }
@@ -4259,7 +6126,39 @@ function toggleToolbarMenu(menuId, triggerSelector) {
     trigger?.classList.add('active');
   }
 }
-async function action(name) {
+function copyOutlineSectionByFrom(targetFrom = null) {
+  const headings = outlineOf(richEditor.parsed);
+  if (!headings.length) {
+    toast('当前文档没有可复制的标题章节', true);
+    return null;
+  }
+  let target = null;
+  if (Number.isInteger(targetFrom) && targetFrom >= 0) {
+    target = headings.find(h => h.from === targetFrom) || { from: targetFrom };
+  } else {
+    const activeFrom = Number(activeOutlineItem?.dataset?.outlineFrom);
+    if (Number.isInteger(activeFrom) && activeFrom >= 0) {
+      target = headings.find(h => h.from === activeFrom) || null;
+    }
+    if (!target) {
+      const curPos = Math.max(0, Number(selection?.from) || 0);
+      for (let i = headings.length - 1; i >= 0; i--) {
+        if (headings[i].from <= curPos) { target = headings[i]; break; }
+      }
+      if (!target) target = headings[0];
+    }
+  }
+  const sec = extractHeadingSectionMarkdown(documentSession.source, richEditor.parsed, target);
+  if (!sec || !sec.markdown) {
+    toast('未能提取当前章节 Markdown', true);
+    return null;
+  }
+  window.__lastCopiedSectionMarkdown = sec.markdown;
+  try { navigator.clipboard?.writeText?.(sec.markdown).catch(() => {}); } catch {}
+  toast(`已复制「${sec.heading?.text || '当前章节'}」含子章节 Markdown`);
+  return sec;
+}
+async function action(name, payload = {}) {
   if (embeddingSave) return;
   if (incomingTransfer || detaching || draggingFile) return;
   if (name === 'cancel-workspace-close') { workspaceCloseDialog.close(); return; }
@@ -4267,7 +6166,31 @@ async function action(name) {
   if (name === 'heading-menu-toggle') { toggleToolbarMenu('#heading-menu', '[data-action="heading-menu-toggle"]'); return; }
   if (name === 'insert-menu-toggle') { toggleToolbarMenu('#insert-menu', '[data-action="insert-menu-toggle"]'); return; }
   closeToolbarMenus();
+  if (name === 'toggle-bookmark') { toggleBookmarkAtSelection(); return; }
+  if (name === 'row-move-up' || name === 'row-move-down') {
+    const moved = richEditor.format(name);
+    if (moved) {
+      syncTableToolsState();
+      toast(name === 'row-move-up' ? '已将当前行上移' : '已将当前行下移');
+    } else {
+      toast(name === 'row-move-up' ? '当前行已在顶部，无法继续上移' : '当前行已在底部，无法继续下移', true);
+    }
+    return;
+  }
+  if (name === 'column-move-left' || name === 'column-move-right') {
+    const moved = richEditor.format(name);
+    if (moved) {
+      syncTableToolsState();
+      toast(name === 'column-move-left' ? '已将当前列左移' : '已将当前列右移');
+    } else {
+      toast(name === 'column-move-left' ? '当前列已在最左侧，无法继续左移' : '当前列已在最右侧，无法继续右移', true);
+    }
+    return;
+  }
+  if (name === 'jump-back') { navigateJumpHistory(-1); return; }
+  if (name === 'jump-forward') { navigateJumpHistory(1); return; }
   if (name === 'reading-start' || name === 'reading-return') {
+    recordJumpCheckpoint();
     await readingTracker.flush().catch(() => {});
     if (name === 'reading-return' && !readingTracker.previous) return;
     await moveToReadingPosition(name === 'reading-start' ? null : readingTracker.previous);
@@ -4289,15 +6212,764 @@ async function action(name) {
   if (name === 'share-card-download') { await exportShareCardPng(); return; }
   if (name === 'command-palette') { openCommandPalette(''); return; }
   if (name === 'command-palette-close') { find('#command-palette-dialog')?.close(); return; }
+  if (name === 'toggle-toolbar-compact') { settings.toolbarCompact = !settings.toolbarCompact; applySettings(); return; }
   if (name === 'toggle-word-stats') { openWordStatsPopover(null); return; }
   if (name === 'close-word-stats') { closeWordStatsPopover(); return; }
+  if (name === 'toggle-highlight-index') { openHighlightIndexPopover(null); return; }
+  if (name === 'close-highlight-index') { closeHighlightIndexPopover(); return; }
+  if (name === 'copy-highlights-markdown') { await copyHighlightsAsMarkdown(); return; }
   if (name === 'open-folder') { await openMountedFolder(); return; }
   if (name === 'close-folder') { await closeMountedFolder(); return; }
   if (name === 'folder-refresh') { await refreshAllExpandedFolderDirectories(); toast('目录树已刷新'); return; }
   if (name === 'folder-new-file') { promptCreateFolderEntry(mountedFolderState.rootPath, 'file'); return; }
   if (name === 'folder-new-dir') { promptCreateFolderEntry(mountedFolderState.rootPath, 'directory'); return; }
+  if (name === 'table-copy-row') { await copyActiveTableRow(); return; }
+  if (name === 'table-duplicate-row') {
+    const duplicated = richEditor.format('table-duplicate-row');
+    syncTableToolsState();
+    toast(duplicated ? '已在下方克隆当前行（Ctrl+Z 可撤销）' : '请先将光标定位在表格行内', !duplicated);
+    return;
+  }
+  if (name === 'table-copy-column') { await copyActiveTableColumn(); return; }
+  if (name === 'task-toggle-all') {
+    if (activePane === 'rich' && settings.rich) {
+      const richRes = richEditor.format('task-toggle-all');
+      if (richRes) {
+        toast(richRes.checked
+          ? `已勾选全部任务（共更新 ${richRes.count} 项，Ctrl+Z 可撤销）`
+          : `已重置全部任务为未完成（共更新 ${richRes.count} 项，Ctrl+Z 可撤销）`);
+        return;
+      }
+    }
+    const toggled = toggleMarkdownTaskListAll(documentSession.source, selection.from);
+    if (!toggled) {
+      toast('当前文档没有可批量切换的待办任务列表', true);
+      return;
+    }
+    changeDocument(toggled.change, 'command');
+    richEditor.flush();
+    selection = { from: toggled.cursor, to: toggled.cursor };
+    setSelection(toggled.cursor, toggled.cursor);
+    if (activePane === 'source' && settings.source) sourceEditor.focus();
+    else if (settings.rich) richEditor.focus();
+    toast(toggled.checked
+      ? `已勾选全部任务（共更新 ${toggled.count} 项，Ctrl+Z 可撤销）`
+      : `已重置全部任务为未完成（共更新 ${toggled.count} 项，Ctrl+Z 可撤销）`);
+    return;
+  }
+  if (name === 'task-due-today') {
+    const todayIso = formatLocalIsoDate();
+    if (activePane === 'rich' && settings.rich) {
+      const richRes = richEditor.toggleActiveTaskDueDate(todayIso);
+      if (richRes) {
+        const pmSel = richEditor.view?.state?.selection;
+        if (pmSel) {
+          const nextPos = richEditor.resolveLiveSourcePos(richEditor.view.state.doc, pmSel.from, 1);
+          selection = { from: nextPos, to: nextPos };
+        }
+        toast(richRes.action === 'removed' ? '已移除任务今日截止标记（Ctrl+Z 可撤销）' : `已标记今日截止 📅 ${richRes.date}（Ctrl+Z 可撤销）`);
+        return;
+      }
+    }
+    const toggled = toggleMarkdownTaskDueDate(documentSession.source, selection.from, todayIso);
+    if (!toggled) {
+      toast('请先将光标定位在待办任务行 (`- [ ] ...`) 内', true);
+      return;
+    }
+    changeDocument(toggled.change, 'command');
+    richEditor.flush();
+    selection = { from: toggled.cursor, to: toggled.cursor };
+    setSelection(toggled.cursor, toggled.cursor);
+    if (activePane === 'source' && settings.source) sourceEditor.focus();
+    else if (settings.rich) richEditor.focus();
+    toast(toggled.action === 'removed' ? '已移除任务今日截止标记（Ctrl+Z 可撤销）' : `已标记今日截止 📅 ${toggled.date}（Ctrl+Z 可撤销）`);
+    return;
+  }
+  if (name === 'task-sort-completed') {
+    const sorted = richEditor.format('task-sort-completed');
+    toast(sorted > 0 ? `已将 ${sorted} 项已完成任务沉底排至末尾（Ctrl+Z 可撤销）` : '当前任务列表无需沉底排序', !(sorted > 0));
+    return;
+  }
+  if (name === 'task-prune-completed') {
+    const pruned = richEditor.format('task-prune-completed');
+    toast(pruned > 0 ? `已清理 ${pruned} 项已完成任务（Ctrl+Z 可撤销）` : '当前没有可清理的已完成任务', !(pruned > 0));
+    return;
+  }
+  if (name === 'table-clear-row') {
+    const cleared = richEditor.format('table-clear-row');
+    syncTableToolsState();
+    toast(cleared ? '已清空当前行内容（保留行结构，可 Ctrl+Z 撤销）' : '当前行没有可清空的内容', !cleared);
+    return;
+  }
+  if (name === 'table-compact-empty-rows') {
+    const removed = richEditor.format('table-compact-empty-rows');
+    syncTableToolsState();
+    toast(removed > 0 ? `已移除表内 ${removed} 行空白数据行（可 Ctrl+Z 撤销）` : '当前表格没有多余的空白数据行', !(removed > 0));
+    return;
+  }
+  if (name === 'table-format-numbers') {
+    const count = richEditor.format('table-format-numbers');
+    syncTableToolsState();
+    toast(count > 0 ? `已将当前列 ${count} 个数值格式化为千分位（可 Ctrl+Z 撤销）` : '当前列没有需要千分位格式化的数字', !(count > 0));
+    return;
+  }
+  if (name === 'table-code-column') {
+    if (pinnedTableContext && richEditor?.view) {
+      const ctxNow = richEditor.findActiveTableContext();
+      if (!ctxNow && pinnedTableContext.tablePos < richEditor.view.state.doc.content.size) {
+        const resOp = richEditor.toggleActiveTableColumnCodeWrap(pinnedTableContext);
+        const applied = resOp.cmd(richEditor.view.state, richEditor.view.dispatch);
+        syncTableToolsState();
+        if (applied) {
+          const r = resOp.getResult();
+          toast(r.wrapped
+            ? `已为当前列 ${r.count} 个单元格添加行内代码标记（可 Ctrl+Z 撤销）`
+            : `已移除当前列 ${r.count} 个单元格的行内代码标记（可 Ctrl+Z 撤销）`);
+          return;
+        }
+      }
+    }
+    const res = richEditor.format('table-code-column');
+    syncTableToolsState();
+    if (res && res.count > 0) {
+      toast(res.wrapped
+        ? `已为当前列 ${res.count} 个单元格添加行内代码标记（可 Ctrl+Z 撤销）`
+        : `已移除当前列 ${res.count} 个单元格的行内代码标记（可 Ctrl+Z 撤销）`);
+    } else {
+      toast('当前列没有可切换行内代码标记的文本单元格', true);
+    }
+    return;
+  }
+  if (name === 'table-affix-column') {
+    const editor = find('#table-affix-editor');
+    const nextOpen = Boolean(editor?.hidden);
+    setTableAffixEditorOpen(nextOpen, nextOpen);
+    return;
+  }
+  if (name === 'table-affix-cancel') {
+    setTableAffixEditorOpen(false);
+    richEditor.focus();
+    return;
+  }
+  if (name === 'table-case-column' || name === 'table-case-upper' || name === 'table-case-lower' || name === 'table-case-title' || name === 'table-trim-column') {
+    const modeLabels = { upper: '全大写', lower: '全小写', title: '首字母大写', trim: '清理多余空白' };
+    let res = null;
+    if (pinnedTableContext && richEditor?.view && !richEditor.findActiveTableContext() && pinnedTableContext.tablePos < richEditor.view.state.doc.content.size) {
+      res = richEditor.format(name, { ctxOverride: pinnedTableContext });
+    } else {
+      res = richEditor.format(name);
+    }
+    syncTableToolsState();
+    if (res && res.count > 0) {
+      const label = modeLabels[res.mode] || '大小写转换';
+      toast(res.mode === 'trim'
+        ? `已清理当前列 ${res.count} 个单元格的多余空白（可 Ctrl+Z 撤销）`
+        : `已将当前列 ${res.count} 个单元格转为${label}（可 Ctrl+Z 撤销）`);
+    } else {
+      toast(name === 'table-trim-column' ? '当前列没有需要清理多余空白的单元格' : '当前列没有可转换大小写的英文文本单元格', true);
+    }
+    return;
+  }
+  if (name === 'table-swap-header') {
+    const swapped = richEditor.format('table-swap-header');
+    syncTableToolsState();
+    toast(swapped ? '已互换表头与首行数据（可 Ctrl+Z 撤销）' : '当前表格无法互换首行与表头', !swapped);
+    return;
+  }
+  if (name === 'table-transpose') {
+    const transposed = richEditor.format('table-transpose');
+    syncTableToolsState();
+    toast(transposed ? '已完成表格行列转置（可 Ctrl+Z 撤销）' : '当前表格无法转置（至少需 2 列且无合并单元格）', !transposed);
+    return;
+  }
+  if (name === 'table-unify-align') {
+    const aligned = richEditor.format('table-unify-align');
+    syncTableToolsState();
+    const alignLabels = { left: '左对齐', center: '居中对齐', right: '右对齐' };
+    toast(aligned ? `已将全表列统一设为${alignLabels[aligned] || '左对齐'}（可 Ctrl+Z 撤销）` : '请先将光标放入表格内', !aligned);
+    return;
+  }
+  if (name === 'table-align-all-left' || name === 'table-align-all-center' || name === 'table-align-all-right') {
+    const target = name.slice('table-align-all-'.length);
+    const done = richEditor.format(name);
+    syncTableToolsState();
+    const alignLabels = { left: '左对齐', center: '居中对齐', right: '右对齐' };
+    toast(done ? `已将全表列统一设为${alignLabels[target]}（可 Ctrl+Z 撤销）` : '请先将光标放入表格内', !done);
+    return;
+  }
+  if (name === 'quote-unwrap') {
+    if (activePane === 'rich') {
+      const unwrapped = richEditor.format('quote-unwrap');
+      toast(unwrapped ? '已解除引用层级并还原为正文段落（可 Ctrl+Z 撤销）' : '当前光标不在引用块或提示块内', !unwrapped);
+      return;
+    }
+    const src = documentSession.source;
+    let blockStart = src.lastIndexOf('\n', Math.max(0, selection.from - 1)) + 1;
+    let endIdx = src.indexOf('\n', selection.to);
+    let blockEnd = endIdx < 0 ? src.length : endIdx;
+    if (selection.from === selection.to) {
+      while (blockStart > 0) {
+        const prevEnd = blockStart - 1;
+        const prevStart = src.lastIndexOf('\n', Math.max(0, prevEnd - 1)) + 1;
+        if (!/^\s*>/.test(src.slice(prevStart, prevEnd))) break;
+        blockStart = prevStart;
+      }
+      while (blockEnd < src.length) {
+        const nextStart = blockEnd + 1;
+        const nextEndIdx = src.indexOf('\n', nextStart);
+        const nextEnd = nextEndIdx < 0 ? src.length : nextEndIdx;
+        if (!/^\s*>/.test(src.slice(nextStart, nextEnd))) break;
+        blockEnd = nextEnd;
+      }
+    }
+    const lines = src.slice(blockStart, blockEnd).split('\n');
+    if (!lines.some(l => /^\s*>/.test(l))) {
+      toast('当前位置不在引用块内', true);
+      return;
+    }
+    const stripped = [];
+    lines.forEach((line, idx) => {
+      const unquoted = line.replace(/^\s*>\s?/, '');
+      if (idx === 0 && /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][+-]?\s*$/i.test(unquoted.trim()) && lines.length > 1) {
+        return;
+      }
+      stripped.push(idx === 0 ? unquoted.replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][+-]?[ \t]*/i, '') : unquoted);
+    });
+    changeDocument({ from: blockStart, to: blockEnd, insert: stripped.join('\n') }, 'command');
+    richEditor.flush();
+    toast('已解除引用层级并还原为正文段落（可 Ctrl+Z 撤销）');
+    return;
+  }
+  if (name === 'quote-merge') {
+    if (activePane === 'rich') {
+      const merged = richEditor.format('quote-merge');
+      toast(merged >= 2 ? `已合并相邻的 ${merged} 个引用块（可 Ctrl+Z 撤销）` : '当前位置附近没有可合并的相邻引用块', !(merged >= 2));
+      return;
+    }
+    const src = documentSession.source;
+    const replaced = src.replace(/(^[ \t]*>[^\r\n]*\r?\n)(?:[ \t]*\r?\n)+(?=[ \t]*>)/gm, '$1>\n');
+    if (replaced === src) {
+      toast('当前文档没有可合并的相邻引用块', true);
+      return;
+    }
+    changeDocument({ from: 0, to: src.length, insert: replaced }, 'command');
+    richEditor.flush();
+    toast('已合并相邻引用块（可 Ctrl+Z 撤销）');
+    return;
+  }
+  if (name === 'table-clear-column') {
+    const cleared = richEditor.format('table-clear-column');
+    syncTableToolsState();
+    toast(cleared ? '已清空当前列数据（保留表头，可 Ctrl+Z 撤销）' : '当前列没有可清空的数据', !cleared);
+    return;
+  }
   if (name === 'table-copy-tsv') { await copyActiveTable('tsv'); return; }
   if (name === 'table-copy-csv') { await copyActiveTable('csv'); return; }
+  if (name === 'table-copy-md') { await copyActiveTable('markdown'); return; }
+  if (name === 'table-copy-stats') {
+    const stats = richEditor.activeTableColumnStats();
+    const detail = stats?.detailText || find('#table-col-stats')?.dataset.statsDetail;
+    if (!detail) {
+      toast('当前列暂无可统计数值', true);
+      return;
+    }
+    window.__lastCopiedTableStats = detail;
+    try {
+      await navigator.clipboard?.writeText?.(detail);
+    } catch {}
+    toast('已复制数值统计摘要');
+    return;
+  }
+  if (name === 'table-freeze-col') {
+    const ctx = richEditor.findActiveTableContext() || pinnedTableContext;
+    if (!ctx) {
+      toast('请先将光标置于表格内再冻结首列', true);
+      return;
+    }
+    const frozen = richEditor.toggleActiveTableFreezeFirstCol(ctx);
+    syncTableToolsState();
+    toast(frozen ? '已开启表格首列横向冻结（不改动 Markdown）' : '已取消表格首列冻结');
+    return;
+  }
+  if (name === 'table-view-sort') {
+    const ctx = richEditor.findActiveTableContext() || pinnedTableContext;
+    const vs = richEditor.activeTableViewSortState(ctx);
+    const activeCol = ctx?.columns?.[0] ?? 0;
+    if (vs && vs.col !== activeCol) {
+      richEditor.resetActiveTableViewSort(ctx);
+      syncTableToolsState();
+      toast('已恢复表格原始行序');
+      return;
+    }
+    const next = richEditor.cycleActiveTableViewSort(ctx);
+    syncTableToolsState();
+    toast(next ? (next.dir === 'asc' ? '已开启只读视图升序（不改动 Markdown）' : '已切换只读视图降序（不改动 Markdown）') : '已恢复表格原始行序');
+    return;
+  }
+  if (name === 'table-reset-colwidth') {
+    if (richEditor.resetActiveTableColumnWidths(richEditor.findActiveTableContext() || pinnedTableContext)) {
+      syncTableToolsState();
+      toast('已恢复表格自动列宽');
+    }
+    return;
+  }
+  if (name === 'table-highlight-duplicates') {
+    const ctx = richEditor.findActiveTableContext() || pinnedTableContext;
+    if (!ctx) {
+      toast('请先将光标放入表格内', true);
+      return;
+    }
+    const res = richEditor.toggleActiveColumnDuplicateCheck(ctx);
+    syncTableToolsState();
+    if (!res || !res.active) {
+      toast('已关闭当前列重复值视图标记');
+    } else if (res.dupCount > 0) {
+      toast(`当前列发现 ${res.dupCount} 个重复项单元格（只读标记，不改动 Markdown）`);
+    } else {
+      toast('当前列无重复项（只读标记，不改动 Markdown）');
+    }
+    return;
+  }
+  if (name === 'table-fill-blanks') {
+    if (activePane !== 'rich' || !settings.rich) {
+      toast('请切换到阅读排版视图后使用表格空白单元格填充', true);
+      return;
+    }
+    const filled = richEditor.format('table-fill-blanks');
+    syncTableToolsState();
+    toast(filled > 0 ? `已为 ${filled} 个空白单元格填入「—」（可 Ctrl+Z 撤销）` : '当前表格或选区没有空白单元格', !(filled > 0));
+    return;
+  }
+  if (name === 'table-number-column') {
+    if (activePane !== 'rich' || !settings.rich) {
+      toast('请切换到阅读排版视图后使用表格列自动编号', true);
+      return;
+    }
+    const zeroPad = Boolean(payload?.shiftKey || payload?.zeroPad || payload?.mode === 'padded');
+    const mode = zeroPad ? 'padded' : 'plain';
+    const ctxOverride = (pinnedTableContext && richEditor?.view && !richEditor.findActiveTableContext() && pinnedTableContext.tablePos < richEditor.view.state.doc.content.size)
+      ? pinnedTableContext
+      : null;
+    const res = richEditor.format('table-number-column', { mode, zeroPad, ctxOverride });
+    syncTableToolsState();
+    if (res && res.count > 0) {
+      toast(`已为当前列生成 ${res.count} 行${zeroPad ? '补零' : '连续'}序号（可 Ctrl+Z 撤销）`);
+    } else if (res && res.changed === false) {
+      toast('当前列已是连续序号，无需更新');
+    } else {
+      toast('请先将光标定位在含有数据行的表格内', true);
+    }
+    return;
+  }
+  if (name === 'task-copy-pending' || name === 'task-copy-completed') {
+    const mode = name === 'task-copy-completed' ? 'completed' : 'pending';
+    const res = richEditor.format(name);
+    if (!res) {
+      toast(`当前文档没有可复制的${mode === 'completed' ? '已完成' : '未完成'}任务清单`, true);
+    }
+    return;
+  }
+  if (name === 'code-rename-title') {
+    if (settings.rich) {
+      const res = richEditor.format('code-rename-title', payload);
+      if (res) return;
+    }
+    toast('请先将光标定位在阅读区代码块内', true);
+    return;
+  }
+  if (name === 'footnote-renumber') {
+    const src = documentSession.source;
+    const res = renumberDocumentFootnotes(src, payload);
+    if (!res || !res.changed) {
+      toast(res?.count > 0 ? '全文数字脚注已按正文引用顺序排列，无需重排' : '当前文档没有可重排的数字脚注', !(res?.count > 0));
+      return;
+    }
+    changeDocument(res.change, 'command');
+    richEditor.flush();
+    toast(`已按正文出现顺序重排 ${res.count} 个数字脚注编号（可 Ctrl+Z 撤销）`);
+    return;
+  }
+  if (name === 'outline-copy-section') {
+    copyOutlineSectionByFrom(payload?.from ?? null);
+    return;
+  }
+  if (name === 'image-copy-markdown' || name === 'image-copy-html') {
+    const mode = name === 'image-copy-html' ? 'html' : 'markdown';
+    const target = activeImageTarget || pinnedImageTarget;
+    let attrs = target?.getAttrs?.() || null;
+    if (!attrs?.src && richEditor?.view) {
+      const { doc, selection: pmSel } = richEditor.view.state;
+      doc.nodesBetween(pmSel.from, pmSel.to, node => {
+        if (!attrs?.src && node.type.name === 'image' && node.attrs?.src) {
+          attrs = node.attrs;
+        }
+      });
+      if (!attrs?.src) {
+        doc.descendants(node => {
+          if (!attrs?.src && node.type.name === 'image' && node.attrs?.src) {
+            attrs = node.attrs;
+          }
+        });
+      }
+    }
+    if (!attrs?.src) {
+      toast('请先选中或悬停文档中的图片卡片', true);
+      return;
+    }
+    const formatted = formatImageAsMarkdownOrHtml(attrs, mode);
+    window.__lastCopiedImageSnippet = formatted;
+    try { await navigator.clipboard?.writeText?.(formatted); } catch {}
+    toast(mode === 'html' ? '已复制图片 HTML <img> 标签' : '已复制图片 Markdown');
+    return;
+  }
+  if (name === 'search-scope-cycle') {
+    const next = payload?.scope && SEARCH_SCOPES.includes(payload.scope)
+      ? payload.scope
+      : nextSearchScope(activeSearchScope);
+    setSearchScope(next);
+    return;
+  }
+  if (name === 'section-focus-lock') {
+    const nextState = typeof payload?.enabled === 'boolean' ? payload.enabled : undefined;
+    const res = richEditor.format('section-focus-lock', { enabled: nextState });
+    const active = Boolean(res?.active);
+    const btn = find('#pane-section-focus-button');
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(active));
+      btn.classList.toggle('active', active);
+    }
+    toast(active ? '已开启章节专注锁定（仅高亮当前小节，其余半透明弱化）' : '已关闭章节专注锁定');
+    return;
+  }
+  if (name === 'export-preflight-check') {
+    const dialog = find('#export-dialog');
+    if (dialog && !dialog.open) {
+      resetExportConfirmation();
+      dialog.showModal();
+    } else {
+      renderExportPreflightBanner();
+    }
+    const report = window.__lastExportPreflightReport || inspectDocumentExportPreflight(documentSession.source, richEditor?.parsed);
+    toast(report.summary, !report.ok);
+    return;
+  }
+  if (name === 'code-format' || name === 'code-normalize-indent') {
+    if (activePane === 'rich' && settings.rich) {
+      const status = richEditor.format(name);
+      if (status === 'formatted') toast('已格式化当前代码块（可 Ctrl+Z 撤销）');
+      else if (status === 'normalized') toast('已规范代码块缩进并清理多余空白（可 Ctrl+Z 撤销）');
+      else if (status === 'syntax-error') toast('代码块语法存在错误，无法自动格式化', true);
+      else if (status === 'unsupported-lang') toast('当前语言仅支持「规范缩进」（JSON / YAML 支持自动格式化）', true);
+      else if (status === 'unchanged') toast(name === 'code-format' ? '当前代码块已是标准 2 空格格式' : '当前代码块缩进已规范，无需调整');
+      else toast('请先将光标定位在代码块内', true);
+      return;
+    }
+    const src = documentSession.source;
+    const cursor = Math.min(src.length, Math.max(0, selection.from));
+    let inFence = null;
+    let fenceInfo = '';
+    let contentStart = -1;
+    let contentEnd = -1;
+    let pos = 0;
+    while (pos <= src.length) {
+      const nl = src.indexOf('\n', pos);
+      const lineEnd = nl < 0 ? src.length : nl;
+      const rawLine = src.slice(pos, lineEnd);
+      const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      const fm = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(cleanLine);
+      if (fm) {
+        const marker = fm[1];
+        if (!inFence) {
+          inFence = { char: marker[0], len: marker.length, start: pos };
+          fenceInfo = fm[2] || '';
+          contentStart = nl < 0 ? src.length : nl + 1;
+        } else if (marker[0] === inFence.char && marker.length >= inFence.len && /^[ \t]*$/.test(fm[2] || '')) {
+          const fenceCloseEnd = lineEnd;
+          contentEnd = pos > contentStart ? (src[pos - 2] === '\r' ? pos - 2 : pos - 1) : contentStart;
+          if (cursor >= inFence.start && cursor <= fenceCloseEnd) break;
+          inFence = null;
+          contentStart = -1;
+          contentEnd = -1;
+        }
+      }
+      if (nl < 0) {
+        inFence = null;
+        break;
+      }
+      pos = nl + 1;
+    }
+    if (!inFence || contentStart < 0 || contentEnd < contentStart) {
+      toast('请先将光标定位在围栏代码块内', true);
+      return;
+    }
+    const rawCode = src.slice(contentStart, contentEnd);
+    const headLang = fenceInfo.replace(/\{[^}]*\}/g, ' ').trim().split(/\s+/)[0]?.toLowerCase() || '';
+    if (name === 'code-format') {
+      if (!canFormatStructuredCodeLanguage(headLang)) {
+        toast('当前语言仅支持「规范缩进」（JSON / YAML 支持自动格式化）', true);
+        return;
+      }
+      const formatted = formatStructuredCodeSnippet(rawCode, headLang);
+      if (formatted === null) {
+        toast('代码块语法存在错误，无法自动格式化', true);
+        return;
+      }
+      if (formatted === rawCode) {
+        toast('当前代码块已是标准 2 空格格式');
+        return;
+      }
+      changeDocument({ from: contentStart, to: contentEnd, insert: formatted }, 'command');
+      richEditor.flush();
+      toast('已格式化当前代码块（可 Ctrl+Z 撤销）');
+      return;
+    }
+    const normalized = normalizeCodeBlockIndentation(rawCode, 2);
+    if (normalized === rawCode) {
+      toast('当前代码块缩进已规范，无需调整');
+      return;
+    }
+    changeDocument({ from: contentStart, to: contentEnd, insert: normalized }, 'command');
+    richEditor.flush();
+    toast('已规范代码块缩进并清理多余空白（可 Ctrl+Z 撤销）');
+    return;
+  }
+  if (name === 'heading-promote-section' || name === 'heading-demote-section') {
+    const delta = name === 'heading-promote-section' ? -1 : 1;
+    if (activePane === 'rich' && settings.rich) {
+      const res = richEditor.format(name);
+      if (res && res.shiftedCount > 0) {
+        toast(`已将当前章节共 ${res.shiftedCount} 个标题${delta < 0 ? '升级' : '降级'}（主标题现为 H${res.rootNextLevel}，可 Ctrl+Z 撤销）`);
+      } else {
+        toast(delta < 0 ? '当前位置不在可升级的章节内（H1 无法继续升级）' : '当前位置不在可降级的章节内（子标题已达 H6 上限）', true);
+      }
+      return;
+    }
+    const src = documentSession.source;
+    const res = shiftMarkdownSectionHeadings(src, selection.from, delta);
+    if (!res) {
+      toast(delta < 0 ? '当前位置不在可升级的章节内（H1 无法继续升级）' : '当前位置不在可降级的章节内（子标题已达 H6 上限）', true);
+      return;
+    }
+    changeDocument({ from: 0, to: src.length, insert: res.source }, 'command');
+    richEditor.flush();
+    toast(`已将当前章节共 ${res.shiftedCount} 个标题${delta < 0 ? '升级' : '降级'}（主标题现为 H${res.rootNextLevel}，可 Ctrl+Z 撤销）`);
+    return;
+  }
+  if (name === 'task-move-up' || name === 'task-move-down') {
+    const dir = name === 'task-move-up' ? -1 : 1;
+    if (activePane === 'rich' && settings.rich) {
+      const moved = richEditor.moveTaskListItem(dir);
+      if (moved) {
+        const { selection: pmSel } = richEditor.view.state;
+        const nextPos = richEditor.resolveLiveSourcePos(richEditor.view.state.doc, pmSel.from, 1);
+        selection = { from: nextPos, to: nextPos };
+        toast(dir < 0 ? '已上移当前待办项（可 Ctrl+Z 撤销）' : '已下移当前待办项（可 Ctrl+Z 撤销）');
+      } else {
+        toast(dir < 0 ? '当前不在可上移的待办项内' : '当前不在可下移的待办项内', true);
+      }
+      return;
+    }
+    const src = documentSession.source;
+    const moved = moveMarkdownTaskLine(src, selection.from, dir);
+    if (!moved) {
+      toast(dir < 0 ? '当前不在可上移的待办项内' : '当前不在可下移的待办项内', true);
+      return;
+    }
+    changeDocument({ from: 0, to: src.length, insert: moved.source }, 'command');
+    richEditor.flush();
+    selection = { from: moved.cursorOffset, to: moved.cursorOffset };
+    setSelection(moved.cursorOffset, moved.cursorOffset);
+    sourceEditor.focus();
+    toast(dir < 0 ? '已上移当前待办项（可 Ctrl+Z 撤销）' : '已下移当前待办项（可 Ctrl+Z 撤销）');
+    return;
+  }
+  if (name === 'outline-toggle-fold-all') {
+    const res = toggleOutlineFoldAll();
+    if (!res.count) {
+      toast('当前目录没有包含子章节的层级节点', true);
+      return;
+    }
+    toast(res.collapsedAll
+      ? `已折叠目录内全部 ${res.count} 个父章节节点（不改动原文）`
+      : `已展开全部目录章节层级`);
+    return;
+  }
+  if (name === 'code-toggle-linenos') {
+    if (settings.rich) {
+      const res = richEditor.format('code-toggle-linenos');
+      if (res?.toggled) {
+        toast(res.enabled ? '已显示当前代码块行号' : '已隐藏当前代码块行号');
+        return;
+      }
+    }
+    toast('请先将光标定位在阅读区代码块内', true);
+    return;
+  }
+  if (name === 'code-clear-highlights') {
+    if (settings.rich) {
+      const res = richEditor.format('code-clear-highlights');
+      if (res?.cleared) {
+        toast('已清除代码块高亮行标记（可 Ctrl+Z 撤销）');
+        return;
+      }
+    }
+    toast('当前代码块没有已设置的高亮行标记', true);
+    return;
+  }
+  if (name === 'table-dedup-column') {
+    if (pinnedTableContext && richEditor?.view) {
+      const ctxNow = richEditor.findActiveTableContext();
+      if (!ctxNow && pinnedTableContext.tablePos < richEditor.view.state.doc.content.size) {
+        const resOp = richEditor.deduplicateActiveTableColumn(pinnedTableContext);
+        const applied = resOp.cmd(richEditor.view.state, richEditor.view.dispatch);
+        syncTableToolsState();
+        if (applied) {
+          const r = resOp.getResult();
+          toast(r.removedDuplicateCount > 0
+            ? `已按当前列去重，移除 ${r.removedDuplicateCount} 行重复项（保留 ${r.keptBodyRowCount} 行，Ctrl+Z 可撤销）`
+            : `已清理表内 ${r.removedEmptyRowCount} 行空白行（Ctrl+Z 可撤销）`);
+          return;
+        }
+      }
+    }
+    const res = richEditor.format('table-dedup-column');
+    syncTableToolsState();
+    if (res && res.totalRemovedCount > 0) {
+      toast(res.removedDuplicateCount > 0
+        ? `已按当前列去重，移除 ${res.removedDuplicateCount} 行重复项（保留 ${res.keptBodyRowCount} 行，Ctrl+Z 可撤销）`
+        : `已清理表内 ${res.removedEmptyRowCount} 行空白行（Ctrl+Z 可撤销）`);
+    } else {
+      toast('当前列没有重复数据行（所有非空值均已唯一）', true);
+    }
+    return;
+  }
+  if (name === 'callout-default-fold') {
+    if (activePane === 'rich' && settings.rich) {
+      const res = richEditor.format('callout-default-fold');
+      if (res) {
+        const modeText = res.foldSign === '+'
+          ? `默认展开 ([!${res.badge}]+)`
+          : res.foldSign === '-'
+            ? `默认收起 ([!${res.badge}]-)`
+            : `标准常驻 ([!${res.badge}])`;
+        toast(`提示块折叠状态已切换为：${modeText}（可 Ctrl+Z 撤销）`);
+        return;
+      }
+    }
+    const src = documentSession.source;
+    const lineStart = src.lastIndexOf('\n', Math.max(0, selection.from - 1)) + 1;
+    const nl = src.indexOf('\n', selection.from);
+    const lineEnd = nl < 0 ? src.length : nl;
+    const line = src.slice(lineStart, lineEnd);
+    const m = /^([ \t]*>[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])([+-])?(.*)$/i.exec(line);
+    if (!m) {
+      toast('请先将光标定位在提示块 ([!NOTE] 等) 内', true);
+      return;
+    }
+    const nextSign = nextCalloutFoldModifier(m[3] || '');
+    const badge = m[2].toUpperCase();
+    const replaced = `${m[1]}${nextSign}${m[4] || ''}`;
+    changeDocument({ from: lineStart, to: lineEnd, insert: replaced }, 'command');
+    richEditor.flush();
+    const modeText = nextSign === '+'
+      ? `默认展开 ([!${badge}]+)`
+      : nextSign === '-'
+        ? `默认收起 ([!${badge}]-)`
+        : `标准常驻 ([!${badge}])`;
+    toast(`提示块折叠状态已切换为：${modeText}（可 Ctrl+Z 撤销）`);
+    return;
+  }
+  if (name === 'callout-rename-title') {
+    if (settings.rich) {
+      const started = richEditor.format('callout-rename-title');
+      if (started) return;
+    }
+    toast('请先将光标定位在阅读区提示块内（或直接双击提示块标题文字）', true);
+    return;
+  }
+  if (name === 'code-copy-details' || name === 'code-copy-quote') {
+    if (activePane === 'rich' && settings.rich) {
+      const res = richEditor.format(name);
+      if (res?.copied) return;
+    }
+    const src = documentSession.source;
+    const cursor = Math.min(src.length, Math.max(0, selection.from));
+    let inFence = null;
+    let fenceInfo = '';
+    let contentStart = -1;
+    let contentEnd = -1;
+    let pos = 0;
+    while (pos <= src.length) {
+      const nl = src.indexOf('\n', pos);
+      const lineEnd = nl < 0 ? src.length : nl;
+      const rawLine = src.slice(pos, lineEnd);
+      const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      const fm = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(cleanLine);
+      if (fm) {
+        const marker = fm[1];
+        if (!inFence) {
+          inFence = { char: marker[0], len: marker.length, start: pos };
+          fenceInfo = fm[2] || '';
+          contentStart = nl < 0 ? src.length : nl + 1;
+        } else if (marker[0] === inFence.char && marker.length >= inFence.len && /^[ \t]*$/.test(fm[2] || '')) {
+          const fenceCloseEnd = lineEnd;
+          contentEnd = pos > contentStart ? (src[pos - 2] === '\r' ? pos - 2 : pos - 1) : contentStart;
+          if (cursor >= inFence.start && cursor <= fenceCloseEnd) break;
+          inFence = null;
+          contentStart = -1;
+          contentEnd = -1;
+        }
+      }
+      if (nl < 0) {
+        inFence = null;
+        break;
+      }
+      pos = nl + 1;
+    }
+    if (!inFence || contentStart < 0 || contentEnd < contentStart) {
+      toast('请先将光标定位在代码块内', true);
+      return;
+    }
+    const rawCode = src.slice(contentStart, contentEnd);
+    const snippet = name === 'code-copy-quote'
+      ? formatCodeBlockAsBlockquote(rawCode, fenceInfo)
+      : formatCodeBlockAsCollapsible(rawCode, fenceInfo);
+    window.__lastCopiedCode = snippet;
+    try { await navigator.clipboard?.writeText?.(snippet); } catch {}
+    toast(name === 'code-copy-quote' ? '已复制为 > 引用代码块到剪贴板' : '已复制为 <details> 折叠代码块到剪贴板');
+    return;
+  }
+  if (name === 'task-filter-pending') {
+    if (settings.rich) {
+      const res = richEditor.toggleTaskListPendingFilter();
+      if (res) {
+        if (res.noop) {
+          toast('当前任务列表尚无已完成项，无需隐藏', true);
+        } else {
+          toast(res.pendingOnly
+            ? `已开启「仅看未完成」只读视图（暂时隐藏 ${res.completed} 项已完成任务，不改动原文）`
+            : `已恢复显示本列表全部 ${res.total} 项任务`);
+        }
+        return;
+      }
+    }
+    toast('当前文档没有可筛选的待办任务列表', true);
+    return;
+  }
+  if (name === 'fold-all-headings') {
+    const richCount = settings.rich ? richEditor.foldAllHeadings() : 0;
+    const srcCount = settings.source && (!settings.rich || activePane === 'source') ? await sourceEditor.foldAllBlocks() : 0;
+    const count = Math.max(richCount, srcCount);
+    toast(count > 0 ? `已收起 ${count} 个章节或代码段（不改动原文）` : '当前文档没有可收起的章节');
+    return;
+  }
+  if (name === 'unfold-all-headings') {
+    const richCount = settings.rich ? richEditor.unfoldAllHeadings() : 0;
+    const srcCount = settings.source ? await sourceEditor.unfoldAllBlocks() : 0;
+    const count = Math.max(richCount, srcCount);
+    toast(count > 0 ? `已展开全部 ${count} 个章节或代码段` : '当前没有已收起的章节');
+    return;
+  }
   if (name === 'extract-embedded-images') { await handleExtractEmbeddedImages(); return; }
   if (name === 'scan-orphan-assets') { await handleScanOrphanAssets(); return; }
   if (name === 'asset-cleanup-close') { pendingOrphanScan = null; find('#asset-cleanup-dialog')?.close(); return; }
@@ -4305,7 +6977,13 @@ async function action(name) {
   if (name === 'format-typography') { runFormatDocumentTypography(); return; }
   if (name === 'snapshot-record') { await handleRecordManualSnapshot(); return; }
   if (name === 'snapshot-restore') { handleRestoreSelectedSnapshot(); return; }
+  if (name === 'diagram-prev') { await stepImageGallery(-1); return; }
+  if (name === 'diagram-next') { await stepImageGallery(1); return; }
+  if (name === 'diagram-rotate') { rotateDiagramImage90(); return; }
+  if (name === 'diagram-backdrop') { cycleDiagramBackdrop(); return; }
   if (name === 'diagram-copy-png') { if (currentDiagramCode) await copyRenderedGraphicAsPng('mermaid', currentDiagramCode); return; }
+  if (name === 'diagram-export-svg') { await exportCurrentDiagram('svg'); return; }
+  if (name === 'diagram-export-png') { await exportCurrentDiagram('png'); return; }
   if (name === 'diagram-close') { find('#diagram-dialog').close(); return; }
   if (name === 'diagram-source') { const edit = diagramEdit; find('#diagram-dialog').close(); edit?.(); return; }
   if (['diagram-zoom-in', 'diagram-zoom-out', 'diagram-fit'].includes(name)) {
@@ -4410,7 +7088,11 @@ async function action(name) {
   if (name === 'clear-highlight') return paint(null);
   if (name === 'edit-close') { find('#edit-dialog').close(); return; }
   if (name === 'image-close') { find('#image-dialog').close(); return; }
-  if (name === 'image') { find('#image-input').click(); return; }
+  if (name === 'image') {
+    pendingImageInsertTarget = captureCurrentImageInsertTarget();
+    find('#image-input').click();
+    return;
+  }
   if (name === 'table') return tableDialog();
   if (name === 'math') return openCodeDialog('math_block', 'E = mc^2', text => insert('\n\n$$\n' + text + '\n$$\n\n'));
   if (name === 'diagram') return openCodeDialog('mermaid', 'flowchart LR\n  A[开始] --> B[完成]', text => insert('\n\n```mermaid\n' + text + '\n```\n\n'));
@@ -4443,8 +7125,13 @@ async function action(name) {
 document.addEventListener('pointerdown', event => {
   const file = event.target.closest('[data-document-open]');
   if (multipleWindows && file && event.button === 0 && !incomingTransfer && !detaching) dragCandidate = { id: file.dataset.documentOpen, x: event.clientX, y: event.clientY };
-  if (event.target.closest('.toolbar,.selection-tools,.table-tools')) event.preventDefault();
+  if (event.target.closest('.toolbar,.selection-tools,.table-tools,.link-tools-bar,.image-tools') && !event.target.closest('.table-affix-input')) event.preventDefault();
   if (!event.target.closest('.selection-tools')) find('#selection-tools').hidden = true;
+  if (!event.target.closest('.link-tools, #rich-editor a[href]')) hideLinkTools();
+  if (!event.target.closest('.image-tools, #rich-editor img.document-image')) hideImageTools(true);
+});
+document.addEventListener('mousedown', event => {
+  if (event.target.closest('.toolbar,.selection-tools,.table-tools,.link-tools-bar,.image-tools') && !event.target.closest('.table-affix-input')) event.preventDefault();
 });
 document.addEventListener('pointermove', event => {
   if (!dragCandidate || !(event.buttons & 1) || draggingFile || Math.hypot(event.clientX - dragCandidate.x, event.clientY - dragCandidate.y) < 8) return;
@@ -4569,48 +7256,328 @@ for (const dialogElement of document.querySelectorAll('dialog')) {
     }
   });
 }
+find('#rich-editor')?.addEventListener('pointerdown', event => {
+  activePane = 'rich';
+  if (!event.target?.closest?.('.inklet-table')) {
+    pinnedTableContext = null;
+    requestAnimationFrame(syncTableToolsState);
+  }
+});
+find('#rich-editor')?.addEventListener('pointerup', event => {
+  if (event.target?.closest?.('.table-view-sort-clone, .table-view-sort-head')) return;
+  if (event.target?.closest?.('.inklet-table') || !find('#table-tools').hidden) {
+    requestAnimationFrame(syncTableToolsState);
+  }
+});
+  window.addEventListener('mouseup', () => {
+    if (!find('#table-tools').hidden) requestAnimationFrame(syncTableToolsState);
+  });
 find('#image-tools').addEventListener('pointerenter', () => clearTimeout(imageToolsHideTimer));
 find('#image-tools').addEventListener('pointerleave', event => {
   if (activeImageTarget?.dom && event.relatedTarget === activeImageTarget.dom) return;
   scheduleHideImageTools(activeImageTarget?.dom, event);
 });
+find('#link-tools').addEventListener('pointerenter', () => clearTimeout(linkToolsHideTimer));
+find('#link-tools').addEventListener('pointerleave', event => {
+  if (linkToolsEditing) return;
+  if (activeLinkTarget?.dom && event.relatedTarget === activeLinkTarget.dom) return;
+  scheduleHideLinkTools(activeLinkTarget?.dom, event);
+});
+find('#link-tools-editor').addEventListener('submit', event => {
+  event.preventDefault();
+  const span = activeLinkTarget?.getSpan?.() || activeLinkTarget?.cachedSpan || richEditor.findActiveLinkContext();
+  const nextText = find('#link-edit-text')?.value ?? '';
+  const nextHref = (find('#link-edit-href')?.value ?? '').trim();
+  if (!nextHref) {
+    toast('链接地址不能为空', true);
+    find('#link-edit-href')?.focus();
+    return;
+  }
+  if (!span) {
+    hideLinkTools();
+    return;
+  }
+  const updated = richEditor.updateLinkAtRange(span.from, span.to, { text: nextText, href: nextHref, title: span.title });
+  hideLinkTools();
+  richEditor.focus();
+  if (updated) {
+    toast('已更新链接（可 Ctrl+Z 撤销）');
+  }
+});
+find('#link-tools-editor').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    linkToolsEditing = false;
+    syncLinkToolsState();
+    richEditor.focus();
+  }
+});
+find('#table-affix-editor')?.addEventListener('click', event => {
+  const presetBtn = event.target.closest('[data-table-affix-preset]');
+  if (!presetBtn) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const raw = presetBtn.dataset.tableAffixPreset || '';
+  let pre = '';
+  let suf = '';
+  if (raw.includes('|')) {
+    const idx = raw.indexOf('|');
+    pre = raw.slice(0, idx);
+    suf = raw.slice(idx + 1);
+  } else {
+    suf = raw;
+  }
+  const preInput = find('#table-affix-prefix');
+  const sufInput = find('#table-affix-suffix');
+  if (preInput) preInput.value = pre;
+  if (sufInput) sufInput.value = suf;
+  runTableColumnAffix(pre, suf);
+});
+find('#table-affix-editor')?.addEventListener('submit', event => {
+  event.preventDefault();
+  const pre = find('#table-affix-prefix')?.value ?? '';
+  const suf = find('#table-affix-suffix')?.value ?? '';
+  runTableColumnAffix(pre, suf);
+});
+find('#table-affix-editor')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    setTableAffixEditorOpen(false);
+    richEditor.focus();
+  }
+});
 find('#rich-editor').addEventListener('scroll', () => {
   if (activeImageTarget && !find('#image-tools').hidden) syncImageToolsState();
+  if (activeLinkTarget && !find('#link-tools').hidden) syncLinkToolsState();
   if (!find('#table-tools').hidden) syncTableToolsState();
   find('#footnote-popover').hidden = true;
 }, { passive: true });
 let footnoteHideTimer = null;
-find('#rich-editor').addEventListener('mouseover', event => {
-  const refBadge = event.target.closest('[data-footnote-ref]');
-  if (!refBadge) return;
-  clearTimeout(footnoteHideTimer);
-  const id = refBadge.dataset.footnoteRef;
-  const def = richEditor.getFootnoteDefinition(id);
-  const pop = find('#footnote-popover');
-  find('#footnote-popover-badge').textContent = `[${id}]`;
-  find('#footnote-popover-body').textContent = def?.contentText || `未找到脚注 [^${id}] 的定义段落`;
-  pop.hidden = false;
-  const rect = refBadge.getBoundingClientRect();
-  const popWidth = Math.min(340, window.innerWidth - 24);
-  const left = Math.min(window.innerWidth - popWidth - 12, Math.max(12, rect.left - 16));
-  const top = rect.bottom + 8 + (pop.offsetHeight || 72) < window.innerHeight - 12
+let activePopoverFootnoteId = '';
+let activePopoverFootnoteOcc = 0;
+let activePopoverEquationTag = '';
+const lastFootnoteRefReturnOcc = new Map();
+
+function jumpToEquationByTag(tag) {
+  const cleanTag = String(tag || '').trim();
+  if (!cleanTag) return false;
+  const eq = richEditor.getEquationDefinition(cleanTag);
+  if (!eq) return false;
+  const range = richEditor.parsed?.ranges?.find(r => r.position === eq.position);
+  if (range) {
+    reveal(range.from);
+  } else {
+    recordJumpCheckpoint();
+  }
+  richEditor.flashEquationByTag(cleanTag);
+  return true;
+}
+
+function jumpToFootnoteDefinition(id, fromOcc = 0) {
+  const defBadge = find(`#rich-editor [data-footnote-backref="${CSS.escape(id)}"]`);
+  const defEl = find(`#rich-editor [data-footnote-def="${CSS.escape(id)}"]`) || defBadge;
+  if (!defEl) return false;
+  lastFootnoteRefReturnOcc.set(String(id), Number(fromOcc) || 0);
+  recordJumpCheckpoint();
+  defEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (defBadge) {
+    defBadge.dataset.footnoteFlash = 'true';
+    setTimeout(() => { delete defBadge.dataset.footnoteFlash; }, 1200);
+  }
+  return true;
+}
+
+function appendMissingFootnoteDefinition(id, fromOcc = 0) {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return false;
+  if (richEditor.getFootnoteDefinition(cleanId)) {
+    return jumpToFootnoteDefinition(cleanId, fromOcc);
+  }
+  lastFootnoteRefReturnOcc.set(cleanId, Number(fromOcc) || 0);
+  recordJumpCheckpoint();
+  const src = documentSession.source;
+  const sep = src.endsWith('\n\n') || src.length === 0 ? '' : src.endsWith('\n') ? '\n' : '\n\n';
+  const snippet = `${sep}[^${cleanId}]: `;
+  const insertAt = src.length;
+  changeDocument({ from: insertAt, to: insertAt, insert: snippet }, 'command');
+  const cursorTarget = insertAt + snippet.length;
+  selection = { from: cursorTarget, to: cursorTarget };
+  richEditor.flush();
+  if (activePane === 'source') {
+    sourceEditor.reveal(cursorTarget);
+    sourceEditor.focus();
+  } else {
+    richEditor.reveal(cursorTarget);
+    richEditor.focus();
+    const defEl = find(`#rich-editor [data-footnote-def="${CSS.escape(cleanId)}"]`);
+    defEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  toast(`已在文末补建脚注 [^${cleanId}] 定义`);
+  return true;
+}
+
+function positionReferencePopover(pop, targetEl) {
+  const rect = targetEl.getBoundingClientRect();
+  const popWidth = Math.min(360, window.innerWidth - 24);
+  const left = Math.min(window.innerWidth - popWidth - 12, Math.max(12, rect.left - 12));
+  const top = rect.bottom + 8 + (pop.offsetHeight || 80) < window.innerHeight - 12
     ? rect.bottom + 6
-    : Math.max(12, rect.top - (pop.offsetHeight || 72) - 6);
+    : Math.max(12, rect.top - (pop.offsetHeight || 80) - 6);
   pop.style.left = `${Math.round(left)}px`;
   pop.style.top = `${Math.round(top)}px`;
+}
+find('#footnote-popover').addEventListener('pointerenter', () => {
+  clearTimeout(footnoteHideTimer);
 });
-find('#rich-editor').addEventListener('mouseout', event => {
-  const refBadge = event.target.closest('[data-footnote-ref]');
-  if (!refBadge) return;
+find('#footnote-popover').addEventListener('pointerleave', event => {
+  const rel = event.relatedTarget;
+  if (rel && rel.closest?.('[data-footnote-ref], [data-equation-reference]')) return;
   clearTimeout(footnoteHideTimer);
   footnoteHideTimer = setTimeout(() => {
     find('#footnote-popover').hidden = true;
-  }, 140);
+  }, 150);
+});
+find('#rich-editor').addEventListener('mouseover', event => {
+  const eqBadge = event.target.closest('[data-equation-reference]');
+  if (eqBadge) {
+    const tag = eqBadge.dataset.equationReference;
+    const eq = richEditor.getEquationDefinition(tag);
+    if (!eq) return;
+    clearTimeout(footnoteHideTimer);
+    activePopoverFootnoteId = '';
+    activePopoverEquationTag = tag;
+    const pop = find('#footnote-popover');
+    const actionsEl = find('#footnote-popover-actions');
+    delete pop.dataset.brokenAnchor;
+    pop.dataset.interactive = 'true';
+    pop.setAttribute('aria-label', '公式引用预览');
+    find('#footnote-popover-badge').textContent = `式 (${eq.tag})`;
+    find('#footnote-popover-hint').textContent = '点击定位至编号公式';
+    find('#footnote-popover-title').hidden = true;
+    find('#footnote-popover-body').textContent = eq.cleanTex || eq.tex;
+    actionsEl.replaceChildren();
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'footnote-popover-btn primary';
+    jumpBtn.dataset.equationAction = 'jump-eq';
+    jumpBtn.textContent = '定位至公式 ↵';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'footnote-popover-btn';
+    copyBtn.dataset.equationAction = 'copy-eq-latex';
+    copyBtn.textContent = '复制 LaTeX';
+    actionsEl.append(jumpBtn, copyBtn);
+    actionsEl.hidden = false;
+    pop.hidden = false;
+    positionReferencePopover(pop, eqBadge);
+    return;
+  }
+  const refBadge = event.target.closest('[data-footnote-ref]');
+  if (refBadge) {
+    clearTimeout(footnoteHideTimer);
+    activePopoverEquationTag = '';
+    const id = refBadge.dataset.footnoteRef;
+    const occ = Number(refBadge.dataset.footnoteOcc) || 0;
+    activePopoverFootnoteId = id;
+    activePopoverFootnoteOcc = occ;
+    const def = richEditor.getFootnoteDefinition(id);
+    const citeCount = richEditor.getFootnoteCitationCount(id);
+    const pop = find('#footnote-popover');
+    const actionsEl = find('#footnote-popover-actions');
+    if (def) delete pop.dataset.brokenAnchor;
+    else pop.dataset.brokenAnchor = 'true';
+    pop.dataset.interactive = 'true';
+    pop.setAttribute('aria-label', '脚注预览');
+    find('#footnote-popover-badge').textContent = `[${id}]`;
+    find('#footnote-popover-hint').textContent = def
+      ? (citeCount > 1 ? `共 ${citeCount} 处引用 · 第 ${occ + 1} 处` : '点击定位至文末脚注')
+      : '尚未定义该脚注段落';
+    find('#footnote-popover-title').hidden = true;
+    find('#footnote-popover-body').textContent = def
+      ? (def.contentText || '（空白注文，点击定位填写）')
+      : `未找到脚注 [^${id}] 的定义段落，可一键在文末创建。`;
+    actionsEl.replaceChildren();
+    if (def) {
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'footnote-popover-btn primary';
+      jumpBtn.dataset.footnoteAction = 'jump-def';
+      jumpBtn.textContent = '定位至脚注 ↵';
+      actionsEl.append(jumpBtn);
+      if (def.contentText) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'footnote-popover-btn';
+        copyBtn.dataset.footnoteAction = 'copy-def';
+        copyBtn.textContent = '复制注文';
+        actionsEl.append(copyBtn);
+      }
+      const renumBtn = document.createElement('button');
+      renumBtn.type = 'button';
+      renumBtn.className = 'footnote-popover-btn';
+      renumBtn.dataset.footnoteAction = 'renumber-fn';
+      renumBtn.title = '按正文出现顺序一键重排全文数字脚注编号 ([^1], [^2]…，可 Ctrl+Z 撤销)';
+      renumBtn.textContent = '顺序重排';
+      actionsEl.append(renumBtn);
+    } else {
+      const createBtn = document.createElement('button');
+      createBtn.type = 'button';
+      createBtn.className = 'footnote-popover-btn primary';
+      createBtn.dataset.footnoteAction = 'create-def';
+      createBtn.textContent = `文末补全 [^${id}] 定义 +`;
+      actionsEl.append(createBtn);
+    }
+    actionsEl.hidden = false;
+    pop.hidden = false;
+    positionReferencePopover(pop, refBadge);
+    return;
+  }
+  const anchorLink = event.target.closest('a[href^="#"]:not([data-heading-index])');
+  if (anchorLink && !anchorLink.closest('.document-toc')) {
+    const preview = richEditor.getFragmentPreview(anchorLink.getAttribute('href'));
+    if (!preview) return;
+    clearTimeout(footnoteHideTimer);
+    activePopoverFootnoteId = '';
+    const pop = find('#footnote-popover');
+    delete pop.dataset.interactive;
+    pop.setAttribute('aria-label', '页内锚点预览');
+    if (preview.found) delete pop.dataset.brokenAnchor;
+    else pop.dataset.brokenAnchor = 'true';
+    find('#footnote-popover-badge').textContent = preview.badge;
+    find('#footnote-popover-hint').textContent = preview.found ? '点击跳转至该章节' : '页内锚点未命中';
+    const titleEl = find('#footnote-popover-title');
+    if (preview.title && preview.title !== preview.excerpt) {
+      titleEl.textContent = preview.title;
+      titleEl.hidden = false;
+    } else {
+      titleEl.textContent = '';
+      titleEl.hidden = true;
+    }
+    find('#footnote-popover-body').textContent = preview.excerpt;
+    const actionsEl = find('#footnote-popover-actions');
+    actionsEl.replaceChildren();
+    actionsEl.hidden = true;
+    pop.hidden = false;
+    positionReferencePopover(pop, anchorLink);
+  }
+});
+find('#rich-editor').addEventListener('mouseout', event => {
+  const hovered = event.target.closest('[data-footnote-ref], [data-equation-reference], a[href^="#"]:not([data-heading-index])');
+  if (!hovered) return;
+  const rel = event.relatedTarget;
+  if (rel && (hovered.contains(rel) || rel.closest?.('#footnote-popover'))) return;
+  clearTimeout(footnoteHideTimer);
+  footnoteHideTimer = setTimeout(() => {
+    find('#footnote-popover').hidden = true;
+  }, 160);
 });
 document.addEventListener('click', event => {
   if (!event.target.closest('.toolbar-dropdown-group')) closeToolbarMenus();
   if (!event.target.closest('#folder-context-menu, [data-folder-tree-menu]')) closeFolderContextMenu();
   if (!event.target.closest('#word-stats-popover, #word-count')) closeWordStatsPopover();
+  if (!event.target.closest('#highlight-index-popover, #highlight-index-trigger')) closeHighlightIndexPopover();
 
   const paletteItemBtn = event.target.closest('[data-palette-index]');
   if (paletteItemBtn) {
@@ -4671,17 +7638,63 @@ document.addEventListener('click', event => {
     openFileFromFolderTree(folderFileBtn.dataset.folderTreeFile).catch(showError);
     return;
   }
+  const outlineDepthBtn = event.target.closest('[data-outline-depth]');
+  if (outlineDepthBtn) {
+    event.preventDefault();
+    applyOutlineDepthRule(Number(outlineDepthBtn.dataset.outlineDepth), true);
+    return;
+  }
+  const eqPopoverAction = event.target.closest('[data-equation-action]');
+  if (eqPopoverAction) {
+    event.preventDefault();
+    const act = eqPopoverAction.dataset.equationAction;
+    const tag = activePopoverEquationTag;
+    find('#footnote-popover').hidden = true;
+    if (!tag) return;
+    if (act === 'jump-eq') {
+      jumpToEquationByTag(tag);
+    } else if (act === 'copy-eq-latex') {
+      const eq = richEditor.getEquationDefinition(tag);
+      if (eq?.tex) {
+        window.__lastCopiedLatex = eq.tex;
+        try { navigator.clipboard?.writeText?.(eq.tex).catch(() => {}); } catch {}
+        toast(`已复制公式 (${tag}) LaTeX 源码`);
+      }
+    }
+    return;
+  }
+  const fnPopoverAction = event.target.closest('[data-footnote-action]');
+  if (fnPopoverAction) {
+    event.preventDefault();
+    const act = fnPopoverAction.dataset.footnoteAction;
+    const id = activePopoverFootnoteId;
+    const occ = activePopoverFootnoteOcc;
+    find('#footnote-popover').hidden = true;
+    if (!id) return;
+    if (act === 'jump-def') {
+      jumpToFootnoteDefinition(id, occ);
+    } else if (act === 'copy-def') {
+      const def = richEditor.getFootnoteDefinition(id);
+      if (def?.contentText) {
+        window.__lastCopiedFootnote = def.contentText;
+        try { navigator.clipboard?.writeText?.(def.contentText).catch(() => {}); } catch {}
+        toast(`已复制脚注 [${id}] 注文内容`);
+      }
+    } else if (act === 'create-def') {
+      appendMissingFootnoteDefinition(id, occ);
+    } else if (act === 'renumber-fn') {
+      action('footnote-renumber').catch(showError);
+    }
+    return;
+  }
   const fnRefBadge = event.target.closest('[data-footnote-ref]');
   if (fnRefBadge) {
     event.preventDefault();
     const id = fnRefBadge.dataset.footnoteRef;
+    const occ = Number(fnRefBadge.dataset.footnoteOcc) || 0;
     find('#footnote-popover').hidden = true;
-    const defBadge = find(`#rich-editor [data-footnote-backref="${CSS.escape(id)}"]`);
-    const defEl = find(`#rich-editor [data-footnote-def="${CSS.escape(id)}"]`) || defBadge;
-    if (defEl) defEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (defBadge) {
-      defBadge.dataset.footnoteFlash = 'true';
-      setTimeout(() => { delete defBadge.dataset.footnoteFlash; }, 1200);
+    if (!jumpToFootnoteDefinition(id, occ)) {
+      appendMissingFootnoteDefinition(id, occ);
     }
     return;
   }
@@ -4689,11 +7702,19 @@ document.addEventListener('click', event => {
   if (fnBackBadge) {
     event.preventDefault();
     const id = fnBackBadge.dataset.footnoteBackref;
-    const refEl = find(`#rich-editor [data-footnote-ref="${CSS.escape(id)}"]`);
-    if (refEl) {
+    const refList = [...document.querySelectorAll(`#rich-editor [data-footnote-ref="${CSS.escape(id)}"]`)];
+    if (refList.length > 0) {
+      let targetIdx = lastFootnoteRefReturnOcc.has(id) ? lastFootnoteRefReturnOcc.get(id) : 0;
+      if (targetIdx < 0 || targetIdx >= refList.length) targetIdx = 0;
+      const refEl = refList[targetIdx];
+      lastFootnoteRefReturnOcc.set(id, (targetIdx + 1) % refList.length);
+      recordJumpCheckpoint();
       refEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       refEl.dataset.footnoteFlash = 'true';
       setTimeout(() => { delete refEl.dataset.footnoteFlash; }, 1200);
+      if (refList.length > 1) {
+        toast(`已返回脚注 [${id}] 第 ${targetIdx + 1}/${refList.length} 处引用`);
+      }
     }
     return;
   }
@@ -4720,12 +7741,83 @@ document.addEventListener('click', event => {
     event.preventDefault();
     const attrs = activeImageTarget.getAttrs?.() || {};
     const act = imageActionBtn.dataset.imageAction;
-    if (act === 'zoom' && attrs.src) {
+    if (act === 'rebind-file') {
+      const targetPos = activeImageTarget.getPos?.();
+      call('rebindImage', { currentSrc: attrs.src || '' })
+        .then(res => {
+          if (!res?.path) return;
+          if (richEditor.updateImageSource(targetPos, res.path)) {
+            window.__lastReboundImage = res;
+            syncImageToolsState();
+            toast(`图片路径已更新为 ${res.path}`);
+          }
+        })
+        .catch(err => toast(err?.message || '重新绑定图片失败', true));
+    } else if (act === 'zoom' && attrs.src) {
       openImagePreview(attrs.src, attrs.alt || '图片').catch(showError);
+    } else if (act === 'open-window' && attrs.src) {
+      openStandaloneImageWindow(attrs.src, attrs.alt || '图片').catch(showError);
+    } else if (act === 'svg-source' && attrs.src) {
+      openImageSource(attrs.src, attrs.alt || '图片').catch(showError);
+    } else if (act === 'copy-bitmap' && attrs.src) {
+      const domImg = activeImageTarget.dom?.querySelector?.('img') || (activeImageTarget.dom?.tagName === 'IMG' ? activeImageTarget.dom : null);
+      copyImageBitmapToClipboard(attrs.src, domImg)
+        .then(() => toast('已复制图片到剪贴板'))
+        .catch(err => toast(err?.message || '复制图片失败', true));
+    } else if (act === 'reveal-file' && attrs.src) {
+      call('revealInExplorer', { imageRef: attrs.src })
+        .then(res => {
+          window.__lastRevealedImage = res;
+          toast('已在资源管理器中定位该图片');
+        })
+        .catch(err => toast(err?.message || '无法定位图片文件', true));
     } else if (act === 'copy' && attrs.src) {
-      const md = `![${attrs.alt || '图片'}](${attrs.src}${attrs.title ? ` "${attrs.title}"` : ''})`;
-      navigator.clipboard?.writeText(md).catch(() => {});
-      toast('已复制图片 Markdown');
+      const mode = event.shiftKey ? 'html' : 'markdown';
+      const formatted = formatImageAsMarkdownOrHtml(attrs, mode);
+      window.__lastCopiedImageSnippet = formatted;
+      navigator.clipboard?.writeText(formatted).catch(() => {});
+      toast(mode === 'html' ? '已复制图片 HTML <img> 标签' : '已复制图片 Markdown');
+    } else if (act === 'copy-html' && attrs.src) {
+      const formatted = formatImageAsMarkdownOrHtml(attrs, 'html');
+      window.__lastCopiedImageSnippet = formatted;
+      navigator.clipboard?.writeText(formatted).catch(() => {});
+      toast('已复制图片 HTML <img> 标签');
+    } else if (act === 'cut' && attrs.src) {
+      cutActiveImage(activeImageTarget).catch(showError);
+    }
+    return;
+  }
+  const linkActionBtn = event.target.closest('[data-link-action]');
+  if (linkActionBtn && activeLinkTarget) {
+    event.preventDefault();
+    const act = linkActionBtn.dataset.linkAction;
+    const span = activeLinkTarget.getSpan?.() || activeLinkTarget.cachedSpan || richEditor.findActiveLinkContext();
+    const rawHref = span?.href || activeLinkTarget.dom?.getAttribute?.('href') || '';
+    if (act === 'open' && rawHref) {
+      hideLinkTools();
+      if (rawHref.startsWith('#')) {
+        richEditor.navigateFragment(rawHref);
+      } else if (/^https?:\/\/[^\s<>]+$/i.test(rawHref)) {
+        call('external', { url: rawHref }).catch(showError);
+      } else {
+        toast(`链接目标：${rawHref}`);
+      }
+    } else if (act === 'copy' && rawHref) {
+      window.__lastCopiedLinkUrl = rawHref;
+      try { navigator.clipboard?.writeText?.(rawHref).catch(() => {}); } catch {}
+      toast('已复制链接地址');
+    } else if (act === 'edit') {
+      enterLinkInlineEdit(span);
+    } else if (act === 'cancel-edit') {
+      linkToolsEditing = false;
+      syncLinkToolsState();
+      richEditor.focus();
+    } else if (act === 'unlink' && span) {
+      const removed = richEditor.removeLinkMarkAtRange(span.from, span.to);
+      hideLinkTools();
+      if (removed) {
+        toast('已移除超链接并保留文字（可 Ctrl+Z 撤销）');
+      }
     }
     return;
   }
@@ -4734,6 +7826,22 @@ document.addEventListener('click', event => {
     event.preventDefault();
     executeSlashCommand(slashBtn.dataset.slashCommand);
     return;
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const inlineCodeEl = event.target.closest?.('#rich-editor .ProseMirror code');
+    if (inlineCodeEl && !inlineCodeEl.closest('pre, .code-block-shell')) {
+      const codeText = inlineCodeEl.textContent || '';
+      if (codeText) {
+        event.preventDefault();
+        event.stopPropagation();
+        window.__lastCopiedInlineCode = codeText;
+        try { navigator.clipboard?.writeText?.(codeText).catch(() => {}); } catch {}
+        inlineCodeEl.classList.add('inline-code-copied');
+        setTimeout(() => { inlineCodeEl.classList.remove('inline-code-copied'); }, 900);
+        toast('已复制行内代码');
+        return;
+      }
+    }
   }
   if (!event.target.closest('#slash-menu')) closeSlashMenu();
   const selectionActionBtn = event.target.closest('[data-selection-action]');
@@ -4764,6 +7872,19 @@ document.addEventListener('click', event => {
     return;
   }
   if (performance.now() < suppressWorkspaceClickUntil && event.target.closest('[data-document-open]')) { event.preventDefault(); return; }
+  const frontMatterToggle = event.target.closest('[data-front-matter-toggle]');
+  if (frontMatterToggle) {
+    event.preventDefault();
+    event.stopPropagation();
+    const table = frontMatterToggle.closest('table[data-front-matter]');
+    if (table) {
+      const nextCollapsed = table.dataset.collapsed !== 'true';
+      table.dataset.collapsed = String(nextCollapsed);
+      frontMatterToggle.setAttribute('aria-expanded', String(!nextCollapsed));
+      frontMatterToggle.textContent = nextCollapsed ? '展开属性' : '收起属性';
+    }
+    return;
+  }
   const fontPresetBtn = event.target.closest('[data-font-preset]');
   if (fontPresetBtn) {
     const preset = fontPresets[fontPresetBtn.dataset.fontPreset];
@@ -4780,7 +7901,7 @@ document.addEventListener('click', event => {
   const interfaceTheme = event.target.closest('button[data-interface-theme]');
   if (interfaceTheme) { settings.interfaceTheme = interfaceTheme.dataset.interfaceTheme; applySettings(); }
   const actionButton = event.target.closest('[data-action]');
-  if (actionButton) action(actionButton.dataset.action).catch(showError);
+  if (actionButton) action(actionButton.dataset.action, { shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey) }).catch(showError);
   const color = event.target.closest('[data-color]');
   if (color) paint(color.dataset.color);
   const theme = event.target.closest('[data-theme]');
@@ -4849,7 +7970,7 @@ document.addEventListener('click', event => {
   }
 });
 find('#image-input').addEventListener('change', async event => { try { await importImages([...event.target.files]); } catch (error) { showError(error); } event.target.value = ''; });
-find('#diagram-dialog').addEventListener('close', () => { diagramRequest++; diagramEdit = null; diagramSize = null; find('#diagram-stage').replaceChildren(); });
+find('#diagram-dialog').addEventListener('close', () => { diagramRequest++; diagramEdit = null; diagramSize = null; galleryImages = []; galleryIndex = -1; updateDiagramGalleryControls(''); find('#diagram-stage').replaceChildren(); });
 new ResizeObserver(() => requestAnimationFrame(resizeDiagramPreview)).observe(find('#diagram-viewport'));
 find('#diagram-viewport').addEventListener('wheel', event => {
   if (!diagramSize) return;
@@ -4879,11 +8000,49 @@ function syncExportDialogVisibility() {
   if (pageOptionsEl) pageOptionsEl.hidden = format === 'html';
   if (hfRow) hfRow.hidden = format !== 'pdf';
 }
+function renderExportPreflightBanner() {
+  const banner = find('#export-preflight-banner');
+  if (!banner) return null;
+  const report = inspectDocumentExportPreflight(documentSession.source, richEditor?.parsed);
+  window.__lastExportPreflightReport = report;
+  banner.dataset.status = report.ok ? 'ok' : 'warning';
+  banner.hidden = false;
+  banner.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'export-preflight-head';
+  const badge = document.createElement('span');
+  badge.className = 'export-preflight-badge';
+  badge.textContent = report.ok ? '✓ 预检通过' : `⚠ ${report.issueCount} 项待留意`;
+  const summary = document.createElement('span');
+  summary.className = 'export-preflight-summary';
+  summary.textContent = report.summary;
+  head.append(badge, summary);
+  banner.append(head);
+  if (!report.ok && Array.isArray(report.issues) && report.issues.length > 0) {
+    const list = document.createElement('div');
+    list.className = 'export-preflight-issues';
+    for (const issue of report.issues.slice(0, 4)) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'export-preflight-issue-btn';
+      item.textContent = `L${issue.line}: ${issue.label}`;
+      item.title = '点击关闭弹窗并定位至该问题位置';
+      item.addEventListener('click', () => {
+        find('#export-dialog')?.close();
+        reveal(issue.from, issue.to || issue.from);
+      });
+      list.append(item);
+    }
+    banner.append(list);
+  }
+  return report;
+}
 function resetExportConfirmation() {
   exportImageConfirmation = null;
   find('#export-status').textContent = '';
   find('#export-submit').textContent = '导出';
   syncExportDialogVisibility();
+  renderExportPreflightBanner();
 }
 find('#export-dialog').addEventListener('close', () => { exportController?.abort(); resetExportConfirmation(); });
 find('#export-format').addEventListener('change', resetExportConfirmation);
@@ -4892,18 +8051,21 @@ find('#export-orientation')?.addEventListener('change', event => { settings.expo
 find('#export-margins')?.addEventListener('change', event => { settings.exportMargins = event.target.value; applySettings(); });
 find('#export-header-footer')?.addEventListener('change', event => { settings.exportHeaderFooter = event.target.checked; applySettings(); });
 find('#export-auto-toc')?.addEventListener('change', event => { settings.exportAutoToc = event.target.checked; applySettings(); });
+find('#export-include-highlights')?.addEventListener('change', event => { settings.exportIncludeHighlights = event.target.checked; applySettings(); });
 find('#export-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (exportController) return;
   exportController = new AbortController();
   const controller = exportController;
   const format = find('#export-format').value;
+  const includeHighlights = find('#export-include-highlights') ? find('#export-include-highlights').checked : settings.exportIncludeHighlights !== false;
   const pageOptions = {
     pageSize: find('#export-page-size')?.value || settings.exportPageSize || 'A4',
     orientation: find('#export-orientation')?.value || settings.exportOrientation || 'portrait',
     margins: find('#export-margins')?.value || settings.exportMargins || 'normal',
     headerAndFooter: find('#export-header-footer')?.checked ?? Boolean(settings.exportHeaderFooter),
     autoToc: find('#export-auto-toc')?.checked ?? Boolean(settings.exportAutoToc),
+    includeHighlights,
   };
   const text = documentSession.source;
   const name = documentInfo.name;
@@ -4917,10 +8079,12 @@ find('#export-form').addEventListener('submit', async event => {
     await recoveryWriter?.flush().catch(() => {});
     const { prepareExport, createWord, captureReadingTypography } = await import('./export-document.js');
     const typography = format === 'docx' ? await captureReadingTypography(richEditor.view.dom) : undefined;
+    const exportHighlights = includeHighlights ? serializeHighlights(text, documentSession.highlights) : [];
     const snapshot = await prepareExport(text, {
       title: cleanTitle, colors: settings.codeColors || {},
       typography,
       pageOptions,
+      highlights: exportHighlights,
       allowMissingImages: confirmed ? new Set(exportImageConfirmation.issues.map(issue => issue.path)) : false,
       signal: controller.signal, readAsset: path => call('readAsset', { path }),
       onProgress: (current, total) => { find('#export-status').textContent = `正在生成图片与图表 ${current}/${total}`; },
@@ -4928,7 +8092,7 @@ find('#export-form').addEventListener('submit', async event => {
     controller.signal.throwIfAborted();
     find('#export-status').textContent = '正在生成 ' + format.toUpperCase() + '...';
     const payload = format === 'docx'
-      ? { format, name, data: await createWord(snapshot) }
+      ? { format, name, data: await createWord(snapshot, { signal: controller.signal }) }
       : {
           format,
           name,
@@ -5009,6 +8173,7 @@ find('#workspace').addEventListener('wheel', event => {
 find('#source-line-numbers-input')?.addEventListener('change', event => { settings.sourceLineNumbers = event.target.checked; applySettings(); });
 find('#source-spellcheck-input')?.addEventListener('change', event => { settings.sourceSpellcheck = event.target.checked; applySettings(); });
 find('#focus-spotlight-input')?.addEventListener('change', event => { settings.focusSpotlight = event.target.checked; applySettings(); });
+find('#reading-progress-input')?.addEventListener('change', event => { settings.showReadingProgress = event.target.checked; applySettings(); });
 find('#compress-input').addEventListener('change', event => { settings.compress = event.target.checked; applySettings(); });
 find('#image-folder-input')?.addEventListener('change', event => { settings.imageFolderMode = event.target.value; applySettings(); });
 find('#embed-images-input').addEventListener('change', event => {
@@ -5169,7 +8334,24 @@ document.addEventListener('keydown', event => {
     if (!find('#slash-menu').hidden) { closeSlashMenu(); return; }
     if (!find('#folder-context-menu').hidden) { closeFolderContextMenu(); return; }
     if (!find('#word-stats-popover').hidden) { closeWordStatsPopover(); return; }
+    if (!find('#highlight-index-popover').hidden) { closeHighlightIndexPopover(); return; }
     if (!find('#selection-tools').hidden) find('#selection-tools').hidden = true;
+    if (!find('#image-tools').hidden) hideImageTools(true);
+  }
+  if (find('#diagram-dialog')?.open && galleryImages.length > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    stepImageGallery(event.key === 'ArrowRight' ? 1 : -1).catch(showError);
+    return;
+  }
+  if (find('#diagram-dialog')?.open && !currentDiagramCode && event.key.toLowerCase() === 'r' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    rotateDiagramImage90();
+    return;
+  }
+  if (find('#diagram-dialog')?.open && event.key.toLowerCase() === 'b' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    cycleDiagramBackdrop();
+    return;
   }
   if (event.target.closest('dialog')) return;
   if (workspaceEnabled && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'w') {
@@ -5195,6 +8377,69 @@ document.addEventListener('keydown', event => {
   }
   const formInput = event.target.closest('input, textarea, select');
   if (formInput) return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'x') {
+    const selectedImg = richEditor.getSelectedImageInfo() || pinnedImageTarget;
+    if (activePane === 'rich' && settings.rich && selectedImg) {
+      event.preventDefault();
+      event.stopPropagation();
+      cutActiveImage(selectedImg).catch(showError);
+      return;
+    }
+  }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey && activePane === 'rich' && settings.rich) {
+    const selectedImg = richEditor.getSelectedImageInfo();
+    if (selectedImg) {
+      event.preventDefault();
+      event.stopPropagation();
+      hideImageTools(true);
+      richEditor.deleteImageAt(selectedImg.pos);
+      return;
+    }
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'd') {
+    const canToggleInSource = Boolean(toggleMarkdownTaskDueDate(documentSession.source, selection.from));
+    if (canToggleInSource || (activePane === 'rich' && settings.rich)) {
+      const todayIso = formatLocalIsoDate();
+      if (activePane === 'rich' && settings.rich) {
+        const richRes = richEditor.toggleActiveTaskDueDate(todayIso);
+        if (richRes) {
+          event.preventDefault();
+          event.stopPropagation();
+          toast(richRes.action === 'removed' ? '已移除任务今日截止标记（Ctrl+Z 可撤销）' : `已标记今日截止 📅 ${richRes.date}（Ctrl+Z 可撤销）`);
+          return;
+        }
+      }
+      if (canToggleInSource) {
+        event.preventDefault();
+        event.stopPropagation();
+        action('task-due-today').catch(showError);
+        return;
+      }
+    }
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    if (activePane === 'source' && settings.source) {
+      const dir = event.key === 'ArrowUp' ? -1 : 1;
+      const moved = moveMarkdownTaskLine(documentSession.source, selection.from, dir);
+      if (moved) {
+        event.preventDefault();
+        event.stopPropagation();
+        changeDocument({ from: 0, to: documentSession.source.length, insert: moved.source }, 'command');
+        richEditor.flush();
+        selection = { from: moved.cursorOffset, to: moved.cursorOffset };
+        setSelection(moved.cursorOffset, moved.cursorOffset);
+        sourceEditor.focus();
+        toast(dir < 0 ? '已上移当前待办项（可 Ctrl+Z 撤销）' : '已下移当前待办项（可 Ctrl+Z 撤销）');
+        return;
+      }
+    }
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    event.stopPropagation();
+    navigateJumpHistory(event.key === 'ArrowLeft' ? -1 : 1);
+    return;
+  }
   if (command) {
     event.preventDefault(); event.stopPropagation();
     action(command).catch(showError);
@@ -5358,7 +8603,13 @@ Promise.resolve(startupState).then(async response => {
 }).catch(showError);
 
 if (import.meta.env.DEV) window.inkletTest = {
-  load: async text => { await loadDocument({ text, name: 'test.md' }); setNavigationTab('outline'); },
+  load: async input => {
+    const payload = typeof input === 'string'
+      ? { text: input, name: 'test.md' }
+      : { text: input?.text ?? '', name: input?.name || 'test.md', ...(input?.path !== undefined ? { path: input.path || null } : {}) };
+    await loadDocument(payload);
+    setNavigationTab('outline');
+  },
   add: data => addOpenedDocuments(data),
   switch: id => switchDocument(id),
   close: ids => closeDocuments(ids),
@@ -5367,6 +8618,15 @@ if (import.meta.env.DEV) window.inkletTest = {
     await openMountedFolder(vault?.rootPath || '');
   },
   openCommandPalette: query => openCommandPalette(query || ''),
+  flushWordCount: () => flushWordCount(),
+  get wordCountSchedulerState() {
+    return {
+      hasPendingWordCount: Boolean(pendingWordCountDoc),
+      hasIdleHandle: wordCountIdleHandle !== null,
+      idleRuns: wordCountScheduleRuns,
+      threshold: LARGE_DOC_IDLE_THRESHOLD,
+    };
+  },
   get workspace() { return workspace; },
   get source() { return documentSession.source; },
   get marks() { return documentSession.highlights; },

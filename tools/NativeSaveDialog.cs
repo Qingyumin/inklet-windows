@@ -115,7 +115,18 @@ public static class NativeSaveDialog {
                     GetWindowThreadProcessId(window, out owner);
                     if (owner != processId || !IsWindowVisible(window)) return true;
                     var className = new StringBuilder(256); GetClassName(window, className, 256);
-                    if (className.ToString() != "#32770") return true;
+                    bool isCustomDialog = acknowledge && GetProp(window, "InkletNativeDialog") != IntPtr.Zero;
+                    if (className.ToString() != "#32770" && !isCustomDialog) return true;
+                    if (isCustomDialog) {
+                        EnumChildWindows(window, (child, unused) => {
+                            var kind = new StringBuilder(256); GetClassName(child, kind, 256);
+                            if (kind.ToString().IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0 && IsWindowVisible(child) && confirm == IntPtr.Zero) confirm = child;
+                            return true;
+                        }, IntPtr.Zero);
+                        if (confirm == IntPtr.Zero) return true;
+                        dialog = window;
+                        return false;
+                    }
                     var controls = new StringBuilder();
                     EnumChildWindows(window, (child, unused) => {
                         var kind = new StringBuilder(256); GetClassName(child, kind, 256);

@@ -1,7 +1,8 @@
 import { DOMSerializer } from 'prosemirror-model';
 import { TableMap } from 'prosemirror-tables';
 import DOMPurify from 'dompurify';
-import { parseDocument, schema, documentHeadings, documentAnchors, CALLOUT_TYPES, parseImageLayout } from './markdown.js';
+import { parseDocument, schema, documentHeadings, documentAnchors, CALLOUT_TYPES, inspectCalloutNode, parseImageLayout, prosePosition } from './markdown.js';
+import { highlightColors } from '../../core/document.mjs';
 import { textAlignment } from './html-tables.js';
 import { renderTableOfContents } from './document-toc.js';
 import { tableColumnWidths } from './table-layout.js';
@@ -17,6 +18,37 @@ const PAGE_SIZE_CSS = {
 };
 const MARGIN_MM = { narrow: 12, normal: 18, wide: 25 };
 const MARGIN_TWIPS = { narrow: 680, normal: 1020, wide: 1418 };
+
+export async function yieldToMain(signal = null) {
+  signal?.throwIfAborted?.();
+  await new Promise(resolve => {
+    setTimeout(() => {
+      try { resolve(); } catch {}
+    }, 0);
+  });
+  signal?.throwIfAborted?.();
+}
+
+export function createCooperativeBudget(signal = null, sliceMs = 12, onYield = null) {
+  let sliceStart = performance.now();
+  let yieldCount = 0;
+  return {
+    get yields() { return yieldCount; },
+    check() {
+      signal?.throwIfAborted?.();
+    },
+    async maybeYield() {
+      signal?.throwIfAborted?.();
+      if (performance.now() - sliceStart >= sliceMs) {
+        yieldCount++;
+        onYield?.(yieldCount);
+        await yieldToMain(signal);
+        signal?.throwIfAborted?.();
+        sliceStart = performance.now();
+      }
+    },
+  };
+}
 
 export function buildExportPageCss(pageOptions = {}) {
   const sizeKey = PAGE_SIZE_CSS[pageOptions.pageSize] ? pageOptions.pageSize : 'A4';
@@ -44,10 +76,10 @@ export function resolveWordPageSection(pageOptions = {}) {
   };
 }
 
-const exportBaseCss = `*{box-sizing:border-box}body{margin:0;color:#26332b;background:white;font-family:"Noto Serif SC","SimSun",serif;font-size:17px;line-height:1.9}main{max-width:800px;margin:0 auto;padding:30px}h1,h2,h3,h4{line-height:1.5;page-break-after:avoid}h1{font-size:28px}h2{font-size:23px;margin-top:1.6em}h3{font-size:20px}p{margin:1em 0;overflow-wrap:anywhere}strong{font-weight:700}a{color:#286b91}blockquote{margin:1.3em 0;border-left:3px solid #9aaf9d;padding-left:18px;color:#566f5b}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;margin:20px 0}td,th{border:1px solid #bdcebf;padding:8px 10px;vertical-align:top}th{background:#eef3ed}td p,th p{margin:0}.front-matter-properties{table-layout:fixed;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;break-inside:avoid}.front-matter-properties th{width:28%;text-align:left}.front-matter-properties td{white-space:pre-wrap;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px;line-height:1.65;background:#f3f6f2;border:1px solid #d6dfd3;padding:16px;border-radius:4px;break-inside:avoid}code{font-family:Consolas,monospace}img{max-width:100%;height:auto}svg{max-width:100%;height:auto}.math-block,.diagram-block{text-align:center;margin:20px 0;break-inside:avoid}.math-inline{display:inline-block;vertical-align:middle}.math-inline img{vertical-align:middle;max-height:2.8em}.export-graphic{display:block;margin:0 auto}li p{margin:.2em 0}.export-auto-toc{margin:0 0 26px;padding:16px 20px;border:1px solid #d6dfd3;border-radius:8px;background:#f8faf7}.export-auto-toc-title{margin:0 0 10px;font-size:16px;font-weight:700;color:#26332b;letter-spacing:.02em}@media print{main{max-width:none;padding:0}body{font-size:11pt}pre{font-size:9pt}thead{display:table-header-group}a{color:inherit}}`;
+const exportBaseCss = `*{box-sizing:border-box}body{margin:0;color:#26332b;background:white;font-family:"Noto Serif SC","SimSun",serif;font-size:17px;line-height:1.9}main{max-width:800px;margin:0 auto;padding:30px}h1,h2,h3,h4{line-height:1.5;page-break-after:avoid}h1{font-size:28px}h2{font-size:23px;margin-top:1.6em}h3{font-size:20px}p{margin:1em 0;overflow-wrap:anywhere}strong{font-weight:700}a{color:#286b91}blockquote{margin:1.3em 0;border-left:3px solid #9aaf9d;padding-left:18px;color:#566f5b}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;margin:20px 0}td,th{border:1px solid #bdcebf;padding:8px 10px;vertical-align:top}th{background:#eef3ed}td p,th p{margin:0}.front-matter-properties{table-layout:fixed;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;break-inside:avoid;border-radius:6px;overflow:hidden}.front-matter-properties .front-matter-card-caption{caption-side:top;text-align:left;background:#e7efe8;font-size:12px;font-weight:600;color:#3d5746;padding:6px 10px;border:1px solid #bdcebf;border-bottom:0;border-radius:6px 6px 0 0}.front-matter-properties .front-matter-card-bar{display:flex;align-items:center;justify-content:space-between}.front-matter-properties .front-matter-collapse-btn{display:none}.front-matter-properties .front-matter-card-count{margin-left:6px;font-weight:500;opacity:.75}.front-matter-properties .front-matter-tag-sep{font-size:0}.front-matter-properties .front-matter-tag-pill{display:inline-block;padding:1px 7px;margin:1px 4px 1px 0;border-radius:999px;background:#e4efe8;color:#285b46;font-size:12px;font-weight:500}.front-matter-properties th{width:28%;text-align:left}.front-matter-properties td{white-space:pre-wrap;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px;line-height:1.65;background:#f3f6f2;border:1px solid #d6dfd3;padding:16px;border-radius:4px;break-inside:avoid}code{font-family:Consolas,monospace}img{max-width:100%;height:auto}svg{max-width:100%;height:auto}.math-block,.diagram-block{text-align:center;margin:20px 0;break-inside:avoid}.math-inline{display:inline-block;vertical-align:middle}.math-inline img{vertical-align:middle;max-height:2.8em}.export-graphic{display:block;margin:0 auto}li p{margin:.2em 0}.export-auto-toc{margin:0 0 26px;padding:16px 20px;border:1px solid #d6dfd3;border-radius:8px;background:#f8faf7}.export-auto-toc-title{margin:0 0 10px;font-size:16px;font-weight:700;color:#26332b;letter-spacing:.02em}@media print{main{max-width:none;padding:0}body{font-size:11pt}pre{font-size:9pt}thead{display:table-header-group}a{color:inherit}}`;
 const graphicKey = (kind, value) => kind + '\0' + value;
 const navigationCss = '.document-toc-list{list-style:none;padding:0;margin:16px 0}.document-toc-list li{margin-block:5px}.document-toc-list a{text-decoration:none;overflow-wrap:anywhere}.document-pagebreak{break-after:page;page-break-after:always;height:0;margin:0;border:0}.image-placeholder{display:block;padding:18px;border:1px dashed #9aaf9d;border-radius:4px;text-align:center;overflow-wrap:anywhere}';
-const noteCss = 'blockquote{padding:14px 18px;border:1px solid #d3e0e6;border-left:3px solid #819eae;border-radius:6px;background:#edf4f6;color:#405766;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-size:.92em;line-height:1.85}blockquote>:first-child{margin-top:0}blockquote>:last-child{margin-bottom:0}blockquote strong{color:#29495b}blockquote blockquote{background:transparent;font-size:inherit;border-top:0;border-right:0;border-bottom:0;border-radius:0}.callout-block{padding:14px 18px;border-radius:8px;border:1px solid #dbe5f0;border-left:4px solid #3b82f6;background:#f4f8fd;color:#2c3e50}.callout-header{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px;font-size:.96em}.callout-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#ffffffb8;border:1px solid currentColor;opacity:.85}.callout-note{border-color:#cfe0f5;border-left-color:#3b82f6;background:#f2f7fd;color:#1e3a5f}.callout-tip{border-color:#cce8d6;border-left-color:#22c55e;background:#f1faf4;color:#1b4d32}.callout-important{border-color:#dfd4f7;border-left-color:#8b5cf6;background:#f6f3fd;color:#3d246c}.callout-warning{border-color:#f5e1bd;border-left-color:#f59e0b;background:#fdf8ee;color:#664211}.callout-caution{border-color:#f5cece;border-left-color:#ef4444;background:#fdf2f2;color:#691e1e}.task-list-item{list-style:none;margin-left:-1.2em}.task-list-item-checked{color:#6d7f73;text-decoration:line-through}.task-export-box{display:inline-block;margin-right:6px;font-weight:700;text-decoration:none}';
+const noteCss = 'blockquote{padding:14px 18px;border:1px solid #d3e0e6;border-left:3px solid #819eae;border-radius:6px;background:#edf4f6;color:#405766;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-size:.92em;line-height:1.85}blockquote>:first-child{margin-top:0}blockquote>:last-child{margin-bottom:0}blockquote strong{color:#29495b}blockquote blockquote{background:transparent;font-size:inherit;border-top:0;border-right:0;border-bottom:0;border-radius:0}.callout-block{padding:14px 18px;border-radius:8px;border:1px solid #dbe5f0;border-left:4px solid #3b82f6;background:#f4f8fd;color:#2c3e50}.callout-header{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px;font-size:.96em}.callout-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#ffffffb8;border:1px solid currentColor;opacity:.85}.callout-note{border-color:#cfe0f5;border-left-color:#3b82f6;background:#f2f7fd;color:#1e3a5f}.callout-tip{border-color:#cce8d6;border-left-color:#22c55e;background:#f1faf4;color:#1b4d32}.callout-important{border-color:#dfd4f7;border-left-color:#8b5cf6;background:#f6f3fd;color:#3d246c}.callout-warning{border-color:#f5e1bd;border-left-color:#f59e0b;background:#fdf8ee;color:#664211}.callout-caution{border-color:#f5cece;border-left-color:#ef4444;background:#fdf2f2;color:#691e1e}.task-list-item{list-style:none;margin-left:-1.2em}.task-list-item-checked{color:#6d7f73;text-decoration:line-through}.task-export-box{display:inline-block;margin-right:6px;font-weight:700;text-decoration:none}mark.reading-highlight{color:inherit;padding:0 1px;border-radius:2px}';
 const bytesFromBase64 = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
 const fontAvailability = new Map();
 
@@ -157,16 +189,74 @@ function colorCode(element, text, language, colors) {
   let offset = 0;
   for (const span of spans) {
     if (span.from > offset) element.append(document.createTextNode(text.slice(offset, span.from)));
+    if (span.className === 'ansi-escape-seq') { offset = span.to; continue; }
     const token = document.createElement('span'); token.textContent = text.slice(span.from, span.to);
     const color = colorForClass(span.className, palette);
     if (color) token.style.color = color;
+    if (/ansi-bold/.test(span.className)) token.style.fontWeight = '700';
     element.append(token); offset = span.to;
   }
   if (offset < text.length) element.append(document.createTextNode(text.slice(offset)));
 }
 
-export async function prepareExport(source, { title = '文档', colors = {}, typography, readAsset, allowMissingImages = false, signal, onProgress = () => {}, pageOptions = {} } = {}) {
+function highlightFillHex(colorKey, opacity = 0.3) {
+  const hex = (highlightColors[colorKey] || highlightColors.yellow).replace('#', '');
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  const a = Math.max(0.18, Math.min(0.45, opacity));
+  const mix = c => Math.round(255 * (1 - a) + c * a).toString(16).padStart(2, '0').toUpperCase();
+  return mix(r) + mix(g) + mix(b);
+}
+
+function applyHighlightsToExportBody(body, highlights) {
+  if (!Array.isArray(highlights) || !highlights.length) return;
+  for (const mark of highlights) {
+    const quote = String(mark.quote || '').trim();
+    if (!quote) continue;
+    const colorHex = highlightColors[mark.color] || highlightColors.yellow;
+    const r = parseInt(colorHex.slice(1, 3), 16);
+    const g = parseInt(colorHex.slice(3, 5), 16);
+    const b = parseInt(colorHex.slice(5, 7), 16);
+    const opacity = mark.opacity || 0.3;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.parentElement || node.parentElement.closest('pre, code, script, style, nav[data-toc], mark.reading-highlight')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return (node.nodeValue || '').includes(quote) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    if (walker.nextNode()) {
+      const target = walker.currentNode;
+      const val = target.nodeValue || '';
+      const idx = val.indexOf(quote);
+      if (idx >= 0) {
+        const frag = document.createDocumentFragment();
+        if (idx > 0) frag.append(document.createTextNode(val.slice(0, idx)));
+        const mk = document.createElement('mark');
+        mk.className = 'reading-highlight';
+        mk.setAttribute('data-highlight-color', mark.color || 'yellow');
+        mk.style.cssText = `background-color:rgba(${r},${g},${b},${opacity});border-radius:2px`;
+        mk.textContent = quote;
+        frag.append(mk);
+        if (idx + quote.length < val.length) frag.append(document.createTextNode(val.slice(idx + quote.length)));
+        target.replaceWith(frag);
+      }
+    }
+  }
+}
+
+export async function prepareExport(source, { title = '文档', colors = {}, typography, readAsset, allowMissingImages = false, signal, onProgress = () => {}, onYield = null, pageOptions = {}, highlights = [] } = {}) {
   const parsed = parseDocument(source);
+  const resolvedHighlights = (pageOptions?.includeHighlights !== false && Array.isArray(highlights))
+    ? highlights.map(m => ({
+        ...m,
+        quote: m.quote || source.slice(m.from, m.to),
+        proseFrom: prosePosition(parsed, m.from),
+        proseTo: prosePosition(parsed, m.to),
+      })).filter(m => m.from < m.to)
+    : [];
   const body = document.createElement('main');
   body.append(DOMSerializer.fromSchema(schema).serializeFragment(parsed.doc.content));
   const tableModels = [];
@@ -219,7 +309,7 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
     if (!firstP || firstP.tagName !== 'P') continue;
     const firstNode = firstP.firstChild;
     if (!firstNode || firstNode.nodeType !== 3) continue;
-    const match = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\r\n]*))?$/i.exec(firstNode.nodeValue || '');
+    const match = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][+-]?(?:[ \t]+([^\r\n]*))?$/i.exec(firstNode.nodeValue || '');
     if (!match) continue;
     const type = match[1].toLowerCase();
     const meta = CALLOUT_TYPES[type];
@@ -295,7 +385,10 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   });
   const textNodesToTransform = [];
   while (walker.nextNode()) textNodesToTransform.push(walker.currentNode);
-  for (const textNode of textNodesToTransform) {
+  const prepBudget = createCooperativeBudget(signal, 12, onYield);
+  for (let tIdx = 0; tIdx < textNodesToTransform.length; tIdx++) {
+    if ((tIdx & 63) === 63) await prepBudget.maybeYield();
+    const textNode = textNodesToTransform[tIdx];
     const raw = textNode.nodeValue || '';
     const tokenRegex = /\[\^([^\]\n]+)\](?!:)|==([^=\n]+)==|(?<!\[\^)\^([^\^\s~][^\^\n]*?)\^|(?<!~)~([^~\s][^~\n]*?)~(?!~)/g;
     let lastIdx = 0;
@@ -336,6 +429,7 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
       textNode.replaceWith(frag);
     }
   }
+  if (resolvedHighlights.length) applyHighlightsToExportBody(body, resolvedHighlights);
   const images = new Map();
   const missingImages = new Map();
   const graphics = new Map();
@@ -396,14 +490,20 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
     element.replaceChildren(image);
     element.removeAttribute('data-math'); element.removeAttribute('data-mermaid');
   });
-  let codeIndex = 0;
   const codeElements = [...body.querySelectorAll('pre > code')];
   if (codeElements.length) await prepareCodeHighlighting();
+  const codeBlockNodes = [];
   parsed.doc.descendants(node => {
-    if (node.type.name === 'code_block') colorCode(codeElements[codeIndex++], node.textContent, node.attrs.params, colors);
+    if (node.type.name === 'code_block') codeBlockNodes.push(node);
   });
+  for (let cIdx = 0; cIdx < codeBlockNodes.length; cIdx++) {
+    await prepBudget.maybeYield();
+    const node = codeBlockNodes[cIdx];
+    colorCode(codeElements[cIdx], node.textContent, node.attrs.params, colors);
+  }
   for (let index = 0; index < jobs.length; index++) {
     signal?.throwIfAborted();
+    await prepBudget.maybeYield();
     onProgress(index + 1, jobs.length);
     await jobs[index]();
   }
@@ -431,7 +531,7 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}</style></head><body><main>${sanitized}</main></body></html>`;
   const interactiveHtml = buildInteractiveHtmlDocument({ title, sanitized, headings, pageCss, customFonts });
-  return { title, doc: parsed.doc, html, interactiveHtml, images, missingImages, graphics, colors, typography, pageOptions };
+  return { title, doc: parsed.doc, html, interactiveHtml, images, missingImages, graphics, colors, typography, pageOptions, highlights: resolvedHighlights };
 }
 
 function escapeExportHtml(str) {
@@ -534,7 +634,10 @@ if(searchInput&&mainEl){
   return `<!doctype html><html lang="zh-CN" data-reader-theme="paper"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${escapedTitle}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}${readerCss}</style></head><body><header class="ink-reader-bar"><div class="ink-reader-bar-left">${hasToc ? '<button type="button" class="ink-reader-btn" id="ink-toc-toggle" aria-pressed="true">目录</button>' : ''}<span class="ink-reader-title">${escapedTitle}</span></div><div class="ink-reader-bar-right"><input type="search" id="ink-doc-search" class="ink-reader-search" placeholder="页内检索…" aria-label="页内检索"><span id="ink-doc-search-stat" style="font-size:11px;opacity:.75"></span><button type="button" class="ink-reader-btn" data-theme-pick="paper" aria-pressed="true">素白</button><button type="button" class="ink-reader-btn" data-theme-pick="sepia" aria-pressed="false">暖宣</button><button type="button" class="ink-reader-btn" data-theme-pick="dark" aria-pressed="false">夜读</button></div></header><div class="ink-reader-shell">${hasToc ? `<aside class="ink-reader-toc" id="ink-reader-toc" aria-label="章节目录"><input type="search" id="ink-toc-filter" class="ink-reader-toc-filter" placeholder="筛选章节…" aria-label="筛选章节">${tocItemsHtml}</aside>` : ''}<main class="ink-reader-main" id="ink-reader-content">${sanitized}</main></div><script>${readerScript}</script></body></html>`;
 }
 
-export async function createWord(snapshot) {
+export async function createWord(snapshot, wordOptions = {}) {
+  const signal = wordOptions?.signal || snapshot?.signal || null;
+  const wordBudget = createCooperativeBudget(signal, wordOptions?.sliceMs ?? 12, wordOptions?.onYield);
+  signal?.throwIfAborted?.();
   const { Document, Paragraph, TextRun, ImageRun, Table, TableRow, TableCell, Packer, HeadingLevel, WidthType, AlignmentType, BorderStyle, LevelFormat, ExternalHyperlink, InternalHyperlink, Bookmark, PageBreak, TableLayoutType } = await import('docx');
   const bodyType = { font: 'Literata', eastAsia: 'SimSun', fontSize: 18, lineHeight: 2.05, marginTop: 18, marginBottom: 18, color: '303831', ...snapshot.typography?.body };
   const headingTypes = Array.from({ length: 6 }, (_, index) => {
@@ -571,22 +674,50 @@ export async function createWord(snapshot) {
     ...(index ? [new TextRun({ ...options, break: 1 })] : []),
     ...(line ? [new TextRun({ ...options, text: line })] : []),
   ]);
-  const inline = (node, maxWidth) => {
+  const inline = (node, maxWidth, nodeStartPos = null) => {
     const runs = [];
-    node.forEach(child => {
+    node.forEach((child, childOffset) => {
       if (child.isText) {
-        const options = { text: child.text };
+        const baseOptions = {};
         for (const mark of child.marks) {
-          if (mark.type.name === 'strong') options.bold = true;
-          if (mark.type.name === 'em') options.italics = true;
-          if (mark.type.name === 'strike') options.strike = true;
-          if (mark.type.name === 'code') { options.font = codeType.font; }
+          if (mark.type.name === 'strong') baseOptions.bold = true;
+          if (mark.type.name === 'em') baseOptions.italics = true;
+          if (mark.type.name === 'strike') baseOptions.strike = true;
+          if (mark.type.name === 'code') { baseOptions.font = codeType.font; }
         }
-        const run = new TextRun(options);
+        const textVal = child.text || '';
+        const absStart = Number.isInteger(nodeStartPos) ? nodeStartPos + 1 + childOffset : -1;
+        const absEnd = absStart >= 0 ? absStart + textVal.length : -1;
+        const includeHl = snapshot.pageOptions?.includeHighlights !== false;
+        const overlapping = (includeHl && absStart >= 0 && Array.isArray(snapshot.highlights) && snapshot.highlights.length)
+          ? snapshot.highlights.filter(h => h.proseFrom < absEnd && h.proseTo > absStart).sort((a, b) => a.proseFrom - b.proseFrom)
+          : [];
+        const textRuns = [];
+        if (!overlapping.length) {
+          textRuns.push(new TextRun({ ...baseOptions, text: textVal }));
+        } else {
+          let cursor = 0;
+          for (const hl of overlapping) {
+            const relFrom = Math.max(cursor, hl.proseFrom - absStart);
+            const relTo = Math.min(textVal.length, hl.proseTo - absStart);
+            if (relFrom > cursor) textRuns.push(new TextRun({ ...baseOptions, text: textVal.slice(cursor, relFrom) }));
+            if (relTo > relFrom) {
+              textRuns.push(new TextRun({
+                ...baseOptions,
+                text: textVal.slice(relFrom, relTo),
+                shading: { fill: highlightFillHex(hl.color, hl.opacity) },
+              }));
+              cursor = relTo;
+            }
+          }
+          if (cursor < textVal.length) textRuns.push(new TextRun({ ...baseOptions, text: textVal.slice(cursor) }));
+        }
         const link = child.marks.find(mark => mark.type.name === 'link');
         let anchor;
         if (link?.attrs.href.startsWith('#')) { try { anchor = anchorIds.get(decodeURIComponent(link.attrs.href.slice(1))); } catch {} }
-        runs.push(anchor ? new InternalHyperlink({ anchor, children: [run] }) : link ? new ExternalHyperlink({ link: link.attrs.href, children: [run] }) : run);
+        if (anchor) runs.push(new InternalHyperlink({ anchor, children: textRuns }));
+        else if (link) runs.push(new ExternalHyperlink({ link: link.attrs.href, children: textRuns }));
+        else runs.push(...textRuns);
       } else if (child.type.name === 'hard_break') runs.push(new TextRun({ break: 1 }));
       else if (child.type.name === 'html_anchor_inline') runs.push(new Bookmark({ id: anchorIds.get(child.attrs.id), children: [] }));
       else if (child.type.name === 'image') {
@@ -599,20 +730,28 @@ export async function createWord(snapshot) {
   };
   const numberings = [];
   let listIndex = 0;
-  const blocks = (container, context = {}) => {
+  let processedBlocks = 0;
+  const blocks = async (container, context = {}, basePos = 0) => {
     const output = [];
-    container.forEach(node => {
+    const childList = [];
+    container.forEach((node, nodeOffset) => {
+      childList.push({ node, nodeOffset });
+    });
+    for (let idx = 0; idx < childList.length; idx++) {
+      const { node, nodeOffset } = childList[idx];
+      if ((++processedBlocks & 31) === 0) await wordBudget.maybeYield();
+      const nodePos = basePos + nodeOffset;
       const kind = node.type.name;
-      if (kind === 'html_comment') return;
+      if (kind === 'html_comment') continue;
       if (kind === 'html_block') {
         if (node.attrs.pageBreakBefore && output.length) output.push(new Paragraph({ children: [new PageBreak()] }));
-        output.push(...blocks(node, { ...context, textAlign: node.attrs.textAlign || context.textAlign }));
+        output.push(...await blocks(node, { ...context, textAlign: node.attrs.textAlign || context.textAlign }, nodePos + 1));
         if (node.attrs.pageBreakAfter) output.push(new Paragraph({ children: [new PageBreak()], spacing: { before: 0, after: 0 } }));
       } else if (kind === 'html_anchor') {
         output.push(new Paragraph({ children: [new Bookmark({ id: anchorIds.get(node.attrs.id), children: [] })], spacing: { before: 0, after: 0, line: 1 } }));
       } else if (kind === 'paragraph' || kind === 'heading') {
         const maxWidth = Math.max(1, (context.width || 9866 / 15) - (context.indent || 0) / 15 - (context.list ? 32 * ((context.depth || 0) + 1) : 0));
-        const options = { children: inline(node, maxWidth) };
+        const options = { children: inline(node, maxWidth, nodePos) };
         if (context.cell) options.style = context.header ? 'InkletTableHeader' : 'InkletTable';
         else if (context.quote) options.style = 'InkletQuote';
         if (headingIds.has(node)) options.children = [new Bookmark({ id: headingIds.get(node), children: options.children })];
@@ -621,7 +760,8 @@ export async function createWord(snapshot) {
         if (alignment) options.alignment = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED, start: AlignmentType.LEFT, end: AlignmentType.RIGHT }[alignment];
         if (kind === 'heading') { options.heading = HeadingLevel['HEADING_' + node.attrs.level]; options.keepNext = true; }
         if (context.indent) options.indent = { left: context.indent };
-        if (context.list) { options.numbering = { reference: context.list, level: Math.min(context.depth || 0, 8) }; options.spacing = { before: Math.round(bodyType.fontSize * .25 * 15), after: Math.round(bodyType.fontSize * .25 * 15), line: Math.round(bodyType.lineHeight * 240) }; context = { ...context, list: null }; }
+        let itemContext = context;
+        if (itemContext.list) { options.numbering = { reference: itemContext.list, level: Math.min(itemContext.depth || 0, 8) }; options.spacing = { before: Math.round(bodyType.fontSize * .25 * 15), after: Math.round(bodyType.fontSize * .25 * 15), line: Math.round(bodyType.lineHeight * 240) }; itemContext = { ...itemContext, list: null }; }
         output.push(new Paragraph(options));
       } else if (kind === 'toc') {
         const firstLevel = Math.min(6, ...headings.map(heading => heading.level));
@@ -632,6 +772,7 @@ export async function createWord(snapshot) {
       } else if (kind === 'page_break') {
         output.push(new Paragraph({ children: [new PageBreak()], spacing: { after: 0, before: 0 } }));
       } else if (kind === 'code_block') {
+        await wordBudget.maybeYield();
         const runs = [];
         const palette = codePalette(node.attrs.params, snapshot.colors);
         let offset = 0;
@@ -644,7 +785,9 @@ export async function createWord(snapshot) {
         };
         for (const span of codeSpans(node.textContent, node.attrs.params)) {
           if (span.from > offset) add(node.textContent.slice(offset, span.from));
-          add(node.textContent.slice(span.from, span.to), colorForClass(span.className, palette));
+          if (span.className !== 'ansi-escape-seq') {
+            add(node.textContent.slice(span.from, span.to), colorForClass(span.className, palette));
+          }
           offset = span.to;
         }
         add(node.textContent.slice(offset));
@@ -664,24 +807,110 @@ export async function createWord(snapshot) {
         const columnWidths = measured.map(width => Math.round(width / totalWidth * 9866));
         const map = TableMap.get(node);
         const rows = [];
-        node.forEach((row, rowOffset) => {
+        const rowEntries = [];
+        node.forEach((row, rowOffset) => rowEntries.push({ row, rowOffset }));
+        for (const { row, rowOffset } of rowEntries) {
+          await wordBudget.maybeYield();
           const children = [];
-          row.forEach((cell, cellOffset) => {
+          const cellEntries = [];
+          row.forEach((cell, cellOffset) => cellEntries.push({ cell, cellOffset }));
+          for (const { cell, cellOffset } of cellEntries) {
+            const cellPos = nodePos + 1 + rowOffset + 1 + cellOffset;
             const rectangle = map.findCell(rowOffset + cellOffset + 1);
             const width = Math.max(1, (columnWidths.slice(rectangle.left, rectangle.right).reduce((sum, size) => sum + size, 0) - 240) / 15);
-            children.push(new TableCell({ children: blocks(cell, { cell: true, header: cell.type.name === 'table_header', textAlign: cell.attrs.textAlign, width }), columnSpan: cell.attrs.colspan, rowSpan: cell.attrs.rowspan, shading: cell.type.name === 'table_header' ? { fill: 'EEF3ED' } : undefined, margins: { top: 90, bottom: 90, left: 120, right: 120 } }));
-          });
+            children.push(new TableCell({ children: await blocks(cell, { cell: true, header: cell.type.name === 'table_header', textAlign: cell.attrs.textAlign, width }, cellPos + 1), columnSpan: cell.attrs.colspan, rowSpan: cell.attrs.rowspan, shading: cell.type.name === 'table_header' ? { fill: 'EEF3ED' } : undefined, margins: { top: 90, bottom: 90, left: 120, right: 120 } }));
+          }
           rows.push(new TableRow({ children, tableHeader: row.content.content.every(cell => cell.type.name === 'table_header') }));
-        });
+        }
         const border = { style: BorderStyle.SINGLE, size: 4, color: 'BDCEBF' };
         output.push(new Table({ rows, columnWidths, layout: TableLayoutType.FIXED, width: { size: 100, type: WidthType.PERCENTAGE }, borders: { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border } }));
       } else if (kind === 'bullet_list' || kind === 'ordered_list') {
         const reference = 'list-' + ++listIndex;
         numberings.push({ reference, levels: Array.from({ length: 9 }, (_, level) => ({ level, format: kind === 'bullet_list' ? LevelFormat.BULLET : LevelFormat.DECIMAL, text: kind === 'bullet_list' ? '\u2022' : '%' + (level + 1) + '.', start: node.attrs.order || 1, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 480 * (level + 1), hanging: 240 } } } })) });
-        node.forEach(item => output.push(...blocks(item, { ...context, list: reference, depth: context.depth || 0 })));
-      } else if (kind === 'blockquote') output.push(...blocks(node, { ...context, quote: true, indent: 480 }));
+        const listItems = [];
+        node.forEach((item, itemOffset) => listItems.push({ item, itemOffset }));
+        for (const { item, itemOffset } of listItems) {
+          output.push(...await blocks(item, { ...context, list: reference, depth: context.depth || 0 }, nodePos + 1 + itemOffset + 1));
+        }
+      } else if (kind === 'blockquote') {
+        const callout = inspectCalloutNode(node, nodePos);
+        if (callout) {
+          const paletteMap = {
+            note: { border: '3B82F6', fill: 'F4F8FD', titleColor: '1D4ED8' },
+            tip: { border: '22C55E', fill: 'F2FBF5', titleColor: '15803D' },
+            important: { border: '8B5CF6', fill: 'F7F4FE', titleColor: '6D28D9' },
+            warning: { border: 'F59E0B', fill: 'FEF9EF', titleColor: 'B45309' },
+            caution: { border: 'EF4444', fill: 'FEF3F3', titleColor: 'B91C1C' },
+          };
+          const pal = paletteMap[callout.type] || paletteMap.note;
+          const borderSpec = {
+            left: { style: BorderStyle.SINGLE, size: 24, color: pal.border },
+            top: { style: BorderStyle.SINGLE, size: 4, color: pal.border },
+            right: { style: BorderStyle.SINGLE, size: 4, color: pal.border },
+            bottom: { style: BorderStyle.SINGLE, size: 4, color: pal.border },
+          };
+          const cellChildren = [
+            new Paragraph({
+              children: [
+                new TextRun({ text: `[${callout.badge}] `, bold: true, color: pal.titleColor }),
+                new TextRun({ text: callout.title, bold: true, color: pal.titleColor }),
+              ],
+              spacing: { after: 100 },
+            }),
+          ];
+          const firstChild = node.firstChild;
+          if (firstChild) {
+            const firstPos = nodePos + 1;
+            const localCut = Math.max(0, callout.markerTo - (firstPos + 1));
+            const trimmedContent = [];
+            let seen = 0;
+            firstChild.forEach(child => {
+              const nextSeen = seen + child.nodeSize;
+              if (nextSeen > localCut) {
+                if (child.isText && seen < localCut) {
+                  const rest = (child.text || '').slice(localCut - seen);
+                  if (rest) trimmedContent.push(schema.text(rest, child.marks));
+                } else {
+                  trimmedContent.push(child);
+                }
+              }
+              seen = nextSeen;
+            });
+            if (trimmedContent.length > 0) {
+              const cleanPara = schema.nodes.paragraph.create(firstChild.attrs, trimmedContent);
+              cellChildren.push(new Paragraph({
+                style: 'InkletQuote',
+                children: inline(cleanPara, 9200 / 15, null),
+              }));
+            }
+          }
+          let curOffset = firstChild ? firstChild.nodeSize : 0;
+          for (let ci = 1; ci < node.childCount; ci++) {
+            const extra = node.child(ci);
+            const frag = schema.nodes.blockquote.create(null, [extra]);
+            cellChildren.push(...await blocks(frag, { ...context, quote: true }, nodePos + 1 + curOffset));
+            curOffset += extra.nodeSize;
+          }
+          output.push(new Table({
+            rows: [new TableRow({
+              children: [new TableCell({
+                children: cellChildren,
+                shading: { fill: pal.fill },
+                borders: borderSpec,
+                margins: { top: 140, bottom: 140, left: 220, right: 180 },
+              })],
+            })],
+            columnWidths: [9866],
+            layout: TableLayoutType.FIXED,
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: borderSpec,
+          }));
+        } else {
+          output.push(...await blocks(node, { ...context, quote: true, indent: 480 }, nodePos + 1));
+        }
+      }
       else if (kind === 'horizontal_rule') output.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: 'BDCEBF' } } }));
-    });
+    }
     return output;
   };
   const children = [];
@@ -698,7 +927,8 @@ export async function createWord(snapshot) {
       }));
     }
   }
-  children.push(...blocks(snapshot.doc));
+  children.push(...await blocks(snapshot.doc));
+  await wordBudget.maybeYield();
   const wordPage = resolveWordPageSection(snapshot.pageOptions);
   const document = new Document({ title: snapshot.title, creator: '', description: '',
     styles: { default: { document: bodyStyle }, paragraphStyles },

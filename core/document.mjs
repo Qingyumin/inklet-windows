@@ -6,6 +6,11 @@ export const highlightColors = {
   orange: '#EFA464',
 };
 
+export function highlightStyle(mark) {
+  const color = highlightColors[mark.color] || highlightColors.yellow;
+  return `background-color:rgba(${parseInt(color.slice(1, 3), 16)},${parseInt(color.slice(3, 5), 16)},${parseInt(color.slice(5), 16)},${mark.opacity || 0.3});border-radius:2px`;
+}
+
 export function replaceText(source, change) {
   const { from, to, insert } = change;
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > source.length || typeof insert !== 'string') {
@@ -168,21 +173,42 @@ export class DocumentSession {
   }
 
   replaceBatch(changes, restoredAnnotations = null) {
-    const ordered = [...changes].sort((first, second) => second.from - first.from);
+    if (!Array.isArray(changes) || !changes.length) return false;
+    const asc = [...changes].sort((first, second) => first.from - second.from);
+    const original = this.source;
+    const srcLen = original.length;
+    const parts = [];
+    const forwardChanges = [];
     const inverseChanges = [];
-    const beforeMarks = this.highlights;
-    let source = this.source;
-    let marks = beforeMarks;
-    let boundary = source.length;
-    for (const change of ordered) {
-      if (change.to > boundary) throw new RangeError('Overlapping document changes');
-      inverseChanges.unshift({ from: change.from, to: change.from + change.insert.length, insert: source.slice(change.from, change.to) });
-      const previousSource = source;
-      source = replaceText(source, change);
-      marks = mapHighlights(marks, change, previousSource);
-      boundary = change.from;
+    let cursor = 0;
+    for (let i = 0; i < asc.length; i++) {
+      const ch = asc[i];
+      const { from, to, insert } = ch;
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > srcLen || typeof insert !== 'string') {
+        throw new RangeError('Invalid document change');
+      }
+      if (from < cursor) throw new RangeError('Overlapping document changes');
+      if (from > cursor) parts.push(original.slice(cursor, from));
+      if (insert) parts.push(insert);
+      forwardChanges.push({ from, to, insert });
+      // Each sequential inverse step runs from left to right after prior forward steps have already been reverted
+      inverseChanges.push({ from, to: from + insert.length, insert: original.slice(from, to) });
+      cursor = to;
     }
-    if (source === this.source) return false;
+    if (cursor < srcLen) parts.push(original.slice(cursor));
+    const source = parts.join('');
+    if (source === original) return false;
+    const beforeMarks = this.highlights;
+    let marks = beforeMarks;
+    if (marks.length > 0 && !restoredAnnotations?.highlights) {
+      let curSrc = original;
+      for (let i = forwardChanges.length - 1; i >= 0; i--) {
+        const ch = forwardChanges[i];
+        marks = mapHighlights(marks, ch, curSrc);
+        curSrc = replaceText(curSrc, ch);
+      }
+    }
+    const ordered = forwardChanges.slice().reverse();
     const afterMarks = restoredAnnotations?.highlights || marks;
     const afterUnresolved = restoredAnnotations?.unresolved || this.unresolved;
     this.record({ changes: ordered, inverseChanges, beforeMarks, afterMarks, beforeUnresolved: this.unresolved, afterUnresolved });
@@ -203,7 +229,25 @@ export class DocumentSession {
     const entry = this.past.pop();
     if (!entry) return false;
     if (entry.inverse) this.source = replaceText(this.source, entry.inverse);
-    if (entry.inverseChanges) for (const change of entry.inverseChanges) this.source = replaceText(this.source, change);
+    if (entry.inverseChanges) {
+      if (entry.inverseChanges.length > 8) {
+        const parts = [];
+        let cursorInNew = 0;
+        let deltaAccum = 0;
+        for (const ch of entry.inverseChanges) {
+          const curFrom = ch.from + deltaAccum;
+          const curTo = ch.to + deltaAccum;
+          if (curFrom > cursorInNew) parts.push(this.source.slice(cursorInNew, curFrom));
+          if (ch.insert) parts.push(ch.insert);
+          cursorInNew = curTo;
+          deltaAccum += (ch.to - ch.from) - ch.insert.length;
+        }
+        if (cursorInNew < this.source.length) parts.push(this.source.slice(cursorInNew));
+        this.source = parts.join('');
+      } else {
+        for (const change of entry.inverseChanges) this.source = replaceText(this.source, change);
+      }
+    }
     this.highlights = entry.beforeMarks;
     if (entry.beforeUnresolved) this.unresolved = entry.beforeUnresolved;
     this.future.push(entry);
@@ -215,7 +259,22 @@ export class DocumentSession {
     const entry = this.future.pop();
     if (!entry) return false;
     if (entry.change) this.source = replaceText(this.source, entry.change);
-    if (entry.changes) for (const change of entry.changes) this.source = replaceText(this.source, change);
+    if (entry.changes) {
+      if (entry.changes.length > 8) {
+        const asc = [...entry.changes].sort((a, b) => a.from - b.from);
+        const parts = [];
+        let cursor = 0;
+        for (const ch of asc) {
+          if (ch.from > cursor) parts.push(this.source.slice(cursor, ch.from));
+          if (ch.insert) parts.push(ch.insert);
+          cursor = ch.to;
+        }
+        if (cursor < this.source.length) parts.push(this.source.slice(cursor));
+        this.source = parts.join('');
+      } else {
+        for (const change of entry.changes) this.source = replaceText(this.source, change);
+      }
+    }
     this.highlights = entry.afterMarks;
     if (entry.afterUnresolved) this.unresolved = entry.afterUnresolved;
     this.past.push(entry);

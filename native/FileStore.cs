@@ -233,6 +233,27 @@ namespace Inklet {
             return new { path = relative };
         }
 
+        public string FormatReboundImageReference(string selectedFilePath) {
+            if (String.IsNullOrWhiteSpace(selectedFilePath)) throw new IOException("图片路径为空。");
+            string fullTarget = Path.GetFullPath(selectedFilePath);
+            if (!File.Exists(fullTarget)) throw new FileNotFoundException("所选图片文件不存在。", fullTarget);
+            string ext = Path.GetExtension(fullTarget).ToLowerInvariant();
+            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg" };
+            if (!allowed.Contains(ext)) throw new IOException("不支持的图片格式：" + ext);
+            string baseDir = Path.GetFullPath(RawSourceDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string rootBase = Path.GetPathRoot(baseDir);
+            string rootTarget = Path.GetPathRoot(fullTarget);
+            if (!String.IsNullOrWhiteSpace(CurrentPath) && String.Equals(rootBase, rootTarget, StringComparison.OrdinalIgnoreCase)) {
+                var baseUri = new Uri(baseDir);
+                var targetUri = new Uri(fullTarget);
+                string rel = Uri.UnescapeDataString(baseUri.MakeRelativeUri(targetUri).ToString());
+                if (!String.IsNullOrWhiteSpace(rel) && !rel.StartsWith("../../../", StringComparison.Ordinal)) {
+                    return rel.Replace(" ", "%20");
+                }
+            }
+            return fullTarget.Replace('\\', '/').Replace(" ", "%20");
+        }
+
         public object ReadImage(string relative) {
             string path = ResolveImagePath(relative);
             var types = new Dictionary<string, string> { { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".jpeg", "image/jpeg" }, { ".gif", "image/gif" }, { ".webp", "image/webp" }, { ".bmp", "image/bmp" }, { ".svg", "image/svg+xml" } };

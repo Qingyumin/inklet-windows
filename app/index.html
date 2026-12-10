@@ -6,6 +6,62 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light" />
     <title>Inklet 墨点</title>
+    <!-- INKLET_BOOT_INJECT -->
+    <script>
+      (function () {
+        var UI = {
+          jade: ['#d8eadf', '#dce8f0', '#254b3c', '#657d70', '#2c7458', 0],
+          white: ['#f5f6f8', '#e0e7ee', '#36434c', '#737f88', '#4f718b', 0],
+          orange: ['#ffe2c6', '#f6e1e8', '#70472d', '#94715d', '#ae642f', 0],
+          blue: ['#dcecff', '#dbf0eb', '#325873', '#6d8799', '#347baa', 0],
+          graphite: ['#202326', '#30373b', '#edf0f2', '#abb7bd', '#a5d4c4', 1],
+          pine: ['#1c2825', '#303933', '#e7efeb', '#a6bcb0', '#b4d2b6', 1],
+          plum: ['#2a2528', '#373236', '#f0e9ec', '#c2afb8', '#ddb6c3', 1],
+          candy: ['#f7ddea', '#d9eef7', '#704b64', '#826278', '#a95885', 0],
+          mint: ['#daf1e5', '#e3f0f8', '#355d4d', '#617f70', '#397d63', 0],
+          lemon: ['#f8efc9', '#e8f2e5', '#625c30', '#80774e', '#827332', 0],
+          peach: ['#fbded6', '#f5e0ea', '#765247', '#906c63', '#a45f53', 0],
+          sage: ['#dde3dd', '#d4ddd9', '#465b50', '#6c7c73', '#506e5e', 0],
+          mist: ['#dde3e6', '#d0dadd', '#465c67', '#6c7e86', '#537484', 0],
+          rose: ['#e8dddd', '#dbd0d3', '#675156', '#847176', '#885e6b', 0],
+          stone: ['#e4e1dc', '#d6d7d1', '#585a50', '#777b70', '#686e5c', 0]
+        };
+        var PAPER = {
+          white: '#ffffff', gray: '#f3f4f6', cyan: '#e8efeb', ink: '#eef1f5',
+          paper: '#f3f3ed', 'ink-paper': '#e5e9e7',
+          graphite: '#202326', pine: '#1c2825', plum: '#2a2528'
+        };
+        var s = window.__INKLET_BOOT_SETTINGS__;
+        if (!s || typeof s !== 'object') {
+          try { s = JSON.parse(localStorage.getItem('inklet:boot-settings') || localStorage.getItem('inklet.settings') || 'null'); } catch (e) { s = null; }
+        }
+        if (!s || typeof s !== 'object') return;
+        var root = document.documentElement;
+        var themeKey = UI[s.interfaceTheme] ? s.interfaceTheme : 'jade';
+        var palette = UI[themeKey];
+        root.dataset.interfaceTheme = themeKey;
+        root.dataset.uiMode = palette[5] ? 'dark' : 'light';
+        root.style.setProperty('--ui-base', palette[0]);
+        root.style.setProperty('--ui-secondary', palette[1]);
+        root.style.setProperty('--ui-ink', palette[2]);
+        root.style.setProperty('--ui-muted', palette[3]);
+        root.style.setProperty('--ui-accent', palette[4]);
+        root.style.setProperty('--source-bg', PAPER[s.leftTheme] || '#ffffff');
+        root.style.setProperty('--reader-bg', PAPER[s.rightTheme] || '#ffffff');
+        if (s.fontSize) {
+          var fs = Math.max(14, Math.min(24, Number(s.fontSize) || 18));
+          root.style.setProperty('--reading-size', fs + 'px');
+        }
+        if (s.readingFullWidth === true) {
+          root.style.setProperty('--reading-width', '100%');
+        } else if (s.readingWidth) {
+          var rw = Math.max(520, Math.min(1920, Number(s.readingWidth) || 720));
+          root.style.setProperty('--reading-width', rw + 'px');
+        }
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.setAttribute('content', palette[5] ? 'dark' : 'light');
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

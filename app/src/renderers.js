@@ -6,6 +6,64 @@ let diagramQueue = Promise.resolve();
 let mathWorker;
 const pending = new Map();
 const cache = new Map();
+const MAX_RENDER_CACHE = 240;
+let renderCacheHits = 0;
+let renderCacheMisses = 0;
+const rootObservers = new WeakMap();
+const NULL_ROOT_KEY = {};
+
+function touchCache(key, entry) {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > MAX_RENDER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+export function getRenderCacheStats() {
+  return {
+    size: cache.size,
+    maxSize: MAX_RENDER_CACHE,
+    hits: renderCacheHits,
+    misses: renderCacheMisses,
+  };
+}
+
+function sharedObserverFor(root) {
+  const mapKey = root || NULL_ROOT_KEY;
+  let shared = rootObservers.get(mapKey);
+  if (shared) return shared;
+  const callbacks = new Map();
+  const observer = new IntersectionObserver(entries => {
+    const visible = [];
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const cb = callbacks.get(entry.target);
+      if (cb) {
+        callbacks.delete(entry.target);
+        observer.unobserve(entry.target);
+        visible.push({ cb, top: entry.boundingClientRect?.top ?? 0 });
+      }
+    }
+    if (!visible.length) return;
+    visible.sort((a, b) => Math.abs(a.top) - Math.abs(b.top));
+    for (const item of visible) item.cb();
+  }, { root: root || null, rootMargin: '240px 0px' });
+  shared = {
+    observe(el, cb) {
+      callbacks.set(el, cb);
+      observer.observe(el);
+      return () => {
+        callbacks.delete(el);
+        observer.unobserve(el);
+      };
+    },
+  };
+  rootObservers.set(mapKey, shared);
+  return shared;
+}
 
 function quotedEnd(text, start) {
   const quote = text[start];
@@ -148,31 +206,35 @@ async function drawDiagram(code, theme) {
 export async function renderMarkup(kind, value, theme = 'neutral') {
   const key = kind + ':' + (kind === 'mermaid' ? theme : 'neutral') + ':' + value;
   try {
-    if (!cache.has(key)) {
-      cache.set(key, { promise: kind === 'mermaid' ? diagram(value, theme) : math(value, kind === 'math_block'), markup: null });
-      if (cache.size > 120) cache.delete(cache.keys().next().value);
+    let entry = cache.get(key);
+    if (!entry) {
+      renderCacheMisses++;
+      entry = { promise: kind === 'mermaid' ? diagram(value, theme) : math(value, kind === 'math_block'), markup: null };
+      touchCache(key, entry);
+    } else {
+      renderCacheHits++;
+      touchCache(key, entry);
     }
-    const entry = cache.get(key);
     const markup = await entry.promise;
     entry.markup = markup;
     return namespaceSvg(markup, 'inklet-render-' + ++sequence);
   } catch (error) { cache.delete(key); throw error; }
 }
 
-export function renderOnVisible(element, kind, value, theme = 'neutral') {
+export function renderOnVisible(element, kind, value, theme = 'neutral', scrollRoot = null) {
   const key = kind + ':' + (kind === 'mermaid' ? theme : 'neutral') + ':' + value;
   element.dataset.renderKey = key;
-  const cachedMarkup = cache.get(key)?.markup;
-  if (cachedMarkup) {
-    element.innerHTML = namespaceSvg(cachedMarkup, 'inklet-render-' + ++sequence);
+  const existing = cache.get(key);
+  if (existing?.markup) {
+    renderCacheHits++;
+    touchCache(key, existing);
+    element.innerHTML = namespaceSvg(existing.markup, 'inklet-render-' + ++sequence);
     element.dataset.rendered = 'true';
     return () => {};
   }
   element.dataset.rendered = 'pending';
   element.textContent = kind === 'mermaid' ? '图表渲染中...' : value;
-  const observer = new IntersectionObserver(entries => {
-    if (!entries.some(entry => entry.isIntersecting)) return;
-    observer.disconnect();
+  const unobserve = sharedObserverFor(scrollRoot).observe(element, () => {
     const render = async () => {
       if (!element.isConnected || element.dataset.renderKey !== key) return;
       try {
@@ -189,9 +251,8 @@ export function renderOnVisible(element, kind, value, theme = 'neutral') {
         }
       }
     };
-    if ('requestIdleCallback' in window) requestIdleCallback(render, { timeout: 400 });
+    if ('requestIdleCallback' in window) requestIdleCallback(render, { timeout: 320 });
     else setTimeout(render, 0);
-  }, { rootMargin: '160px' });
-  observer.observe(element);
-  return () => observer.disconnect();
+  });
+  return unobserve;
 }

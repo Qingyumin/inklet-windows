@@ -74,7 +74,7 @@ test('tsvToMarkdownTable and smartPasteMarkdown convert Excel/Sheets TSV grids i
     tableMd,
     [
       '| Metric | Q1 | Q2 |',
-      '| --- | --- | --- |',
+      '| --- | ---: | ---: |',
       '| Revenue | 1200 | 1580 |',
       '| Margin | 32% | 36% |',
     ].join('\n')

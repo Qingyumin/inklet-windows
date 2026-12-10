@@ -19,10 +19,62 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.26.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.26.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.49.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.49.0")]
 
 namespace Inklet {
+    public struct NativeWindowTheme {
+        public Color BaseColor;
+        public Color TextColor;
+        public Color PaperColor;
+        public bool IsDark;
+
+        public static NativeWindowTheme Resolve(Dictionary<string, object> settings) {
+            string interfaceTheme = "jade";
+            if (settings != null && settings.ContainsKey("interfaceTheme") && settings["interfaceTheme"] != null) {
+                interfaceTheme = Convert.ToString(settings["interfaceTheme"]).Trim().ToLowerInvariant();
+            }
+            bool dark = false;
+            Color baseColor = Color.FromArgb(216, 234, 223);
+            Color textColor = Color.FromArgb(37, 75, 60);
+            switch (interfaceTheme) {
+                case "white": baseColor = Color.FromArgb(245, 246, 248); textColor = Color.FromArgb(54, 67, 76); break;
+                case "orange": baseColor = Color.FromArgb(255, 226, 198); textColor = Color.FromArgb(112, 71, 45); break;
+                case "blue": baseColor = Color.FromArgb(220, 236, 255); textColor = Color.FromArgb(50, 88, 115); break;
+                case "graphite": baseColor = Color.FromArgb(32, 35, 38); textColor = Color.FromArgb(237, 240, 242); dark = true; break;
+                case "pine": baseColor = Color.FromArgb(28, 40, 37); textColor = Color.FromArgb(231, 239, 235); dark = true; break;
+                case "plum": baseColor = Color.FromArgb(42, 37, 40); textColor = Color.FromArgb(240, 233, 236); dark = true; break;
+                case "candy": baseColor = Color.FromArgb(247, 221, 234); textColor = Color.FromArgb(112, 75, 100); break;
+                case "mint": baseColor = Color.FromArgb(218, 241, 229); textColor = Color.FromArgb(53, 93, 77); break;
+                case "lemon": baseColor = Color.FromArgb(248, 239, 201); textColor = Color.FromArgb(98, 92, 48); break;
+                case "peach": baseColor = Color.FromArgb(251, 222, 214); textColor = Color.FromArgb(118, 82, 71); break;
+                case "sage": baseColor = Color.FromArgb(221, 227, 221); textColor = Color.FromArgb(70, 91, 80); break;
+                case "mist": baseColor = Color.FromArgb(221, 227, 230); textColor = Color.FromArgb(70, 92, 103); break;
+                case "rose": baseColor = Color.FromArgb(232, 221, 221); textColor = Color.FromArgb(103, 81, 86); break;
+                case "stone": baseColor = Color.FromArgb(228, 225, 220); textColor = Color.FromArgb(88, 90, 80); break;
+                default: baseColor = Color.FromArgb(216, 234, 223); textColor = Color.FromArgb(37, 75, 60); break;
+            }
+            string paperKey = "white";
+            if (settings != null) {
+                bool rich = !settings.ContainsKey("rich") || Convert.ToBoolean(settings["rich"]);
+                string targetKey = rich ? "rightTheme" : "leftTheme";
+                if (settings.ContainsKey(targetKey) && settings[targetKey] != null) paperKey = Convert.ToString(settings[targetKey]).Trim().ToLowerInvariant();
+            }
+            Color paperColor = Color.White;
+            switch (paperKey) {
+                case "gray": paperColor = Color.FromArgb(243, 244, 246); break;
+                case "cyan": paperColor = Color.FromArgb(232, 239, 235); break;
+                case "ink": paperColor = Color.FromArgb(238, 241, 245); break;
+                case "paper": paperColor = Color.FromArgb(243, 243, 237); break;
+                case "ink-paper": paperColor = Color.FromArgb(229, 233, 231); break;
+                case "graphite": paperColor = Color.FromArgb(32, 35, 38); break;
+                case "pine": paperColor = Color.FromArgb(28, 40, 37); break;
+                case "plum": paperColor = Color.FromArgb(42, 37, 40); break;
+            }
+            return new NativeWindowTheme { BaseColor = baseColor, TextColor = textColor, PaperColor = paperColor, IsDark = dark };
+        }
+    }
+
     public sealed class InkletApplication : ApplicationContext {
         public readonly FileStore Store;
         public readonly WorkspaceStore Workspace;
@@ -149,6 +201,9 @@ namespace Inklet {
             next.Remove("documentId");
             FileStore.AtomicWrite(settingsPath, Encoding.UTF8.GetBytes(Store.Json.Serialize(next)));
             settings = next;
+            foreach (var window in windows) {
+                if (!window.IsDisposed) window.ApplyNativeWindowTheme();
+            }
             foreach (var window in windows.Where(window => window != source && window.FrontendReady)) window.SendEvent("settingsChanged", Settings());
         }
         public void Activated(InkletWindow window) { if (!window.IsDisposed) activeWindow = window; }
@@ -300,6 +355,7 @@ namespace Inklet {
         private bool allowClose;
         private bool working;
         private readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
+        private readonly List<InkletImageWindow> openImageWindows = new List<InkletImageWindow>();
         private FileSystemWatcher folderWatcher;
         private readonly HashSet<string> externalChanges = new HashSet<string>();
         private readonly System.Windows.Forms.Timer externalTimer = new System.Windows.Forms.Timer { Interval = 260 };
@@ -312,6 +368,7 @@ namespace Inklet {
         private readonly Dictionary<string, string> openRequests = new Dictionary<string, string>();
         private IntPtr registeredWindow;
         private Task<object> initialHelloTask;
+        private bool initialHtmlServed;
         private bool frontendReady;
         private bool initialized;
         private bool pageFailed;
@@ -321,6 +378,37 @@ namespace Inklet {
         private int searchQueryLength;
         private int searchMatchCount;
         [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private static int ColorToColorRef(Color color) {
+            return color.R | (color.G << 8) | (color.B << 16);
+        }
+
+        public void ApplyNativeWindowTheme() {
+            var theme = NativeWindowTheme.Resolve(application.Settings() as Dictionary<string, object>);
+            BackColor = theme.BaseColor;
+            try { browser.DefaultBackgroundColor = theme.BaseColor; } catch { }
+            if (IsHandleCreated && Handle != IntPtr.Zero) {
+                try {
+                    int darkValue = theme.IsDark ? 1 : 0;
+                    if (DwmSetWindowAttribute(Handle, 20, ref darkValue, sizeof(int)) != 0) {
+                        DwmSetWindowAttribute(Handle, 19, ref darkValue, sizeof(int));
+                    }
+                    int captionColor = ColorToColorRef(theme.BaseColor);
+                    int textColor = ColorToColorRef(theme.TextColor);
+                    DwmSetWindowAttribute(Handle, 35, ref captionColor, sizeof(int));
+                    DwmSetWindowAttribute(Handle, 36, ref textColor, sizeof(int));
+                } catch { }
+            }
+            foreach (var imgWin in openImageWindows.ToArray()) {
+                if (imgWin != null && !imgWin.IsDisposed) imgWin.ApplyTheme(theme);
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            ApplyNativeWindowTheme();
+        }
 
         public InkletWindow(InkletApplication context, WorkspaceStore documents, string file, string windowId, string transferToken = null, Dictionary<string, object> transferSnapshot = null) {
             application = context;
@@ -340,12 +428,11 @@ namespace Inklet {
             ClientSize = new Size(Math.Min((int)(1380 * scale), available.Width - 100), Math.Min((int)(880 * scale), available.Height - 120));
             MinimumSize = new Size(Math.Min((int)(820 * scale), available.Width - 100), Math.Min((int)(570 * scale), available.Height - 120));
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(243, 247, 242);
             AutoScaleMode = AutoScaleMode.Dpi;
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Inklet.ico");
             if (File.Exists(iconPath)) Icon = new Icon(iconPath);
             browser.Dock = DockStyle.Fill;
-            browser.DefaultBackgroundColor = BackColor;
+            ApplyNativeWindowTheme();
             Controls.Add(browser);
             Shown += async (sender, args) => {
                 registeredWindow = Handle;
@@ -482,7 +569,23 @@ namespace Inklet {
                         document = opened;
                         Watch();
                     }
-                    return (object)(new { settings = settings, document = document, documents = workspace.List(), session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl });
+                    if (mountedFolderPath == null) {
+                        var settingsDict = settings as Dictionary<string, object>;
+                        object lastFolderObj;
+                        if (settingsDict != null && settingsDict.TryGetValue("lastOpenedFolder", out lastFolderObj) && lastFolderObj is string) {
+                            string candidateFolder = (string)lastFolderObj;
+                            if (!String.IsNullOrWhiteSpace(candidateFolder) && Directory.Exists(candidateFolder)) {
+                                try { mountedFolderPath = FolderExplorer.NormalizeRoot(candidateFolder); } catch { mountedFolderPath = null; }
+                            }
+                        }
+                    }
+                    object initialFolderPayload = null;
+                    if (!String.IsNullOrEmpty(mountedFolderPath)) {
+                        try { initialFolderPayload = FolderExplorer.ListDirectory(mountedFolderPath); }
+                        catch { mountedFolderPath = null; }
+                    }
+                    Watch();
+                    return (object)(new { settings = settings, document = document, documents = workspace.List(), mountedFolder = initialFolderPayload, session = incomingSnapshot, transfer = incomingToken, workspace = true, multipleWindows = true, windowId = WindowId, recovery = (object)null, startupWarning = startupWarning, appVersion = AutoUpdater.CurrentAppVersion, releasePageUrl = AutoUpdater.ProductAnchorUrl });
                 });
             }
             return initialHelloTask;
@@ -538,6 +641,11 @@ namespace Inklet {
             }
         }
 
+        private static string EscapeInlineScriptJson(string json) {
+            if (String.IsNullOrEmpty(json)) return "null";
+            return json.Replace("</", "<\\/").Replace("<!--", "<\\!--").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
+        }
+
         private void ResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs args) {
             Uri uri;
             if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out uri)) return;
@@ -548,6 +656,41 @@ namespace Inklet {
                     string name = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
                     Stream content = resources.Open(name, out contentType);
                     if (content != null) {
+                        if ((String.IsNullOrEmpty(name) || String.Equals(name, "index.html", StringComparison.OrdinalIgnoreCase)) && !initialHtmlServed) {
+                            initialHtmlServed = true;
+                            try {
+                                string html;
+                                using (var reader = new StreamReader(content, Encoding.UTF8, true)) {
+                                    html = reader.ReadToEnd();
+                                }
+                                string settingsJson = EscapeInlineScriptJson(messageJson.Serialize(application.Settings()));
+                                var inlineScript = new StringBuilder();
+                                inlineScript.Append("<script>window.__INKLET_BOOT_SETTINGS__=").Append(settingsJson).Append(";");
+                                var pendingHello = initialHelloTask;
+                                if (pendingHello != null) {
+                                    bool ready = pendingHello.IsCompleted;
+                                    if (!ready) {
+                                        try { ready = pendingHello.Wait(60); } catch { ready = false; }
+                                    }
+                                    if (ready && pendingHello.Status == TaskStatus.RanToCompletion) {
+                                        initialHelloTask = null;
+                                        string helloJson = EscapeInlineScriptJson(messageJson.Serialize(pendingHello.Result));
+                                        inlineScript.Append("window.__INKLET_BOOT_HELLO__=").Append(helloJson).Append(";");
+                                    }
+                                }
+                                inlineScript.Append("</script>");
+                                int markerIndex = html.IndexOf("<!-- INKLET_BOOT_INJECT -->", StringComparison.Ordinal);
+                                if (markerIndex >= 0) {
+                                    html = html.Substring(0, markerIndex) + inlineScript.ToString() + html.Substring(markerIndex + "<!-- INKLET_BOOT_INJECT -->".Length);
+                                } else {
+                                    int headCloseIndex = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+                                    if (headCloseIndex >= 0) html = html.Insert(headCloseIndex, inlineScript.ToString());
+                                }
+                                content = new MemoryStream(Encoding.UTF8.GetBytes(html), false);
+                            } catch {
+                                content = resources.Open(name, out contentType);
+                            }
+                        }
                         string caching = name.StartsWith("assets/", StringComparison.Ordinal) ? "public, max-age=31536000, immutable" : "no-store";
                         args.Response = browser.CoreWebView2.Environment.CreateWebResourceResponse(content, 200, "OK", "Content-Type: " + contentType + "\r\nCache-Control: " + caching + "\r\nX-Content-Type-Options: nosniff");
                         return;
@@ -577,7 +720,7 @@ namespace Inklet {
                     var types = new Dictionary<string, string> { { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".jpeg", "image/jpeg" }, { ".webp", "image/webp" }, { ".gif", "image/gif" }, { ".bmp", "image/bmp" }, { ".svg", "image/svg+xml" } };
                     if (!types.ContainsKey(extension) || !File.Exists(path) || new FileInfo(path).Length > 32 * 1024 * 1024) throw new IOException();
                     var stream = new MemoryStream(File.ReadAllBytes(path), false);
-                    args.Response = browser.CoreWebView2.Environment.CreateWebResourceResponse(stream, 200, "OK", "Content-Type: " + types[extension] + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'");
+                    args.Response = browser.CoreWebView2.Environment.CreateWebResourceResponse(stream, 200, "OK", "Content-Type: " + types[extension] + "\r\nAccess-Control-Allow-Origin: https://inklet.local\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'");
                     return;
                 } catch { }
             }
@@ -979,8 +1122,12 @@ namespace Inklet {
                 return new { deleted = deleted, closedIds = affectedIds };
             }
             if (command == "revealInExplorer") {
+                string imageRef = StringValue(args, "imageRef");
                 string targetPath = StringValue(args, "path");
-                if (String.IsNullOrWhiteSpace(targetPath)) {
+                if (!String.IsNullOrWhiteSpace(imageRef)) {
+                    var owner = workspace.Store(documentId);
+                    targetPath = owner.ResolveImagePath(imageRef);
+                } else if (String.IsNullOrWhiteSpace(targetPath)) {
                     if (!String.IsNullOrEmpty(documentId)) {
                         try { targetPath = workspace.Get(documentId).Path; } catch { }
                     }
@@ -992,13 +1139,16 @@ namespace Inklet {
                     targetPath = Path.GetFullPath(targetPath);
                 }
                 if (String.IsNullOrWhiteSpace(targetPath)) throw new IOException("当前草稿尚未保存到本地磁盘。");
+                bool captureOnly = Environment.GetEnvironmentVariable("INKLET_TEST_CAPTURE_EXPLORER") == "1";
                 if (File.Exists(targetPath)) {
+                    if (captureOnly) return new { revealedPath = targetPath, launched = false };
                     Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + targetPath + "\"") { UseShellExecute = true });
-                    return true;
+                    return new { revealedPath = targetPath, launched = true };
                 }
                 if (Directory.Exists(targetPath)) {
+                    if (captureOnly) return new { revealedPath = targetPath, launched = false };
                     Process.Start(new ProcessStartInfo("explorer.exe", "\"" + targetPath + "\"") { UseShellExecute = true });
-                    return true;
+                    return new { revealedPath = targetPath, launched = true };
                 }
                 throw new FileNotFoundException("目标路径不存在。", targetPath);
             }
@@ -1022,6 +1172,29 @@ namespace Inklet {
                 } finally { working = false; }
             }
             if (command == "importImage") { workspace.EnsureWritable(documentId); return workspace.Store(documentId).ImportImage(StringValue(args, "data"), StringValue(args, "mime"), StringValue(args, "folderMode")); }
+            if (command == "rebindImage") {
+                workspace.EnsureWritable(documentId);
+                var targetStore = workspace.Store(documentId);
+                string testPath = Environment.GetEnvironmentVariable("INKLET_TEST_REBIND_IMAGE");
+                string chosenFile = null;
+                if (!String.IsNullOrWhiteSpace(testPath)) {
+                    chosenFile = testPath.Trim();
+                } else {
+                    string initDir = String.IsNullOrEmpty(targetStore.CurrentPath) ? null : Path.GetDirectoryName(targetStore.CurrentPath);
+                    using (var dialog = new OpenFileDialog {
+                        Title = "重新定位本地图片文件",
+                        Filter = "图片文件|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg|所有文件|*.*",
+                        CheckFileExists = true,
+                        Multiselect = false,
+                        InitialDirectory = Directory.Exists(initDir) ? initDir : null
+                    }) {
+                        if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+                        chosenFile = dialog.FileName;
+                    }
+                }
+                string relRef = targetStore.FormatReboundImageReference(chosenFile);
+                return new { path = relRef, resolvedPath = Path.GetFullPath(chosenFile) };
+            }
             if (command == "scanOrphanAssets") {
                 var targetStore = workspace.Store(documentId);
                 string folderMode = StringValue(args, "folderMode", "inklet");
@@ -1046,6 +1219,100 @@ namespace Inklet {
                 return await Task.Run(() => targetStore.DeleteOrphanAssets(folderMode, paths));
             }
             if (command == "readAsset") return workspace.Store(documentId).ReadImage(StringValue(args, "path"));
+            if (command == "openImageWindow") {
+                string rawPath = StringValue(args, "path");
+                string altText = StringValue(args, "alt", "图片预览");
+                var owner = workspace.Store(documentId);
+                var theme = NativeWindowTheme.Resolve(application.Settings() as Dictionary<string, object>);
+                var loaded = ResolveImageWindowAsset(owner, rawPath, altText);
+                if (loaded == null || loaded.RawBytes == null || loaded.RawBytes.Length == 0) throw new IOException("无法读取图片内容。");
+                var siblingList = new List<ImageSiblingSpec>();
+                int requestedIndex = -1;
+                if (args.ContainsKey("index") && args["index"] != null) {
+                    try { requestedIndex = Convert.ToInt32(args["index"]); } catch { requestedIndex = -1; }
+                }
+                if (args.ContainsKey("images") && args["images"] is IEnumerable && !(args["images"] is string)) {
+                    foreach (object itemObj in (IEnumerable)args["images"]) {
+                        var itemDict = itemObj as IDictionary<string, object>;
+                        if (itemDict == null) continue;
+                        string sPath = itemDict.ContainsKey("path") && itemDict["path"] != null ? Convert.ToString(itemDict["path"]) : (itemDict.ContainsKey("src") && itemDict["src"] != null ? Convert.ToString(itemDict["src"]) : null);
+                        string sAlt = itemDict.ContainsKey("alt") && itemDict["alt"] != null ? Convert.ToString(itemDict["alt"]) : "图片";
+                        if (!String.IsNullOrWhiteSpace(sPath)) siblingList.Add(new ImageSiblingSpec { RawPath = sPath, Alt = sAlt });
+                    }
+                }
+                if (siblingList.Count == 0) {
+                    siblingList.Add(new ImageSiblingSpec { RawPath = rawPath, Alt = altText });
+                    requestedIndex = 0;
+                } else if (requestedIndex < 0 || requestedIndex >= siblingList.Count) {
+                    requestedIndex = siblingList.FindIndex(s => String.Equals(s.RawPath, rawPath, StringComparison.OrdinalIgnoreCase));
+                    if (requestedIndex < 0) {
+                        siblingList.Add(new ImageSiblingSpec { RawPath = rawPath, Alt = altText });
+                        requestedIndex = siblingList.Count - 1;
+                    }
+                }
+                Func<ImageSiblingSpec, LoadedImageAsset> assetLoader = spec => ResolveImageWindowAsset(owner, spec.RawPath, spec.Alt);
+                openImageWindows.RemoveAll(w => w == null || w.IsDisposed);
+                if (!String.IsNullOrEmpty(loaded.LocalFilePath)) {
+                    var existing = openImageWindows.FirstOrDefault(w => String.Equals(w.LocalFilePath, loaded.LocalFilePath, StringComparison.OrdinalIgnoreCase));
+                    if (existing != null) {
+                        existing.UpdateSiblingContext(siblingList.ToArray(), requestedIndex, assetLoader);
+                        existing.BringViewerToFront();
+                        return existing.DescribeState();
+                    }
+                }
+                bool headlessTest = Environment.GetEnvironmentVariable("INKLET_TEST_HEADLESS_IMAGE_WINDOW") == "1";
+                var viewer = new InkletImageWindow(application, theme, loaded, siblingList.ToArray(), requestedIndex, assetLoader, headlessTest);
+                openImageWindows.Add(viewer);
+                viewer.FormClosed += (s, e) => openImageWindows.Remove(viewer);
+                viewer.ShowViewer(this);
+                return viewer.DescribeState();
+            }
+            if (command == "stepImageWindow") {
+                openImageWindows.RemoveAll(w => w == null || w.IsDisposed);
+                string targetId = StringValue(args, "viewerId", null);
+                var viewer = !String.IsNullOrEmpty(targetId)
+                    ? openImageWindows.FirstOrDefault(w => String.Equals(w.ViewerId, targetId, StringComparison.OrdinalIgnoreCase))
+                    : openImageWindows.LastOrDefault();
+                if (viewer == null) throw new IOException("当前没有已打开的图片预览窗口。");
+                int delta = 1;
+                if (args.ContainsKey("delta") && args["delta"] != null) {
+                    try { delta = Convert.ToInt32(args["delta"]); } catch { delta = 1; }
+                }
+                viewer.StepSibling(delta);
+                return viewer.DescribeState();
+            }
+            if (command == "rotateImageWindow") {
+                openImageWindows.RemoveAll(w => w == null || w.IsDisposed);
+                string targetId = StringValue(args, "viewerId", null);
+                var viewer = !String.IsNullOrEmpty(targetId)
+                    ? openImageWindows.FirstOrDefault(w => String.Equals(w.ViewerId, targetId, StringComparison.OrdinalIgnoreCase))
+                    : openImageWindows.LastOrDefault();
+                if (viewer == null) throw new IOException("当前没有已打开的图片预览窗口。");
+                viewer.Rotate90Clockwise();
+                return viewer.DescribeState();
+            }
+            if (command == "cycleImageWindowBackdrop") {
+                openImageWindows.RemoveAll(w => w == null || w.IsDisposed);
+                string targetId = StringValue(args, "viewerId", null);
+                var viewer = !String.IsNullOrEmpty(targetId)
+                    ? openImageWindows.FirstOrDefault(w => String.Equals(w.ViewerId, targetId, StringComparison.OrdinalIgnoreCase))
+                    : openImageWindows.LastOrDefault();
+                if (viewer == null) throw new IOException("当前没有已打开的图片预览窗口。");
+                viewer.CycleBackdropMode();
+                return viewer.DescribeState();
+            }
+            if (command == "getOpenImageWindows") {
+                openImageWindows.RemoveAll(w => w == null || w.IsDisposed);
+                return openImageWindows.Select(w => w.DescribeState()).ToArray();
+            }
+            if (command == "closeOpenImageWindows") {
+                var snapshot = openImageWindows.Where(w => w != null && !w.IsDisposed).ToArray();
+                openImageWindows.Clear();
+                foreach (var w in snapshot) {
+                    try { w.Close(); w.Dispose(); } catch { }
+                }
+                return new { closedCount = snapshot.Length };
+            }
             if (command == "readExternal") return await Task.Run(() => workspace.Store(documentId).ReadExternal(StringValue(args, "path")));
             if (command == "acceptExternal") {
                 workspace.EnsureWritable(documentId);
@@ -1054,6 +1321,43 @@ namespace Inklet {
                 return accepted;
             }
             if (command == "export") return await ExportService.Export(this, browser, workspace.Store(documentId), args);
+            if (command == "saveSnippet") {
+                var targetStore = workspace.Store(documentId);
+                string content = StringValue(args, "text", "");
+                string suggestedName = StringValue(args, "filename", "snippet.txt");
+                string chosenPath = StringValue(args, "targetPath", null);
+                if (String.IsNullOrWhiteSpace(chosenPath)) {
+                    string envTestPath = Environment.GetEnvironmentVariable("INKLET_TEST_SNIPPET_EXPORT_PATH");
+                    if (!String.IsNullOrWhiteSpace(envTestPath)) chosenPath = envTestPath;
+                }
+                if (String.IsNullOrWhiteSpace(chosenPath)) {
+                    string safeFileName = Path.GetFileName(suggestedName ?? "snippet.txt");
+                    foreach (char invalid in Path.GetInvalidFileNameChars()) safeFileName = safeFileName.Replace(invalid, '_');
+                    if (String.IsNullOrWhiteSpace(safeFileName)) safeFileName = "snippet.txt";
+                    string ext = Path.GetExtension(safeFileName);
+                    string filter = String.IsNullOrEmpty(ext)
+                        ? "所有文件 (*.*)|*.*"
+                        : String.Format("代码文件 (*{0})|*{0}|所有文件 (*.*)|*.*", ext);
+                    string initDir = String.IsNullOrEmpty(targetStore.CurrentPath) ? null : Path.GetDirectoryName(targetStore.CurrentPath);
+                    using (var dialog = new SaveFileDialog {
+                        Title = "导出代码片段为独立文件",
+                        FileName = safeFileName,
+                        Filter = filter,
+                        DefaultExt = String.IsNullOrEmpty(ext) ? "" : ext.TrimStart('.'),
+                        AddExtension = !String.IsNullOrEmpty(ext),
+                        InitialDirectory = !String.IsNullOrEmpty(initDir) && Directory.Exists(initDir) ? initDir : null
+                    }) {
+                        if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+                        chosenPath = dialog.FileName;
+                    }
+                }
+                string fullOut = Path.GetFullPath(chosenPath);
+                string parentDir = Path.GetDirectoryName(fullOut);
+                if (!String.IsNullOrEmpty(parentDir)) Directory.CreateDirectory(parentDir);
+                byte[] utf8Bytes = new UTF8Encoding(false).GetBytes(content ?? "");
+                await Task.Run(() => FileStore.AtomicWrite(fullOut, utf8Bytes));
+                return new { path = fullOut, name = Path.GetFileName(fullOut), bytes = utf8Bytes.Length };
+            }
             if (command == "checkUpdate") {
                 bool manual = BooleanValue(args, "manual");
                 string customUrl = StringValue(args, "manifestUrl", null);
@@ -1206,10 +1510,50 @@ namespace Inklet {
             closeRequested = true;
             Notify("closeWorkspace");
         }
+        private LoadedImageAsset ResolveImageWindowAsset(FileStore owner, string rawPath, string altText) {
+            byte[] imageBytes = null;
+            string mimeType = "image/png";
+            string localFilePath = null;
+            if (rawPath != null && rawPath.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) {
+                int commaIdx = rawPath.IndexOf(',');
+                if (commaIdx > 0) {
+                    string header = rawPath.Substring(5, commaIdx - 5);
+                    int semi = header.IndexOf(';');
+                    mimeType = semi > 0 ? header.Substring(0, semi) : header;
+                    string payload = rawPath.Substring(commaIdx + 1);
+                    if (header.IndexOf("base64", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        imageBytes = Convert.FromBase64String(payload);
+                    } else {
+                        imageBytes = Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload));
+                    }
+                }
+            } else {
+                localFilePath = owner.ResolveImagePath(rawPath);
+                if (!File.Exists(localFilePath)) throw new FileNotFoundException("图片文件不存在。", localFilePath);
+                var readObj = owner.ReadImage(rawPath);
+                var dict = messageJson.Deserialize<Dictionary<string, object>>(messageJson.Serialize(readObj));
+                mimeType = Convert.ToString(dict["mime"]);
+                imageBytes = Convert.FromBase64String(Convert.ToString(dict["data"]));
+            }
+            return new LoadedImageAsset {
+                RawPath = rawPath ?? "",
+                Alt = String.IsNullOrWhiteSpace(altText) ? "图片预览" : altText.Trim(),
+                LocalFilePath = localFilePath,
+                MimeType = String.IsNullOrWhiteSpace(mimeType) ? "image/png" : mimeType.ToLowerInvariant(),
+                RawBytes = imageBytes
+            };
+        }
+
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 if (registeredWindow != IntPtr.Zero) ShellIntegration.RemoveProp(registeredWindow, windowIdentity);
                 if (registeredWindow != IntPtr.Zero) ShellIntegration.RemoveProp(registeredWindow, "InkletWindow-" + WindowId);
+                foreach (var imgWin in openImageWindows.ToArray()) {
+                    if (imgWin != null && !imgWin.IsDisposed) {
+                        try { imgWin.Close(); imgWin.Dispose(); } catch { }
+                    }
+                }
+                openImageWindows.Clear();
                 foreach (var watcher in watchers) watcher.Dispose();
                 if (folderWatcher != null) { try { folderWatcher.Dispose(); } catch { } folderWatcher = null; }
                 externalTimer.Dispose();
@@ -1293,6 +1637,7 @@ namespace Inklet {
 
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
+            try { ShellIntegration.SetProp(Handle, "InkletNativeDialog", new IntPtr(1)); } catch { }
             try {
                 int preference = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(Handle, 33, ref preference, sizeof(int));
@@ -1478,6 +1823,636 @@ namespace Inklet {
                 }
                 return dlg.ShowDialog();
             }
+        }
+    }
+
+    public sealed class ImageSiblingSpec {
+        public string RawPath { get; set; }
+        public string Alt { get; set; }
+    }
+
+    public sealed class LoadedImageAsset {
+        public string RawPath { get; set; }
+        public string Alt { get; set; }
+        public string LocalFilePath { get; set; }
+        public string MimeType { get; set; }
+        public byte[] RawBytes { get; set; }
+    }
+
+    public sealed class InkletImageWindow : Form {
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private sealed class RasterCanvasPanel : Panel {
+            public RasterCanvasPanel() {
+                DoubleBuffered = true;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+        }
+
+        public readonly string ViewerId = Guid.NewGuid().ToString("N");
+        public string LocalFilePath { get; private set; }
+        public string RawImagePath { get; private set; }
+        public string MimeType { get; private set; }
+        public string AltTitle { get; private set; }
+        public int CurrentIndex { get; private set; }
+        public int RotationDegrees { get; private set; }
+        public string BackdropMode { get; private set; }
+
+        private readonly InkletApplication application;
+        private byte[] rawBytes;
+        private readonly bool headlessTestMode;
+        private bool useWebVector;
+        private NativeWindowTheme currentTheme;
+        private ImageSiblingSpec[] siblingImages;
+        private Func<ImageSiblingSpec, LoadedImageAsset> siblingLoader;
+
+        private Image rasterImage;
+        private int naturalWidth;
+        private int naturalHeight;
+        private double zoomFactor = 1.0;
+        private bool fitToWindow = true;
+        private Point panOffset = Point.Empty;
+        private bool panning;
+        private Point panMouseStart;
+        private Point panOffsetStart;
+
+        private readonly Panel topBar = new Panel { Height = 44, Dock = DockStyle.Top };
+        private readonly FlowLayoutPanel controlsFlow = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(4, 7, 10, 5) };
+        private readonly Label infoLabel = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 8, 0) };
+        private readonly RasterCanvasPanel canvas = new RasterCanvasPanel { Dock = DockStyle.Fill };
+        private WebView2 svgBrowser;
+        private TextBox svgSourceBox;
+        private bool showingSvgSource;
+
+        private Button prevBtn;
+        private Button counterBtn;
+        private Button nextBtn;
+        private Button rotateBtn;
+        private Button backdropBtn;
+        private Button zoomOutBtn;
+        private Button zoomBadgeBtn;
+        private Button zoomInBtn;
+        private Button fitBtn;
+        private Button actualBtn;
+        private Button sourceBtn;
+        private Button copyBtn;
+        private Button revealBtn;
+
+        public InkletImageWindow(InkletApplication app, NativeWindowTheme theme, string altText, string localFilePath, string mimeType, byte[] bytes, bool headlessTest)
+            : this(app, theme, new LoadedImageAsset {
+                RawPath = localFilePath ?? "",
+                Alt = String.IsNullOrWhiteSpace(altText) ? "图片预览" : altText.Trim(),
+                LocalFilePath = localFilePath,
+                MimeType = String.IsNullOrWhiteSpace(mimeType) ? "image/png" : mimeType.ToLowerInvariant(),
+                RawBytes = bytes
+            }, new[] { new ImageSiblingSpec { RawPath = localFilePath ?? "", Alt = altText ?? "图片预览" } }, 0, null, headlessTest) { }
+
+        public InkletImageWindow(InkletApplication app, NativeWindowTheme theme, LoadedImageAsset initialAsset, ImageSiblingSpec[] siblings, int initialIndex, Func<ImageSiblingSpec, LoadedImageAsset> loader, bool headlessTest) {
+            application = app;
+            currentTheme = theme;
+            headlessTestMode = headlessTest;
+            BackdropMode = "theme";
+            siblingImages = (siblings != null && siblings.Length > 0) ? siblings : new[] { new ImageSiblingSpec { RawPath = initialAsset.RawPath, Alt = initialAsset.Alt } };
+            CurrentIndex = Math.Max(0, Math.Min(siblingImages.Length - 1, initialIndex));
+            siblingLoader = loader;
+
+            KeyPreview = true;
+            ShowInTaskbar = !headlessTest;
+            StartPosition = headlessTest ? FormStartPosition.Manual : FormStartPosition.CenterParent;
+            if (headlessTest) {
+                ShowWithoutActivationFlag = true;
+                Location = new Point(-32000, -32000);
+            }
+
+            string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Inklet.ico");
+            if (File.Exists(iconPath)) {
+                try { Icon = new Icon(iconPath); } catch { }
+            }
+
+            svgSourceBox = new TextBox {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Dock = DockStyle.Fill,
+                Visible = false,
+                Font = new Font("Consolas", 9.5f, FontStyle.Regular),
+                BorderStyle = BorderStyle.None
+            };
+            Controls.Add(svgSourceBox);
+
+            canvas.Paint += OnCanvasPaint;
+            canvas.MouseWheel += OnCanvasMouseWheel;
+            canvas.MouseDown += OnCanvasMouseDown;
+            canvas.MouseMove += OnCanvasMouseMove;
+            canvas.MouseUp += OnCanvasMouseUp;
+            canvas.Resize += (s, e) => { if (fitToWindow) RecalculateFitZoom(); canvas.Invalidate(); };
+            Controls.Add(canvas);
+
+            BuildToolbar();
+            Controls.Add(topBar);
+
+            ApplyLoadedAsset(initialAsset, true);
+            ApplyTheme(currentTheme);
+        }
+
+        public void UpdateSiblingContext(ImageSiblingSpec[] siblings, int index, Func<ImageSiblingSpec, LoadedImageAsset> loader) {
+            if (siblings != null && siblings.Length > 0) {
+                siblingImages = siblings;
+                CurrentIndex = Math.Max(0, Math.Min(siblingImages.Length - 1, index));
+            }
+            if (loader != null) siblingLoader = loader;
+            SyncSiblingControls();
+            UpdateToolbarLabels();
+        }
+
+        private void ApplyLoadedAsset(LoadedImageAsset asset, bool resizeInitialWindow) {
+            if (rasterImage != null) {
+                try { rasterImage.Dispose(); } catch { }
+                rasterImage = null;
+            }
+            RotationDegrees = 0;
+            showingSvgSource = false;
+            fitToWindow = true;
+            panOffset = Point.Empty;
+
+            RawImagePath = asset.RawPath ?? "";
+            AltTitle = String.IsNullOrWhiteSpace(asset.Alt) ? "图片预览" : asset.Alt.Trim();
+            LocalFilePath = asset.LocalFilePath;
+            MimeType = String.IsNullOrWhiteSpace(asset.MimeType) ? "image/png" : asset.MimeType.ToLowerInvariant();
+            rawBytes = asset.RawBytes ?? new byte[0];
+
+            string fileLabel = !String.IsNullOrEmpty(LocalFilePath) ? Path.GetFileName(LocalFilePath) : AltTitle;
+            string indexBadge = (siblingImages != null && siblingImages.Length > 1) ? String.Format(" [{0}/{1}]", CurrentIndex + 1, siblingImages.Length) : "";
+            Text = fileLabel + indexBadge + " — Inklet 图片独立预览";
+
+            bool isSvg = MimeType.Contains("svg") || (!String.IsNullOrEmpty(LocalFilePath) && LocalFilePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase));
+            bool isWebp = MimeType.Contains("webp") || (!String.IsNullOrEmpty(LocalFilePath) && LocalFilePath.EndsWith(".webp", StringComparison.OrdinalIgnoreCase));
+            naturalWidth = 0;
+            naturalHeight = 0;
+            if (!isSvg && !isWebp && rawBytes.Length > 0) {
+                try {
+                    rasterImage = Image.FromStream(new MemoryStream(rawBytes, false));
+                    naturalWidth = rasterImage.Width;
+                    naturalHeight = rasterImage.Height;
+                } catch {
+                    rasterImage = null;
+                }
+            }
+            useWebVector = rasterImage == null;
+
+            if (resizeInitialWindow) {
+                var working = Screen.PrimaryScreen.WorkingArea;
+                int targetW = naturalWidth > 0 ? Math.Min(Math.Max(naturalWidth + 96, 680), Math.Max(720, working.Width - 160)) : Math.Min(980, working.Width - 160);
+                int targetH = naturalHeight > 0 ? Math.Min(Math.Max(naturalHeight + 132, 480), Math.Max(520, working.Height - 140)) : Math.Min(700, working.Height - 140);
+                ClientSize = new Size(targetW, targetH);
+                MinimumSize = new Size(560, 360);
+            }
+
+            if (svgSourceBox != null) {
+                svgSourceBox.Visible = false;
+                svgSourceBox.Text = isSvg ? SafeDecodeUtf8(rawBytes) : "";
+            }
+            if (sourceBtn != null) {
+                sourceBtn.Visible = isSvg;
+                sourceBtn.Text = "源码";
+            }
+            if (revealBtn != null) {
+                revealBtn.Visible = !String.IsNullOrEmpty(LocalFilePath) && File.Exists(LocalFilePath);
+            }
+
+            if (useWebVector && !headlessTestMode && application != null) {
+                canvas.Visible = false;
+                if (svgBrowser == null) {
+                    svgBrowser = new WebView2 { Dock = DockStyle.Fill };
+                    Controls.Add(svgBrowser);
+                    svgBrowser.BringToFront();
+                    topBar.SendToBack();
+                }
+                svgBrowser.Visible = true;
+                if (IsHandleCreated) {
+                    var _ = InitializeVectorWebViewAsync();
+                } else {
+                    Shown += async (s, e) => await InitializeVectorWebViewAsync();
+                }
+            } else {
+                if (svgBrowser != null) svgBrowser.Visible = false;
+                canvas.Visible = true;
+            }
+
+            SyncSiblingControls();
+            RecalculateFitZoom();
+            UpdateToolbarLabels();
+            canvas.Invalidate();
+        }
+
+        private static string SafeDecodeUtf8(byte[] bytes) {
+            if (bytes == null || bytes.Length == 0) return "";
+            try { return Encoding.UTF8.GetString(bytes); } catch { return ""; }
+        }
+
+        private void SyncSiblingControls() {
+            bool multi = siblingImages != null && siblingImages.Length > 1;
+            if (prevBtn != null) { prevBtn.Visible = multi; prevBtn.Enabled = multi; }
+            if (nextBtn != null) { nextBtn.Visible = multi; nextBtn.Enabled = multi; }
+            if (counterBtn != null) {
+                counterBtn.Visible = multi;
+                counterBtn.Text = multi ? String.Format("{0} / {1}", CurrentIndex + 1, siblingImages.Length) : "1 / 1";
+            }
+        }
+
+        public bool StepSibling(int delta) {
+            if (siblingImages == null || siblingImages.Length <= 1 || siblingLoader == null) return false;
+            int count = siblingImages.Length;
+            int nextIdx = ((CurrentIndex + delta) % count + count) % count;
+            var spec = siblingImages[nextIdx];
+            var nextAsset = siblingLoader(spec);
+            if (nextAsset == null || nextAsset.RawBytes == null || nextAsset.RawBytes.Length == 0) return false;
+            CurrentIndex = nextIdx;
+            ApplyLoadedAsset(nextAsset, false);
+            return true;
+        }
+
+        public void Rotate90Clockwise() {
+            RotationDegrees = (RotationDegrees + 90) % 360;
+            if (rasterImage != null) {
+                try {
+                    rasterImage.RotateFlip(RotateFlipType.Rotate90FlipNone);
+                    naturalWidth = rasterImage.Width;
+                    naturalHeight = rasterImage.Height;
+                } catch { }
+            }
+            if (fitToWindow) RecalculateFitZoom();
+            ApplyWebZoomIfNeeded();
+            UpdateToolbarLabels();
+            canvas.Invalidate();
+        }
+
+        private static readonly string[] BackdropModes = new[] { "theme", "checker", "dark", "light" };
+
+        private static string BackdropLabelFor(string mode) {
+            if (mode == "checker") return "背景: 棋盘";
+            if (mode == "dark") return "背景: 深黑";
+            if (mode == "light") return "背景: 纯白";
+            return "背景: 主题";
+        }
+
+        private string CssBackdropForWeb() {
+            if (BackdropMode == "checker") {
+                return "repeating-conic-gradient(#d8dedc 0% 25%, #f4f7f6 0% 50%) 50% / 20px 20px";
+            }
+            if (BackdropMode == "dark") return "#14181a";
+            if (BackdropMode == "light") return "#ffffff";
+            return String.Format("#{0:X2}{1:X2}{2:X2}", currentTheme.PaperColor.R, currentTheme.PaperColor.G, currentTheme.PaperColor.B);
+        }
+
+        public void CycleBackdropMode() {
+            int idx = Array.IndexOf(BackdropModes, BackdropMode);
+            BackdropMode = BackdropModes[(idx + 1) % BackdropModes.Length];
+            if (backdropBtn != null) backdropBtn.Text = BackdropLabelFor(BackdropMode);
+            ApplyWebBackdropIfNeeded();
+            UpdateToolbarLabels();
+            canvas.Invalidate();
+        }
+
+        private void ApplyWebBackdropIfNeeded() {
+            if (svgBrowser == null || svgBrowser.CoreWebView2 == null) return;
+            try {
+                string cssBg = CssBackdropForWeb().Replace("'", "\\'");
+                svgBrowser.CoreWebView2.ExecuteScriptAsync("document.documentElement.style.background='" + cssBg + "';document.body.style.background='" + cssBg + "';");
+            } catch { }
+        }
+
+        private bool ShowWithoutActivationFlag;
+        protected override bool ShowWithoutActivation {
+            get { return ShowWithoutActivationFlag || base.ShowWithoutActivation; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            ApplyDwmCaptionTheme();
+        }
+
+        private void ApplyDwmCaptionTheme() {
+            if (!IsHandleCreated || Handle == IntPtr.Zero) return;
+            try {
+                int darkValue = currentTheme.IsDark ? 1 : 0;
+                if (DwmSetWindowAttribute(Handle, 20, ref darkValue, sizeof(int)) != 0) {
+                    DwmSetWindowAttribute(Handle, 19, ref darkValue, sizeof(int));
+                }
+                int captionColor = currentTheme.BaseColor.R | (currentTheme.BaseColor.G << 8) | (currentTheme.BaseColor.B << 16);
+                int textColor = currentTheme.TextColor.R | (currentTheme.TextColor.G << 8) | (currentTheme.TextColor.B << 16);
+                DwmSetWindowAttribute(Handle, 35, ref captionColor, sizeof(int));
+                DwmSetWindowAttribute(Handle, 36, ref textColor, sizeof(int));
+            } catch { }
+        }
+
+        public void ApplyTheme(NativeWindowTheme theme) {
+            currentTheme = theme;
+            BackColor = theme.PaperColor;
+            topBar.BackColor = theme.BaseColor;
+            infoLabel.ForeColor = theme.TextColor;
+            canvas.BackColor = theme.PaperColor;
+            if (svgSourceBox != null) {
+                svgSourceBox.BackColor = theme.IsDark ? Color.FromArgb(26, 31, 34) : Color.FromArgb(250, 252, 251);
+                svgSourceBox.ForeColor = theme.IsDark ? Color.FromArgb(228, 236, 232) : Color.FromArgb(36, 52, 44);
+            }
+            Color btnBg = theme.IsDark ? Color.FromArgb(46, 56, 52) : Color.FromArgb(255, 255, 255);
+            Color btnFg = theme.TextColor;
+            Color btnBorder = theme.IsDark ? Color.FromArgb(74, 90, 84) : Color.FromArgb(188, 208, 197);
+            foreach (Control ctrl in controlsFlow.Controls) {
+                var btn = ctrl as Button;
+                if (btn == null) continue;
+                btn.BackColor = btnBg;
+                btn.ForeColor = btnFg;
+                btn.FlatAppearance.BorderColor = btnBorder;
+            }
+            ApplyDwmCaptionTheme();
+            canvas.Invalidate();
+        }
+
+        private Button MakeToolButton(string text, int minWidth, EventHandler onClick) {
+            var btn = new Button {
+                Text = text,
+                AutoSize = false,
+                Size = new Size(Math.Max(minWidth, TextRenderer.MeasureText(text, new Font("Microsoft YaHei UI", 8.75f)).Width + 18), 28),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(3, 0, 3, 0),
+                Font = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Regular),
+                UseVisualStyleBackColor = false
+            };
+            btn.FlatAppearance.BorderSize = 1;
+            btn.Click += onClick;
+            return btn;
+        }
+
+        private void BuildToolbar() {
+            infoLabel.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            prevBtn = MakeToolButton("◀ 上一张", 68, (s, e) => StepSibling(-1));
+            counterBtn = MakeToolButton("1 / 1", 52, (s, e) => StepSibling(1));
+            nextBtn = MakeToolButton("下一张 ▶", 68, (s, e) => StepSibling(1));
+            rotateBtn = MakeToolButton("↻ 旋转90°", 76, (s, e) => Rotate90Clockwise());
+            backdropBtn = MakeToolButton(BackdropLabelFor(BackdropMode), 76, (s, e) => CycleBackdropMode());
+            zoomOutBtn = MakeToolButton("−", 32, (s, e) => SetManualZoom(zoomFactor / 1.25));
+            zoomBadgeBtn = MakeToolButton("100%", 58, (s, e) => SetManualZoom(1.0));
+            zoomInBtn = MakeToolButton("+", 32, (s, e) => SetManualZoom(zoomFactor * 1.25));
+            fitBtn = MakeToolButton("适应窗口", 72, (s, e) => { fitToWindow = true; panOffset = Point.Empty; RecalculateFitZoom(); ApplyWebZoomIfNeeded(); UpdateToolbarLabels(); canvas.Invalidate(); });
+            actualBtn = MakeToolButton("1:1", 44, (s, e) => SetManualZoom(1.0));
+            sourceBtn = MakeToolButton("源码", 52, (s, e) => ToggleSvgSourceView());
+            sourceBtn.Visible = false;
+            copyBtn = MakeToolButton("复制图片", 72, (s, e) => CopyImageToSystemClipboard());
+            revealBtn = MakeToolButton("定位文件", 72, (s, e) => {
+                if (String.IsNullOrEmpty(LocalFilePath) || !File.Exists(LocalFilePath)) return;
+                if (Environment.GetEnvironmentVariable("INKLET_TEST_CAPTURE_EXPLORER") == "1") return;
+                try { Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + LocalFilePath + "\"") { UseShellExecute = true }); } catch { }
+            });
+            revealBtn.Visible = false;
+            controlsFlow.Controls.AddRange(new Control[] {
+                prevBtn, counterBtn, nextBtn, rotateBtn, backdropBtn,
+                zoomOutBtn, zoomBadgeBtn, zoomInBtn, fitBtn, actualBtn,
+                sourceBtn, copyBtn, revealBtn
+            });
+            topBar.Controls.Add(infoLabel);
+            topBar.Controls.Add(controlsFlow);
+        }
+
+        private async Task InitializeVectorWebViewAsync() {
+            if (svgBrowser == null || IsDisposed) return;
+            try {
+                var env = await application.Environment();
+                if (IsDisposed) return;
+                await svgBrowser.EnsureCoreWebView2Async(env);
+                if (IsDisposed) return;
+                var core = svgBrowser.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                string dataUri = "data:" + MimeType + ";base64," + Convert.ToBase64String(rawBytes);
+                string bgCss = CssBackdropForWeb();
+                string html = "<!doctype html><html><head><meta charset=\"utf-8\"><style>"
+                    + "html,body{margin:0;height:100%;background:" + bgCss + ";display:grid;place-items:center;overflow:auto;}"
+                    + "img{max-width:94vw;max-height:88vh;object-fit:contain;transform-origin:center center;transition:transform .12s ease;transform:rotate(" + RotationDegrees + "deg);}"
+                    + "</style></head><body><img id=\"v\" src=\"" + dataUri + "\"/></body></html>";
+                core.NavigateToString(html);
+            } catch { }
+        }
+
+        private void ApplyWebZoomIfNeeded() {
+            if (svgBrowser == null || svgBrowser.CoreWebView2 == null) return;
+            try {
+                if (fitToWindow) {
+                    svgBrowser.CoreWebView2.ExecuteScriptAsync("var el=document.getElementById('v');if(el){el.style.maxWidth='94vw';el.style.maxHeight='88vh';el.style.width='auto';el.style.transform='rotate(" + RotationDegrees + "deg)';}");
+                } else {
+                    int pct = (int)Math.Round(zoomFactor * 100);
+                    svgBrowser.CoreWebView2.ExecuteScriptAsync("var el=document.getElementById('v');if(el){el.style.maxWidth='none';el.style.maxHeight='none';el.style.width='" + pct + "%';el.style.transform='rotate(" + RotationDegrees + "deg)';}");
+                }
+            } catch { }
+        }
+
+        private void ToggleSvgSourceView() {
+            if (svgSourceBox == null) return;
+            showingSvgSource = !showingSvgSource;
+            svgSourceBox.Visible = showingSvgSource;
+            if (svgBrowser != null) svgBrowser.Visible = !showingSvgSource;
+            if (sourceBtn != null) sourceBtn.Text = showingSvgSource ? "预览" : "源码";
+        }
+
+        private void CopyImageToSystemClipboard() {
+            try {
+                if (rasterImage != null) {
+                    Clipboard.SetImage(rasterImage);
+                } else if (svgSourceBox != null && !String.IsNullOrEmpty(svgSourceBox.Text)) {
+                    Clipboard.SetText(svgSourceBox.Text);
+                }
+            } catch { }
+        }
+
+        public void SetManualZoom(double nextZoom) {
+            fitToWindow = false;
+            zoomFactor = Math.Max(0.25, Math.Min(4.0, nextZoom));
+            ApplyWebZoomIfNeeded();
+            UpdateToolbarLabels();
+            canvas.Invalidate();
+        }
+
+        private void RecalculateFitZoom() {
+            if (!fitToWindow) return;
+            if (rasterImage == null || naturalWidth <= 0 || naturalHeight <= 0) {
+                zoomFactor = 1.0;
+                return;
+            }
+            int availW = Math.Max(120, canvas.ClientSize.Width - 40);
+            int availH = Math.Max(120, canvas.ClientSize.Height - 40);
+            double scale = Math.Min(1.0, Math.Min((double)availW / naturalWidth, (double)availH / naturalHeight));
+            zoomFactor = Math.Max(0.1, scale);
+        }
+
+        private void UpdateToolbarLabels() {
+            int pct = (int)Math.Round(zoomFactor * 100.0);
+            if (zoomBadgeBtn != null) zoomBadgeBtn.Text = pct + "%";
+            string filePart = !String.IsNullOrEmpty(LocalFilePath) ? Path.GetFileName(LocalFilePath) : AltTitle;
+            string dimPart = (naturalWidth > 0 && naturalHeight > 0) ? String.Format(" · {0}×{1} px", naturalWidth, naturalHeight) : (MimeType.Contains("svg") ? " · SVG 矢量图" : "");
+            string rotPart = RotationDegrees != 0 ? String.Format(" · {0}°", RotationDegrees) : "";
+            string sizePart = rawBytes != null ? String.Format(" · {0:0.#} KB", Math.Max(0.1, rawBytes.Length / 1024.0)) : "";
+            infoLabel.Text = filePart + dimPart + rotPart + sizePart;
+        }
+
+        private void PaintCanvasBackdrop(Graphics g, Rectangle rect) {
+            if (BackdropMode == "checker") {
+                int cell = 14;
+                using (var bLight = new SolidBrush(Color.FromArgb(244, 247, 246)))
+                using (var bDark = new SolidBrush(Color.FromArgb(214, 222, 219))) {
+                    g.FillRectangle(bLight, rect);
+                    for (int y = 0; y < rect.Height; y += cell) {
+                        int rowIdx = y / cell;
+                        for (int x = (rowIdx % 2) * cell; x < rect.Width; x += cell * 2) {
+                            g.FillRectangle(bDark, x, y, Math.Min(cell, rect.Width - x), Math.Min(cell, rect.Height - y));
+                        }
+                    }
+                }
+                return;
+            }
+            if (BackdropMode == "dark") {
+                g.Clear(Color.FromArgb(20, 24, 26));
+                return;
+            }
+            if (BackdropMode == "light") {
+                g.Clear(Color.White);
+                return;
+            }
+            g.Clear(currentTheme.PaperColor);
+        }
+
+        private void OnCanvasPaint(object sender, PaintEventArgs e) {
+            PaintCanvasBackdrop(e.Graphics, canvas.ClientRectangle);
+            if (rasterImage == null) {
+                string fallbackLabel = !String.IsNullOrEmpty(LocalFilePath) ? Path.GetFileName(LocalFilePath) : AltTitle;
+                if (RotationDegrees != 0) fallbackLabel += String.Format(" ({0}°)", RotationDegrees);
+                Color fg = BackdropMode == "dark" ? Color.FromArgb(230, 236, 233) : (BackdropMode == "light" || BackdropMode == "checker" ? Color.FromArgb(36, 52, 44) : currentTheme.TextColor);
+                TextRenderer.DrawText(e.Graphics, fallbackLabel, Font, canvas.ClientRectangle, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return;
+            }
+            int drawW = Math.Max(1, (int)Math.Round(naturalWidth * zoomFactor));
+            int drawH = Math.Max(1, (int)Math.Round(naturalHeight * zoomFactor));
+            int x = (canvas.ClientSize.Width - drawW) / 2 + panOffset.X;
+            int y = (canvas.ClientSize.Height - drawH) / 2 + panOffset.Y;
+            e.Graphics.InterpolationMode = zoomFactor >= 2.0 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
+            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            e.Graphics.DrawImage(rasterImage, new Rectangle(x, y, drawW, drawH));
+        }
+
+        private void OnCanvasMouseWheel(object sender, MouseEventArgs e) {
+            double factor = e.Delta > 0 ? 1.15 : (1.0 / 1.15);
+            SetManualZoom(zoomFactor * factor);
+        }
+
+        private void OnCanvasMouseDown(object sender, MouseEventArgs e) {
+            canvas.Focus();
+            if (e.Button == MouseButtons.Left) {
+                panning = true;
+                panMouseStart = e.Location;
+                panOffsetStart = panOffset;
+                canvas.Cursor = Cursors.SizeAll;
+            }
+        }
+
+        private void OnCanvasMouseMove(object sender, MouseEventArgs e) {
+            if (!panning) return;
+            panOffset = new Point(panOffsetStart.X + (e.X - panMouseStart.X), panOffsetStart.Y + (e.Y - panMouseStart.Y));
+            canvas.Invalidate();
+        }
+
+        private void OnCanvasMouseUp(object sender, MouseEventArgs e) {
+            if (panning) {
+                panning = false;
+                canvas.Cursor = Cursors.Default;
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (keyData == Keys.Left && siblingImages != null && siblingImages.Length > 1 && !(svgSourceBox != null && svgSourceBox.Visible && svgSourceBox.Focused)) {
+                StepSibling(-1);
+                return true;
+            }
+            if (keyData == Keys.Right && siblingImages != null && siblingImages.Length > 1 && !(svgSourceBox != null && svgSourceBox.Visible && svgSourceBox.Focused)) {
+                StepSibling(1);
+                return true;
+            }
+            if (keyData == Keys.R && !(svgSourceBox != null && svgSourceBox.Visible && svgSourceBox.Focused)) {
+                Rotate90Clockwise();
+                return true;
+            }
+            if (keyData == Keys.B && !(svgSourceBox != null && svgSourceBox.Visible && svgSourceBox.Focused)) {
+                CycleBackdropMode();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e) {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape) {
+                e.Handled = true;
+                Close();
+            } else if (e.Control && (e.KeyCode == Keys.Add || e.KeyCode == Keys.Oemplus)) {
+                e.Handled = true;
+                SetManualZoom(zoomFactor * 1.25);
+            } else if (e.Control && (e.KeyCode == Keys.Subtract || e.KeyCode == Keys.OemMinus)) {
+                e.Handled = true;
+                SetManualZoom(zoomFactor / 1.25);
+            } else if (e.Control && e.KeyCode == Keys.D0) {
+                e.Handled = true;
+                SetManualZoom(1.0);
+            }
+        }
+
+        public void ShowViewer(Form ownerWindow) {
+            if (headlessTestMode) {
+                Show();
+                return;
+            }
+            Show();
+            BringToFront();
+            Activate();
+        }
+
+        public void BringViewerToFront() {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (!headlessTestMode) {
+                Show();
+                BringToFront();
+                Activate();
+            }
+        }
+
+        public object DescribeState() {
+            return new {
+                opened = !IsDisposed,
+                viewerId = ViewerId,
+                title = Text,
+                alt = AltTitle,
+                path = RawImagePath,
+                localPath = LocalFilePath,
+                mime = MimeType,
+                naturalWidth = naturalWidth,
+                naturalHeight = naturalHeight,
+                rotationDegrees = RotationDegrees,
+                backdropMode = BackdropMode,
+                currentIndex = CurrentIndex,
+                imageCount = siblingImages != null ? siblingImages.Length : 1,
+                zoomPercent = (int)Math.Round(zoomFactor * 100.0),
+                fitToWindow = fitToWindow,
+                useWebVector = useWebVector
+            };
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                if (rasterImage != null) { try { rasterImage.Dispose(); } catch { } rasterImage = null; }
+                if (svgBrowser != null) { try { svgBrowser.Dispose(); } catch { } svgBrowser = null; }
+                if (svgSourceBox != null) { try { svgSourceBox.Dispose(); } catch { } svgSourceBox = null; }
+            }
+            base.Dispose(disposing);
         }
     }
 

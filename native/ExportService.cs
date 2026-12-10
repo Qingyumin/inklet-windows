@@ -70,13 +70,13 @@ namespace Inklet {
 
         public static async Task<object> Export(Form owner, WebView2 editor, FileStore store, IDictionary<string, object> args) {
             string format = Convert.ToString(args["format"]);
-            if (format != "pdf" && format != "html" && format != "docx") throw new IOException("不支持的导出格式。");
+            if (format != "pdf" && format != "html" && format != "docx" && format != "svg" && format != "png") throw new IOException("不支持的导出格式。");
             string name = Path.GetFileNameWithoutExtension(Convert.ToString(args["name"]));
             if (String.IsNullOrWhiteSpace(name)) name = "文档";
             string destination;
             using (var dialog = new SaveFileDialog {
                 Title = "导出 " + format.ToUpperInvariant(), FileName = name + "." + format,
-                Filter = format.ToUpperInvariant() + " 文档|*." + format,
+                Filter = format.ToUpperInvariant() + " 文件|*." + format,
                 DefaultExt = format, AddExtension = true, OverwritePrompt = true,
             }) {
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
@@ -85,7 +85,12 @@ namespace Inklet {
             if (!String.Equals(Path.GetExtension(destination), "." + format, StringComparison.OrdinalIgnoreCase)) throw new IOException("导出文件扩展名必须为 ." + format);
             if (String.Equals(destination, store.CurrentPath, StringComparison.OrdinalIgnoreCase)) throw new IOException("不能用导出文件覆盖当前 Markdown。");
             if (format == "html") FileStore.AtomicWrite(destination, Encoding.UTF8.GetBytes(Convert.ToString(args["html"])), true);
-            else if (format == "docx") {
+            else if (format == "svg") FileStore.AtomicWrite(destination, Encoding.UTF8.GetBytes(Convert.ToString(args["svg"])), true);
+            else if (format == "png") {
+                byte[] data = Convert.FromBase64String(Convert.ToString(args["data"]));
+                if (data.Length < 8 || data[0] != 137 || data[1] != 80) throw new IOException("PNG 图片生成失败。");
+                FileStore.AtomicWrite(destination, data, true);
+            } else if (format == "docx") {
                 byte[] data = Convert.FromBase64String(Convert.ToString(args["data"]));
                 if (data.Length < 4 || data[0] != 80 || data[1] != 75) throw new IOException("Word 文件生成失败。");
                 FileStore.AtomicWrite(destination, data, true);

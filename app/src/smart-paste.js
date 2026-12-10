@@ -388,15 +388,98 @@ export function htmlToMarkdown(html) {
     .trim();
 }
 
+export function parseTsvGrid(rawInput) {
+  const raw = String(rawInput ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/, '');
+  if (!raw) return [];
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  let i = 0;
+  const len = raw.length;
+  while (i < len) {
+    const ch = raw[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < len && raw[i + 1] === '"') {
+          cell += '"';
+          i += 2;
+          continue;
+        }
+        inQuotes = false;
+        i++;
+        continue;
+      }
+      cell += ch;
+      i++;
+      continue;
+    }
+    if (ch === '"' && cell === '') {
+      inQuotes = true;
+      i++;
+      continue;
+    }
+    if (ch === '\t') {
+      row.push(cell);
+      cell = '';
+      i++;
+      continue;
+    }
+    if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      i++;
+      continue;
+    }
+    cell += ch;
+    i++;
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function isNumericTableValue(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  const cleaned = s.replace(/^(?:[¥￥$€£₩]|USD|CNY|RMB|EUR)\s*/i, '').replace(/\s*[%‰‱]$/, '').replace(/[,，]/g, '').trim();
+  if (!cleaned) return false;
+  return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned);
+}
+
+function inferTsvColumnAlignment(rows, colIdx) {
+  if (rows.length < 2) return '---';
+  let nonEmpty = 0;
+  let numericCount = 0;
+  for (let r = 1; r < rows.length; r++) {
+    const val = String(rows[r]?.[colIdx] ?? '').trim();
+    if (!val || val === '-' || val === '—' || val === 'N/A') continue;
+    nonEmpty++;
+    if (isNumericTableValue(val)) numericCount++;
+  }
+  if (nonEmpty >= 1 && numericCount === nonEmpty) {
+    // Avoid right-aligning pure 4-digit year columns or leading-zero ID codes like "0012"
+    const allLeadingZeroOrId = rows.slice(1).every(r => {
+      const v = String(r?.[colIdx] ?? '').trim();
+      return !v || /^0\d+$/.test(v);
+    });
+    if (!allLeadingZeroOrId) return '---:';
+  }
+  return '---';
+}
+
 export function tsvToMarkdownTable(text) {
   const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
   if (!raw.includes('\t')) return null;
-  const lines = raw.split('\n');
-  if (lines.length < 2) {
-    // Allow single header+row only when there are >=2 lines; single-line tab text might just be indented code
+  const rows = parseTsvGrid(raw);
+  if (rows.length < 2) {
+    // Allow header+row only when there are >=2 logical rows; single-line tab text might just be indented code
     return null;
   }
-  const rows = lines.map(line => line.split('\t'));
   const colCounts = rows.map(r => r.length);
   const maxCols = Math.max(...colCounts);
   const minCols = Math.min(...colCounts);
@@ -415,7 +498,8 @@ export function tsvToMarkdownTable(text) {
     return '| ' + padded.map(v => escapeCell(v) || ' ').join(' | ') + ' |';
   };
 
-  const separator = '| ' + Array(maxCols).fill('---').join(' | ') + ' |';
+  const alignments = Array.from({ length: maxCols }, (_, colIdx) => inferTsvColumnAlignment(rows, colIdx));
+  const separator = '| ' + alignments.join(' | ') + ' |';
   return [formatRow(rows[0]), separator, ...rows.slice(1).map(formatRow)].join('\n');
 }
 

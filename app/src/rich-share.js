@@ -85,10 +85,12 @@ function highlightCodeInline(element, text, language, colors = {}, isDark = fals
   let offset = 0;
   for (const span of spans) {
     if (span.from > offset) element.append(document.createTextNode(text.slice(offset, span.from)));
+    if (span.className === 'ansi-escape-seq') { offset = span.to; continue; }
     const token = document.createElement('span');
     token.textContent = text.slice(span.from, span.to);
     const color = colorForClass(span.className, palette);
     if (color) token.style.color = isDark ? lightenHexForDark(color) : color;
+    if (/ansi-bold/.test(span.className)) token.style.fontWeight = '700';
     element.append(token);
     offset = span.to;
   }
