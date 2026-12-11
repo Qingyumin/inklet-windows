@@ -1680,7 +1680,7 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.50');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.51');
     await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-11');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
@@ -5808,6 +5808,99 @@ test('Table maintenance toolbar UX polish: compact primary bar with zero horizon
   await expect(tableBar).toHaveAttribute('data-compact', 'true');
   await page.locator('.view-tools [data-action="rich"]').click();
 });
+
+test('v0.11.51 Highlight rendering & toggle regression: #rich-editor renders .reading-highlight even with unserialized empty paragraphs, toggles off active swatch on re-click, and clears mark from collapsed cursor', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+
+  const boundaryMd = [
+    '# 迭代二 V2.0 拆行与自动选批边界确认',
+    '',
+    '### 边界问题一：纯零量关单与拆行混提',
+    '',
+    '👉 **推荐【方案 A】**：纯零量关单只提交 1 行 `0` 即可；拆了多行一起过账时，每一条参与过账的子行都必须有实际正数数量，多余的空子行红灯提示删掉或取消勾选。',
+    '',
+    '---',
+    '',
+    '### 边界问题二：批次拆分后续校验',
+    '',
+    '后续段落内容。',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load({ name: 'BoundaryCheck.md', path: 'D:/MockVault/BoundaryCheck.md', text }), boundaryMd);
+
+  // 1. Simulate the exact user action: place cursor at the end of the first heading or paragraph and press Enter to insert an unserialized empty paragraph in ProseMirror
+  const firstHeading = page.locator('#rich-editor h3').first();
+  await firstHeading.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+
+  // Verify live ProseMirror doc now has an extra empty paragraph so state.doc.content.size !== parsed.doc.content.size
+  const sizeMismatch = await page.evaluate(() => {
+    const re = window.inkletTest.richEditor;
+    return {
+      liveSize: re.view.state.doc.content.size,
+      parsedSize: re.parsed.doc.content.size,
+      liveChildCount: re.view.state.doc.childCount,
+      parsedChildCount: re.parsed.doc.childCount,
+    };
+  });
+  expect(sizeMismatch.liveChildCount).toBe(sizeMismatch.parsedChildCount + 1);
+  expect(sizeMismatch.liveSize).toBe(sizeMismatch.parsedSize + 2);
+
+  // 2. Select the target recommendation paragraph containing **bold** and `0` inline code, then click the green highlight swatch in #selection-tools
+  await page.evaluate(() => {
+    const paras = Array.from(document.querySelectorAll('#rich-editor p'));
+    const target = paras.find(p => p.textContent.includes('推荐【方案 A】'));
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+
+  const selectionTools = page.locator('#selection-tools');
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('.color-swatch[data-color="green"]').click();
+
+  // 3. Verify that BOTH the highlight mark is recorded in documentSession.highlights AND .reading-highlight is visibly rendered inside #rich-editor!
+  const renderedAfterPaint = await page.evaluate(() => {
+    const spans = Array.from(document.querySelectorAll('#rich-editor .reading-highlight'));
+    return {
+      markCount: window.inkletTest.marks.length,
+      renderedSpanCount: spans.length,
+      renderedText: spans.map(s => s.textContent).join(''),
+    };
+  });
+  expect(renderedAfterPaint.markCount).toBe(1);
+  expect(renderedAfterPaint.renderedSpanCount).toBeGreaterThan(0);
+  expect(renderedAfterPaint.renderedText).toContain('推荐【方案 A】');
+  expect(renderedAfterPaint.renderedText).toContain('取消勾选');
+
+  // 4. Re-select the same paragraph and click the already-active green swatch -> toggles off the highlight
+  const paraText = '👉 **推荐【方案 A】**：纯零量关单只提交 1 行 `0` 即可；拆了多行一起过账时，每一条参与过账的子行都必须有实际正数数量，多余的空子行红灯提示删掉或取消勾选。';
+  const paraPos = await page.evaluate(txt => window.inkletTest.source.indexOf(txt), paraText);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: paraPos, to: paraPos + paraText.length });
+  await expect(selectionTools).toBeVisible();
+  await expect(selectionTools.locator('.color-swatch[data-color="green"]')).toHaveAttribute('aria-pressed', 'true');
+  await selectionTools.locator('.color-swatch[data-color="green"]').click();
+
+  await expect.poll(() => page.evaluate(() => window.inkletTest.marks.length)).toBe(0);
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveCount(0);
+
+  // 5. Paint yellow, then re-select the highlighted paragraph and click #selection-tools clear-highlight -> removes the highlight mark
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: paraPos, to: paraPos + paraText.length });
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('.color-swatch[data-color="yellow"]').click();
+  await expect(page.locator('#rich-editor .reading-highlight').first()).toBeVisible();
+
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: paraPos, to: paraPos + paraText.length });
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('[data-action="clear-highlight"]').click();
+  await expect.poll(() => page.evaluate(() => window.inkletTest.marks.length)).toBe(0);
+  await expect(page.locator('#rich-editor .reading-highlight')).toHaveCount(0);
+});
+
 
 
 

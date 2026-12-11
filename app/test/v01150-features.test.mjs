@@ -97,5 +97,5 @@ test('v0.11.50 Source bundle & contract audit: release note 0.11.50 (16..26 char
   assert.match(inkletCss, /--table-sticky-clearance/);
   assert.match(inkletCss, /#table-tools\[data-compact="true"\]/);
   assert.match(tableViewportJs, /dataset\.stickyClearance/);
-  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.50"/);
+  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.\d+"/);
 });

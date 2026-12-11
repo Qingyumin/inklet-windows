@@ -98,6 +98,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.51', '可视区空段偏移高亮实时渲染、同色开关与清除同步', '2026-12-11'],
   ['0.11.50', '表格紧凑工具条、更多二级面板、粘性避障与最近动作', '2026-12-11'],
   ['0.11.49', '高亮缓存治理、结构域查找替换、章节专注锁定与导出预检', '2026-12-10'],
   ['0.11.48', '块级增量重映射、脚注顺序重排、复制章节与图片HTML', '2026-12-10'],
@@ -3611,9 +3612,37 @@ function setSelection(from, to) {
   if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
 }
 function paint(color) {
-  if (!documentSession.paint(selection.from, selection.to, color, settings.opacity)) return;
-  sourceEditor.refresh(); richEditor.refresh(); changed();
+  richEditor.flush();
+  let from = Math.max(0, Math.min(selection.from, selection.to));
+  let to = Math.min(documentSession.source.length, Math.max(selection.from, selection.to));
+  if (from >= to && activePane === 'rich' && richEditor.hasTextSelection) {
+    const { selection: pmSel, doc: pmDoc } = richEditor.view.state;
+    const rawFrom = richEditor.resolveLiveSourcePos(pmDoc, pmSel.from, 1);
+    const rawTo = richEditor.resolveLiveSourcePos(pmDoc, pmSel.to, -1);
+    from = Math.max(0, Math.min(rawFrom, rawTo));
+    to = Math.min(documentSession.source.length, Math.max(rawFrom, rawTo));
+  }
+  if (color === null && from >= to) {
+    const overlapping = documentSession.highlights.find(m => m.from <= from && m.to >= from);
+    if (overlapping) {
+      from = overlapping.from;
+      to = overlapping.to;
+    }
+  }
+  const activeExact = color !== null && from < to
+    ? documentSession.highlights.find(m => m.from <= from && m.to >= to && m.color === color)
+    : null;
+  const targetColor = activeExact ? null : color;
+  if (!documentSession.paint(from, to, targetColor, settings.opacity)) {
+    find('#selection-tools').hidden = true;
+    return;
+  }
+  sourceEditor.refresh();
+  richEditor.refresh();
+  changed();
+  updateNavigation();
   updateSelectionToolsState();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
   find('#selection-tools').hidden = true;
 }
 function readBookmarksMap() {

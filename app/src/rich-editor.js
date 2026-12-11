@@ -1528,6 +1528,114 @@ export class RichEditor {
     return true;
   }
 
+  alignLiveBlocks(doc) {
+    if (!this.parsed || !doc) return null;
+    if (doc.content.size === this.parsed.doc.content.size && doc.childCount === (this.parsed.ranges?.length || 0)) {
+      return null;
+    }
+    if (this._liveAlignmentCache && this._liveAlignmentCache.doc === doc && this._liveAlignmentCache.parsed === this.parsed) {
+      return this._liveAlignmentCache.result;
+    }
+    const ranges = this.parsed.ranges || [];
+    const blockToRange = new Int32Array(doc.childCount).fill(-1);
+    const blockStartInLive = new Int32Array(doc.childCount);
+    const rangeToLivePos = new Int32Array(ranges.length);
+    const rangeToLiveEnd = new Int32Array(ranges.length);
+    let rangeCursor = 0;
+    let offset = 0;
+    let valid = true;
+    for (let b = 0; b < doc.childCount; b++) {
+      blockStartInLive[b] = offset;
+      const child = doc.child(b);
+      if (child.type.name === 'paragraph' && child.childCount === 0) {
+        offset += child.nodeSize;
+        continue;
+      }
+      if (rangeCursor >= ranges.length) {
+        valid = false;
+        break;
+      }
+      const r = ranges[rangeCursor];
+      if (child.nodeSize !== (r.end - r.position) || child.type.name !== r.node?.type?.name) {
+        valid = false;
+        break;
+      }
+      blockToRange[b] = rangeCursor;
+      rangeToLivePos[rangeCursor] = offset;
+      rangeToLiveEnd[rangeCursor] = offset + child.nodeSize;
+      rangeCursor++;
+      offset += child.nodeSize;
+    }
+    if (rangeCursor !== ranges.length) valid = false;
+    const result = valid ? { blockToRange, blockStartInLive, rangeToLivePos, rangeToLiveEnd } : null;
+    this._liveAlignmentCache = { doc, parsed: this.parsed, result };
+    return result;
+  }
+
+  canAlignLiveDoc(doc) {
+    if (!this.parsed || !doc) return false;
+    if (doc.content.size === this.parsed.doc.content.size) return true;
+    return Boolean(this.alignLiveBlocks(doc));
+  }
+
+  parsedPosToLivePos(doc, parsedPos) {
+    if (!this.parsed || !doc || doc.content.size === this.parsed.doc.content.size) return parsedPos;
+    const align = this.alignLiveBlocks(doc);
+    if (!align) return Math.max(0, Math.min(parsedPos, doc.content.size));
+    const ranges = this.parsed.ranges || [];
+    if (!ranges.length) return 0;
+    let lo = 0;
+    let hi = ranges.length - 1;
+    let matched = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = ranges[mid];
+      if (parsedPos < r.position) {
+        hi = mid - 1;
+      } else if (parsedPos > r.end) {
+        lo = mid + 1;
+      } else {
+        matched = mid;
+        break;
+      }
+    }
+    if (matched >= 0) {
+      const r = ranges[matched];
+      const delta = align.rangeToLivePos[matched] - r.position;
+      return Math.max(0, Math.min(doc.content.size, parsedPos + delta));
+    }
+    if (parsedPos <= ranges[0].position) return 0;
+    return doc.content.size;
+  }
+
+  livePosToParsedPos(doc, livePos) {
+    if (!this.parsed || !doc || doc.content.size === this.parsed.doc.content.size) return livePos;
+    const align = this.alignLiveBlocks(doc);
+    if (!align) return Math.max(0, Math.min(livePos, this.parsed.doc.content.size));
+    const clamped = Math.max(0, Math.min(livePos, doc.content.size));
+    const $pos = doc.resolve(clamped);
+    const topIdx = $pos.index(0);
+    const ranges = this.parsed.ranges || [];
+    const matchedRangeIdx = topIdx < align.blockToRange.length ? align.blockToRange[topIdx] : -1;
+    if (matchedRangeIdx >= 0 && ranges[matchedRangeIdx]) {
+      const targetRange = ranges[matchedRangeIdx];
+      const blockStart = $pos.depth >= 1 ? $pos.before(1) : align.blockStartInLive[topIdx];
+      const offsetInBlock = Math.max(0, clamped - blockStart);
+      return Math.min(targetRange.end, targetRange.position + offsetInBlock);
+    }
+    for (let b = Math.min(topIdx - 1, align.blockToRange.length - 1); b >= 0; b--) {
+      const prevIdx = align.blockToRange[b];
+      if (prevIdx >= 0 && ranges[prevIdx]) return ranges[prevIdx].end;
+    }
+    return 0;
+  }
+
+  resolveLiveProsePos(doc, sourceOffset) {
+    if (!this.parsed) return 0;
+    const parsedPos = prosePosition(this.parsed, sourceOffset);
+    return this.parsedPosToLivePos(doc, parsedPos);
+  }
+
   resolveLiveSourcePos(doc, pos, association = 1) {
     if (!this.parsed) return 0;
     if (!doc || doc.content.size === this.parsed.doc.content.size) {
@@ -1537,13 +1645,16 @@ export class RichEditor {
     const $pos = doc.resolve(clamped);
     const topIdx = $pos.index(0);
     const ranges = this.parsed.ranges || [];
-    // Walk top-level blocks in `doc` and align non-empty blocks with `parsed.ranges`
-    let rangeCursor = 0;
-    const blockToRange = new Array(doc.childCount).fill(-1);
-    for (let b = 0; b < doc.childCount && rangeCursor < ranges.length; b++) {
-      const child = doc.child(b);
-      if (child.type.name === 'paragraph' && child.childCount === 0) continue;
-      blockToRange[b] = rangeCursor++;
+    const align = this.alignLiveBlocks(doc);
+    let blockToRange = align?.blockToRange;
+    if (!blockToRange) {
+      let rangeCursor = 0;
+      blockToRange = new Array(doc.childCount).fill(-1);
+      for (let b = 0; b < doc.childCount && rangeCursor < ranges.length; b++) {
+        const child = doc.child(b);
+        if (child.type.name === 'paragraph' && child.childCount === 0) continue;
+        blockToRange[b] = rangeCursor++;
+      }
     }
     const matchedRangeIdx = topIdx < blockToRange.length ? blockToRange[topIdx] : -1;
     if (matchedRangeIdx >= 0 && ranges[matchedRangeIdx]) {
@@ -1567,6 +1678,14 @@ export class RichEditor {
       }
     }
     return 0;
+  }
+
+  reportCurrentSelection() {
+    if (!this.view || !this.parsed) return;
+    const { selection, doc } = this.view.state;
+    const from = this.resolveLiveSourcePos(doc, selection.from, 1);
+    const to = this.hasTextSelection ? this.resolveLiveSourcePos(doc, selection.to, -1) : from;
+    this.options.selection(from, to);
   }
 
   posAtClientCoords(clientX, clientY) {
@@ -1927,7 +2046,7 @@ export class RichEditor {
   }
 
   decorations(state) {
-    if (!this.parsed || state.doc.content.size !== this.parsed.doc.content.size) return DecorationSet.empty;
+    if (!this.canAlignLiveDoc(state.doc)) return DecorationSet.empty;
     const marks = this.options.marks();
     const cached = this.decorationCache;
     const newlySelectedUnloaded = cached?.unloadedTables?.some(table => [state.selection.anchor, state.selection.head].some(value => value > table.from && value < table.to));
@@ -1936,8 +2055,15 @@ export class RichEditor {
     }
     const unloaded = this.decorationCache.unloadedTables;
     const matches = [];
-    const active = findRangeByProsePos(this.parsed.ranges, state.selection.from);
-    if (active) matches.push(Decoration.node(active.position, active.end, { 'data-active': 'true' }));
+    const parsedSelFrom = this.livePosToParsedPos(state.doc, state.selection.from);
+    const active = findRangeByProsePos(this.parsed.ranges, parsedSelFrom);
+    if (active) {
+      const liveActiveFrom = this.parsedPosToLivePos(state.doc, active.position);
+      const liveActiveEnd = this.parsedPosToLivePos(state.doc, active.end);
+      if (liveActiveFrom < liveActiveEnd && state.doc.nodeAt(liveActiveFrom)?.nodeSize === liveActiveEnd - liveActiveFrom) {
+        matches.push(Decoration.node(liveActiveFrom, liveActiveEnd, { 'data-active': 'true' }));
+      }
+    }
     if (this.sectionFocusLock) {
       const headingsList = documentHeadings(state.doc);
       if (headingsList.length > 0) {
@@ -1988,15 +2114,19 @@ export class RichEditor {
       this._searchWindowState = null;
     }
     for (const match of candidateMatches) {
-      const from = prosePosition(this.parsed, match.from);
-      const to = prosePosition(this.parsed, match.to);
+      const from = this.resolveLiveProsePos(state.doc, match.from);
+      const to = this.resolveLiveProsePos(state.doc, match.to);
       const className = match.current ? 'search-match search-match-current' : 'search-match';
       if (from < to && !unloaded.some(table => from < table.to && to > table.from)) {
         matches.push(Decoration.inline(from, to, { class: className }));
       } else {
         const atom = atomRangeAt(this.parsed, match.from, match.to);
-        if (atom && !unloaded.some(table => atom.from < table.to && atom.to > table.from)) {
-          matches.push(Decoration.node(atom.from, atom.to, { class: className }));
+        if (atom) {
+          const atomFrom = this.parsedPosToLivePos(state.doc, atom.from);
+          const atomTo = this.parsedPosToLivePos(state.doc, atom.to);
+          if (atomFrom < atomTo && !unloaded.some(table => atomFrom < table.to && atomTo > table.from)) {
+            matches.push(Decoration.node(atomFrom, atomTo, { class: className }));
+          }
         }
       }
     }
@@ -2321,8 +2451,8 @@ export class RichEditor {
       }
     }
     for (const mark of marks) {
-      const from = prosePosition(this.parsed, mark.from);
-      const to = prosePosition(this.parsed, mark.to);
+      const from = this.resolveLiveProsePos(state.doc, mark.from);
+      const to = this.resolveLiveProsePos(state.doc, mark.to);
       if (from < to) output.push(Decoration.inline(from, to, { class: 'reading-highlight', style: highlightStyle(mark) }));
     }
     return { decorations: DecorationSet.create(state.doc, output), unloadedTables };
@@ -2383,7 +2513,7 @@ export class RichEditor {
       this.load(source, cached);
       return;
     }
-    const oldPosition = sourcePosition(this.parsed, this.view.state.selection.from);
+    const oldPosition = this.resolveLiveSourcePos(this.view.state.doc, this.view.state.selection.from);
     const nextParsed = cached?.source === source ? cached : parseDocument(source);
     const prevDoc = this.view.state.doc;
     const diff = computeMinimalDocReplacement(prevDoc, nextParsed.doc);
@@ -2423,7 +2553,7 @@ export class RichEditor {
     this.options.parsed?.(this.parsed.doc, { immediate: true });
   }
   load(source, cached = null) {
-    const oldPosition = this.view ? sourcePosition(this.parsed, this.view.state.selection.from) : 0;
+    const oldPosition = this.view ? this.resolveLiveSourcePos(this.view.state.doc, this.view.state.selection.from) : 0;
     this.parsed = cached?.source === source ? cached : parseDocument(source);
     if (this.view) {
       const position = prosePosition(this.parsed, Math.min(oldPosition, source.length));
@@ -2528,7 +2658,8 @@ export class RichEditor {
   }
   reveal(from, to = from, select = true, scroll = true) {
     this.flush();
-    const targetProsePos = prosePosition(this.parsed, from);
+    const doc = this.view.state.doc;
+    const targetProsePos = this.resolveLiveProsePos(doc, from);
     this.ensureUnfoldedAtPosition(targetProsePos);
     this.tables.ensure(targetProsePos);
     for (const ctrl of this.codeBlockControllers.values()) {
@@ -2538,13 +2669,15 @@ export class RichEditor {
       }
     }
     if (select) {
-      const begin = TextSelection.near(this.view.state.doc.resolve(prosePosition(this.parsed, from))).from;
-      const end = TextSelection.near(this.view.state.doc.resolve(prosePosition(this.parsed, to))).from;
-      const transaction = this.view.state.tr.setSelection(TextSelection.create(this.view.state.doc, begin, end)).setMeta('inklet-navigation', true);
+      const curDoc = this.view.state.doc;
+      const begin = TextSelection.near(curDoc.resolve(this.resolveLiveProsePos(curDoc, from))).from;
+      const end = TextSelection.near(curDoc.resolve(this.resolveLiveProsePos(curDoc, to))).from;
+      const transaction = this.view.state.tr.setSelection(TextSelection.create(curDoc, begin, end)).setMeta('inklet-navigation', true);
       this.view.dispatch(scroll ? transaction.scrollIntoView() : transaction);
     } else {
       const range = findLastRangeBySourcePos(this.parsed.ranges, from) || this.parsed.ranges.find(item => item.to >= from);
-      const element = range && this.view.nodeDOM(range.position);
+      const liveBlockPos = range ? this.parsedPosToLivePos(this.view.state.doc, range.position) : null;
+      const element = liveBlockPos != null ? this.view.nodeDOM(liveBlockPos) : null;
       if (element?.getBoundingClientRect) this.container.scrollTop += element.getBoundingClientRect().top - this.container.getBoundingClientRect().top;
     }
   }
@@ -4713,10 +4846,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.sortActiveTableColumn(dir)(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4725,10 +4855,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.setColumnAlignment(align)(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4737,10 +4864,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.moveActiveTableRow(delta)(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4749,10 +4873,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.moveActiveTableColumn(delta)(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4760,10 +4881,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.clearActiveTableColumn({ keepHeader: true })(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4771,10 +4889,7 @@ export class RichEditor {
       this.view.focus();
       const sorted = this.sortTaskListCompleted();
       if (sorted) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return sorted;
     }
@@ -4782,10 +4897,7 @@ export class RichEditor {
       this.view.focus();
       const res = this.toggleAllTaskListItems();
       if (res) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return res;
     }
@@ -4793,10 +4905,7 @@ export class RichEditor {
       this.view.focus();
       const pruned = this.pruneTaskListCompleted();
       if (pruned) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return pruned;
     }
@@ -4804,10 +4913,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.duplicateActiveTableRow()(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4815,10 +4921,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.clearActiveTableRow()(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4827,10 +4930,7 @@ export class RichEditor {
       const op = this.compactActiveTableEmptyRows();
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getRemovedCount();
       }
       return 0;
@@ -4840,10 +4940,7 @@ export class RichEditor {
       const op = this.formatActiveTableColumnNumbers();
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getFormattedCount();
       }
       return 0;
@@ -4853,10 +4950,7 @@ export class RichEditor {
       const op = this.toggleActiveTableColumnCodeWrap();
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getResult();
       }
       return null;
@@ -4866,10 +4960,7 @@ export class RichEditor {
       const op = this.applyActiveTableColumnAffix(payload?.prefix ?? '', payload?.suffix ?? '', payload?.ctxOverride ?? null);
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getResult();
       }
       return null;
@@ -4886,10 +4977,7 @@ export class RichEditor {
       const op = this.applyActiveTableColumnCaseTransform(modeMap[action], payload?.ctxOverride ?? null);
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getResult();
       }
       return null;
@@ -4898,10 +4986,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.swapActiveTableHeaderWithFirstRow()(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4909,10 +4994,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.transposeActiveTable()(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4921,10 +5003,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.setAllColumnsAlignment(targetAlign)(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4933,10 +5012,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.setAllColumnsAlignment(curAlign)(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return curAlign;
       }
       return false;
@@ -4945,10 +5021,7 @@ export class RichEditor {
       this.view.focus();
       const done = this.unwrapActiveBlockquote()(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return done;
     }
@@ -4957,10 +5030,7 @@ export class RichEditor {
       const op = this.mergeAdjacentBlockquotes();
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getMergedCount();
       }
       return 0;
@@ -4970,10 +5040,7 @@ export class RichEditor {
       const op = this.fillActiveTableBlankCells('—');
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getFilledCount();
       }
       return 0;
@@ -5030,10 +5097,7 @@ export class RichEditor {
       const op = this.formatActiveCodeBlock();
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return 'formatted';
       }
       return op.getStatus();
@@ -5043,10 +5107,7 @@ export class RichEditor {
       const op = this.normalizeActiveCodeBlockIndent();
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return 'normalized';
       }
       return op.getStatus();
@@ -5057,10 +5118,7 @@ export class RichEditor {
       const op = this.shiftActiveSectionHeadingLevels(delta);
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return { shiftedCount: op.getShiftedCount(), rootNextLevel: op.getRootNextLevel() };
       }
       return null;
@@ -5070,10 +5128,7 @@ export class RichEditor {
       const op = this.deduplicateActiveTableColumn(payload?.ctxOverride ?? null);
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getResult();
       }
       return null;
@@ -5082,10 +5137,7 @@ export class RichEditor {
       this.view.focus();
       const res = this.cycleCalloutDefaultFold(payload?.nodePos ?? null);
       if (res) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
       }
       return res;
     }
@@ -5094,10 +5146,7 @@ export class RichEditor {
         this.view.focus();
         const res = this.renameCalloutTitle(payload?.nodePos ?? null, payload.title);
         if (res?.changed) {
-          const { selection } = this.view.state;
-          const from = sourcePosition(this.parsed, selection.from);
-          const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-          this.options.selection(from, to);
+          this.reportCurrentSelection();
         }
         return res;
       }
@@ -5154,10 +5203,7 @@ export class RichEditor {
       if (typeof payload?.title === 'string') {
         const res = ctrl.renameTitle?.(payload.title);
         if (res?.changed) {
-          const { selection } = this.view.state;
-          const from = sourcePosition(this.parsed, selection.from);
-          const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-          this.options.selection(from, to);
+          this.reportCurrentSelection();
         }
         return res;
       }
@@ -5168,10 +5214,7 @@ export class RichEditor {
       const op = this.numberActiveTableColumn(payload || {}, payload?.ctxOverride ?? null);
       const done = op.cmd(this.view.state, this.view.dispatch);
       if (done) {
-        const { selection } = this.view.state;
-        const from = sourcePosition(this.parsed, selection.from);
-        const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-        this.options.selection(from, to);
+        this.reportCurrentSelection();
         return op.getResult();
       }
       return null;
@@ -5199,10 +5242,7 @@ export class RichEditor {
     this.view.focus();
     const done = command(this.view.state, this.view.dispatch, this.view);
     if (done) {
-      const { selection } = this.view.state;
-      const from = sourcePosition(this.parsed, selection.from);
-      const to = this.hasTextSelection ? sourcePosition(this.parsed, selection.to, -1) : from;
-      this.options.selection(from, to);
+      this.reportCurrentSelection();
     }
     return done;
   }
@@ -5226,6 +5266,6 @@ export class RichEditor {
   get topPosition() {
     const rect = this.container.getBoundingClientRect();
     const found = this.view.posAtCoords({ left: rect.left + Math.min(80, rect.width / 4), top: rect.top + 12 });
-    return found ? sourcePosition(this.parsed, found.pos) : 0;
+    return found ? this.resolveLiveSourcePos(this.view.state.doc, found.pos) : 0;
   }
 }
