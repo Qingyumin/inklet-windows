@@ -103,8 +103,10 @@ export class TableViewport {
       const rect = item.dom.getBoundingClientRect();
       const headRow = item.tableView.table.querySelector('thead.table-view-sort-head tr, tr:first-child');
       const headHeight = headRow?.offsetHeight || 38;
-      if (rect.top < paneRect.top && rect.bottom > paneRect.top + headHeight + 24) {
-        const offset = Math.min(Math.max(0, Math.round(paneRect.top - rect.top)), Math.max(0, Math.round(rect.height - headHeight - 8)));
+      const clearance = Math.max(0, Number(item.dom.dataset.stickyClearance) || 0);
+      const effectivePaneTop = paneRect.top + clearance;
+      if (rect.top < effectivePaneTop && rect.bottom > effectivePaneTop + headHeight + 24) {
+        const offset = Math.min(Math.max(0, Math.round(effectivePaneTop - rect.top)), Math.max(0, Math.round(rect.height - headHeight - 8)));
         if (item.stickyOffset !== offset) {
           item.stickyOffset = offset;
           item.dom.style.setProperty('--table-sticky-y', `${offset}px`);
@@ -613,7 +615,7 @@ export class TableViewport {
         return updated;
       },
       ignoreMutation: mutation => {
-        if (mutation.type === 'attributes' && mutation.target === dom && (mutation.attributeName === 'data-table-overflow' || mutation.attributeName === 'data-has-custom-widths' || mutation.attributeName === 'data-view-sorted' || mutation.attributeName === 'data-dup-checked-col' || mutation.attributeName === 'data-sticky-first-col' || mutation.attributeName === 'data-scrolled-x' || mutation.attributeName === 'class' || mutation.attributeName === 'style')) {
+        if (mutation.type === 'attributes' && mutation.target === dom && (mutation.attributeName === 'data-table-overflow' || mutation.attributeName === 'data-has-custom-widths' || mutation.attributeName === 'data-view-sorted' || mutation.attributeName === 'data-dup-checked-col' || mutation.attributeName === 'data-sticky-first-col' || mutation.attributeName === 'data-sticky-clearance' || mutation.attributeName === 'data-scrolled-x' || mutation.attributeName === 'class' || mutation.attributeName === 'style')) {
           return true;
         }
         if (mutation.type === 'selection' && (this.viewSorts.has(item.node) || this.duplicateCheckCols.has(item.node))) {

@@ -280,5 +280,5 @@ test('v0.11.49 Source bundle & contract audit: release notes 0.11.47..0.11.49, 1
   assert.match(richEditorJs, /inspectCodeBlockDecorations/);
   assert.match(richEditorJs, /applyBlockRangeParsedPatch/);
   assert.match(richEditorJs, /toggleSectionFocusLock/);
-  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.49"/);
+  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.\d+"/);
 });

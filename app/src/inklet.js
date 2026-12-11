@@ -16,7 +16,7 @@ import { LazySourceEditor } from './lazy-source-editor.js';
 import { RichEditor } from './rich-editor.js';
 import { ScrollSynchronizer } from './scroll-sync.js';
 import { ReadingPositionTracker, resolveReadingPosition } from './reading-position.js';
-import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight } from './markdown.js';
+import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight, TABLE_SECONDARY_ACTION_CATALOG, updateRecentTableSecondaryActions, computeTableToolbarPlacement } from './markdown.js';
 import { call, assetUrl, desktop, digest, selectDocument } from './bridge.js';
 import { sample } from './sample.js';
 import { codeLanguages, codeColorDefaults, codeColorLabels, codePalette, formatCodeBlockAsCollapsible, formatCodeBlockAsBlockquote, trimCodeHighlightCache } from './code-highlighting.js';
@@ -98,6 +98,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.50', '表格紧凑工具条、更多二级面板、粘性避障与最近动作', '2026-12-11'],
   ['0.11.49', '高亮缓存治理、结构域查找替换、章节专注锁定与导出预检', '2026-12-10'],
   ['0.11.48', '块级增量重映射、脚注顺序重排、复制章节与图片HTML', '2026-12-10'],
   ['0.11.47', '代码块装饰缓存、表格列自动编号、待办复制与标题编辑', '2026-12-10'],
@@ -548,51 +549,75 @@ document.querySelector('#app').innerHTML = `
       ${button('align-right', '当前列右对齐', 'table-align-right', 'data-table-align="right" aria-pressed="false"')}
       <button type="button" class="table-tool-pill" data-action="table-sort-asc" title="按当前列升序排列（更新 Markdown）" aria-label="按当前列升序排列">升序↑</button>
       <button type="button" class="table-tool-pill" data-action="table-sort-desc" title="按当前列降序排列（更新 Markdown）" aria-label="按当前列降序排列">降序↓</button>
-      <button type="button" class="table-tool-pill" data-action="table-view-sort" title="只读视图排序（不改动 Markdown 源码，循环切换：升序 / 降序 / 原序）" aria-label="视图排序" aria-pressed="false">视图⇅</button>
-      <button type="button" class="table-tool-pill" data-action="table-highlight-duplicates" title="标记当前列重复值单元格（只读视图标记，不改动 Markdown 源码）" aria-label="标记当前列重复值" aria-pressed="false">查重</button>
-      <button type="button" class="table-tool-pill" data-action="table-dedup-column" title="按当前列去重并仅保留首次出现的唯一行（自动跳过空白键并移除多余空行，Ctrl+Z 可撤销）" aria-label="按当前列去重">去重</button>
-      <button type="button" class="table-tool-pill" data-action="table-number-column" title="为当前列数据行一键生成连续序号 1, 2, 3…（按住 Shift 点击生成补零序号 01, 02…，Ctrl+Z 可撤销）" aria-label="当前列自动编号">编号</button>
-      <button type="button" class="table-tool-pill" data-action="table-fill-blanks" title="一键为空白单元格填入占位符 —（支持局部选区或整表，Ctrl+Z 可撤销）" aria-label="填充空白单元格">补空位</button>
-      <button type="button" class="table-tool-pill" data-action="table-format-numbers" title="将当前列数值统一格式化为千分位（自动跳过年份与编号，Ctrl+Z 可撤销）" aria-label="当前列千分位格式化">千分位</button>
-      <button type="button" class="table-tool-pill" data-action="table-code-column" title="为当前列数据单元格批量添加/移除行内代码反引号（自动跳过空白与占位符，Ctrl+Z 可撤销）" aria-label="当前列批量代码标记">代码列</button>
-      <button type="button" class="table-tool-pill" data-action="table-affix-column" title="为当前列数据单元格批量添加或剥离前后缀（如 ￥ / $ / % / ms，Ctrl+Z 可撤销）" aria-label="当前列批量前后缀" aria-expanded="false">前后缀</button>
-      <button type="button" class="table-tool-pill" data-action="table-case-column" title="循环转换当前列文本大小写与去多余空格（大写 → 小写 → 首字母大写，Ctrl+Z 可撤销）" aria-label="当前列大小写转换">大小写</button>
-      <button type="button" class="table-tool-pill" data-action="table-trim-column" title="清理当前列数据单元格首尾空白与连续空格（Ctrl+Z 可撤销）" aria-label="当前列清理空白">去空</button>
-      <button type="button" class="table-tool-pill" data-action="table-swap-header" title="互换表头与首行数据（保留列对齐方式，Ctrl+Z 可撤销）" aria-label="首行与表头互换">首行↔表头</button>
-      <button type="button" class="table-tool-pill" data-action="table-transpose" title="一键转置整张表格行列（R×C ↔ C×R，保留单元格内行内格式，Ctrl+Z 可撤销）" aria-label="行列转置">转置</button>
-      <button type="button" class="table-tool-pill" data-action="table-unify-align" title="将全表所有列统一设为当前列的对齐方式（Ctrl+Z 可撤销）" aria-label="统一全表列对齐">统一对齐</button>
-      <button type="button" class="table-tool-pill" data-action="table-freeze-col" title="横向滚动时冻结首列" aria-label="冻结首列" aria-pressed="false">冻结首列</button>
       <button type="button" class="table-tool-pill" data-action="table-reset-colwidth" title="恢复自动列宽（也可双击列边线重置）" aria-label="重置列宽" hidden>重置列宽</button>
     </div>
     <span class="tool-separator"></span>
-    <div class="table-tools-group" role="group" aria-label="插入行列">
-      <button type="button" class="table-tool-pill" data-action="row-move-up" title="当前行上移 (Alt+↑)" aria-label="当前行上移">↑移</button>
-      <button type="button" class="table-tool-pill" data-action="row-move-down" title="当前行下移 (Alt+↓)" aria-label="当前行下移">↓移</button>
-      <button type="button" class="table-tool-pill" data-action="column-move-left" title="当前列左移 (Alt+Shift+←)" aria-label="当前列左移">←移</button>
-      <button type="button" class="table-tool-pill" data-action="column-move-right" title="当前列右移 (Alt+Shift+→)" aria-label="当前列右移">→移</button>
+    <div class="table-tools-group" role="group" aria-label="插入与删除行列">
       <button type="button" class="table-tool-pill" data-action="row-add-before" title="上方插入行" aria-label="上方插入行">↑+行</button>
       <button type="button" class="table-tool-pill" data-action="row-add" title="下方插入行" aria-label="下方插入行">↓+行</button>
-      <button type="button" class="table-tool-pill" data-action="table-duplicate-row" title="克隆当前行到下方 (Alt+Shift+↓)" aria-label="克隆当前行">复行</button>
       <button type="button" class="table-tool-pill" data-action="column-add-before" title="左侧插入列" aria-label="左侧插入列">←+列</button>
       <button type="button" class="table-tool-pill" data-action="column-add" title="右侧插入列" aria-label="右侧插入列">→+列</button>
-    </div>
-    <span class="tool-separator"></span>
-    <div class="table-tools-group" role="group" aria-label="复制表格">
-      <button type="button" class="table-tool-pill" data-action="table-copy-row" title="复制当前行内容为 TSV（支持多行选区）" aria-label="复制当前行">拷行</button>
-      <button type="button" class="table-tool-pill" data-action="table-copy-column" title="复制当前列内容（多列选区时复制为 TSV）" aria-label="复制当前列">拷列</button>
-      <button type="button" class="table-tool-pill" data-action="table-copy-tsv" title="复制为 TSV（可直接粘贴到 Excel / 飞书表格）" aria-label="复制表格为 TSV">${icon('copy')}<span>TSV</span></button>
-      <button type="button" class="table-tool-pill" data-action="table-copy-csv" title="复制为标准 CSV" aria-label="复制表格为 CSV">CSV</button>
-      <button type="button" class="table-tool-pill" data-action="table-copy-md" title="复制整张表格为 Markdown" aria-label="复制表格为 Markdown">MD</button>
-      <button type="button" id="table-col-stats" class="table-col-stats" data-action="table-copy-stats" title="点击复制统计摘要" aria-label="数值统计摘要（点击复制）" hidden></button>
-    </div>
-    <span class="tool-separator"></span>
-    <div class="table-tools-group" role="group" aria-label="删除行列与表格">
-      <button type="button" class="table-tool-pill" data-action="table-clear-row" title="清空当前行数据（保留行列结构，支持多行选区，Ctrl+Z 可撤销）" aria-label="清空当前行数据">清行</button>
-      <button type="button" class="table-tool-pill" data-action="table-clear-column" title="清空当前列数据（保留表头与列对齐，Ctrl+Z 可撤销）" aria-label="清空当前列数据">清列</button>
-      <button type="button" class="table-tool-pill" data-action="table-compact-empty-rows" title="一键移除表内所有空白数据行（保留表头，Ctrl+Z 可撤销）" aria-label="移除表内空行">去空行</button>
       <button type="button" class="table-tool-pill danger" data-action="row-delete" title="删除当前行" aria-label="删除当前行">-行</button>
       <button type="button" class="table-tool-pill danger" data-action="column-delete" title="删除当前列" aria-label="删除当前列">-列</button>
+    </div>
+    <span class="tool-separator"></span>
+    <div class="table-tools-group" role="group" aria-label="复制与更多维护">
+      <button type="button" class="table-tool-pill" data-action="table-copy-tsv" title="复制为 TSV（可直接粘贴到 Excel / 飞书表格）" aria-label="复制表格为 TSV">${icon('copy')}<span>TSV</span></button>
+      <button type="button" id="table-col-stats" class="table-col-stats" data-action="table-copy-stats" title="点击复制统计摘要" aria-label="数值统计摘要（点击复制）" hidden></button>
+      <button type="button" class="table-tool-pill table-more-trigger" id="table-more-trigger" data-action="table-more-toggle" title="展开更多表格维护工具（移动、查重、去重、格式化、转置、导出与清理）" aria-label="更多表格工具" aria-haspopup="menu" aria-expanded="false"><span>更多</span>${icon('chevron-down')}</button>
       ${button('trash-2', '删除整张表格', 'table-delete', 'class="icon-button danger-icon"')}
+    </div>
+    <div class="table-more-menu" id="table-more-menu" role="menu" aria-label="更多表格维护工具">
+      <div class="table-more-section table-more-recent-section" id="table-more-recent-section" hidden>
+        <span class="table-more-section-label">最近使用</span>
+        <div class="table-more-section-items" id="table-more-recent-items"></div>
+      </div>
+      <div class="table-more-section">
+        <span class="table-more-section-label">行列移动与克隆</span>
+        <div class="table-more-section-items">
+          <button type="button" class="table-tool-pill" data-action="row-move-up" title="当前行上移 (Alt+↑)" aria-label="当前行上移">↑移</button>
+          <button type="button" class="table-tool-pill" data-action="row-move-down" title="当前行下移 (Alt+↓)" aria-label="当前行下移">↓移</button>
+          <button type="button" class="table-tool-pill" data-action="column-move-left" title="当前列左移 (Alt+Shift+←)" aria-label="当前列左移">←移</button>
+          <button type="button" class="table-tool-pill" data-action="column-move-right" title="当前列右移 (Alt+Shift+→)" aria-label="当前列右移">→移</button>
+          <button type="button" class="table-tool-pill" data-action="table-duplicate-row" title="克隆当前行到下方 (Alt+Shift+↓)" aria-label="克隆当前行">复行</button>
+        </div>
+      </div>
+      <div class="table-more-section">
+        <span class="table-more-section-label">视图与结构变换</span>
+        <div class="table-more-section-items">
+          <button type="button" class="table-tool-pill" data-action="table-view-sort" title="只读视图排序（不改动 Markdown 源码，循环切换：升序 / 降序 / 原序）" aria-label="视图排序" aria-pressed="false">视图⇅</button>
+          <button type="button" class="table-tool-pill" data-action="table-freeze-col" title="横向滚动时冻结首列" aria-label="冻结首列" aria-pressed="false">冻结首列</button>
+          <button type="button" class="table-tool-pill" data-action="table-swap-header" title="互换表头与首行数据（保留列对齐方式，Ctrl+Z 可撤销）" aria-label="首行与表头互换">首行↔表头</button>
+          <button type="button" class="table-tool-pill" data-action="table-transpose" title="一键转置整张表格行列（R×C ↔ C×R，保留单元格内行内格式，Ctrl+Z 可撤销）" aria-label="行列转置">转置</button>
+          <button type="button" class="table-tool-pill" data-action="table-unify-align" title="将全表所有列统一设为当前列的对齐方式（Ctrl+Z 可撤销）" aria-label="统一全表列对齐">统一对齐</button>
+        </div>
+      </div>
+      <div class="table-more-section">
+        <span class="table-more-section-label">列数据清洗与格式化</span>
+        <div class="table-more-section-items">
+          <button type="button" class="table-tool-pill" data-action="table-highlight-duplicates" title="标记当前列重复值单元格（只读视图标记，不改动 Markdown 源码）" aria-label="标记当前列重复值" aria-pressed="false">查重</button>
+          <button type="button" class="table-tool-pill" data-action="table-dedup-column" title="按当前列去重并仅保留首次出现的唯一行（自动跳过空白键并移除多余空行，Ctrl+Z 可撤销）" aria-label="按当前列去重">去重</button>
+          <button type="button" class="table-tool-pill" data-action="table-number-column" title="为当前列数据行一键生成连续序号 1, 2, 3…（按住 Shift 点击生成补零序号 01, 02…，Ctrl+Z 可撤销）" aria-label="当前列自动编号">编号</button>
+          <button type="button" class="table-tool-pill" data-action="table-fill-blanks" title="一键为空白单元格填入占位符 —（支持局部选区或整表，Ctrl+Z 可撤销）" aria-label="填充空白单元格">补空位</button>
+          <button type="button" class="table-tool-pill" data-action="table-format-numbers" title="将当前列数值统一格式化为千分位（自动跳过年份与编号，Ctrl+Z 可撤销）" aria-label="当前列千分位格式化">千分位</button>
+          <button type="button" class="table-tool-pill" data-action="table-code-column" title="为当前列数据单元格批量添加/移除行内代码反引号（自动跳过空白与占位符，Ctrl+Z 可撤销）" aria-label="当前列批量代码标记">代码列</button>
+          <button type="button" class="table-tool-pill" data-action="table-affix-column" title="为当前列数据单元格批量添加或剥离前后缀（如 ￥ / $ / % / ms，Ctrl+Z 可撤销）" aria-label="当前列批量前后缀" aria-expanded="false">前后缀</button>
+          <button type="button" class="table-tool-pill" data-action="table-case-column" title="循环转换当前列文本大小写与去多余空格（大写 → 小写 → 首字母大写，Ctrl+Z 可撤销）" aria-label="当前列大小写转换">大小写</button>
+          <button type="button" class="table-tool-pill" data-action="table-trim-column" title="清理当前列数据单元格首尾空白与连续空格（Ctrl+Z 可撤销）" aria-label="当前列清理空白">去空</button>
+        </div>
+      </div>
+      <div class="table-more-section">
+        <span class="table-more-section-label">复制与批量清理</span>
+        <div class="table-more-section-items">
+          <button type="button" class="table-tool-pill" data-action="table-copy-row" title="复制当前行内容为 TSV（支持多行选区）" aria-label="复制当前行">拷行</button>
+          <button type="button" class="table-tool-pill" data-action="table-copy-column" title="复制当前列内容（多列选区时复制为 TSV）" aria-label="复制当前列">拷列</button>
+          <button type="button" class="table-tool-pill" data-action="table-copy-csv" title="复制为标准 CSV" aria-label="复制表格为 CSV">CSV</button>
+          <button type="button" class="table-tool-pill" data-action="table-copy-md" title="复制整张表格为 Markdown" aria-label="复制表格为 Markdown">MD</button>
+          <button type="button" class="table-tool-pill" data-action="table-clear-row" title="清空当前行数据（保留行列结构，支持多行选区，Ctrl+Z 可撤销）" aria-label="清空当前行数据">清行</button>
+          <button type="button" class="table-tool-pill" data-action="table-clear-column" title="清空当前列数据（保留表头与列对齐，Ctrl+Z 可撤销）" aria-label="清空当前列数据">清列</button>
+          <button type="button" class="table-tool-pill" data-action="table-compact-empty-rows" title="一键移除表内所有空白数据行（保留表头，Ctrl+Z 可撤销）" aria-label="移除表内空行">去空行</button>
+        </div>
+      </div>
     </div>
     <form class="table-affix-editor" id="table-affix-editor" hidden>
       <div class="table-affix-presets" role="group" aria-label="快捷前后缀">
@@ -2162,11 +2187,69 @@ function promptDeleteFolderEntry(targetInfo) {
 
 // --- P1-2: Floating #table-tools Positioning & TSV/CSV Copy ---
 let pinnedTableContext = null;
+const TABLE_RECENT_ACTIONS_KEY = 'inklet.tableRecentSecondaryActions.v1';
+let recentTableSecondaryActions = (() => {
+  try {
+    const raw = localStorage.getItem(TABLE_RECENT_ACTIONS_KEY);
+    return updateRecentTableSecondaryActions(raw ? JSON.parse(raw) : [], '', 3);
+  } catch {
+    return [];
+  }
+})();
+function renderRecentTableSecondaryActions() {
+  const section = find('#table-more-recent-section');
+  const container = find('#table-more-recent-items');
+  if (!section || !container) return;
+  const items = recentTableSecondaryActions
+    .map(key => TABLE_SECONDARY_ACTION_CATALOG[key])
+    .filter(Boolean);
+  if (!items.length) {
+    section.hidden = true;
+    container.innerHTML = '';
+    return;
+  }
+  section.hidden = false;
+  container.innerHTML = items.map(meta => (
+    `<button type="button" class="table-tool-pill table-recent-pill" data-table-recent-action="${meta.action}" data-table-recent="true" title="${meta.title}" aria-label="最近使用：${meta.label}">${meta.label}</button>`
+  )).join('');
+}
+function recordRecentTableSecondaryAction(actionName) {
+  if (!actionName || !Object.prototype.hasOwnProperty.call(TABLE_SECONDARY_ACTION_CATALOG, actionName)) return;
+  recentTableSecondaryActions = updateRecentTableSecondaryActions(recentTableSecondaryActions, actionName, 3);
+  try {
+    localStorage.setItem(TABLE_RECENT_ACTIONS_KEY, JSON.stringify(recentTableSecondaryActions));
+  } catch {}
+  renderRecentTableSecondaryActions();
+}
+function clearAllTableStickyClearance(exceptWrap = null) {
+  for (const wrap of document.querySelectorAll('#rich-editor .inklet-table[data-sticky-clearance]')) {
+    if (wrap !== exceptWrap) {
+      delete wrap.dataset.stickyClearance;
+    }
+  }
+}
+function setTableMoreMenuOpen(open) {
+  const bar = find('#table-tools');
+  const menu = find('#table-more-menu');
+  const trigger = find('#table-more-trigger');
+  const isOpen = Boolean(open);
+  if (isOpen) renderRecentTableSecondaryActions();
+  if (bar) {
+    if (isOpen) bar.dataset.moreOpen = 'true';
+    else delete bar.dataset.moreOpen;
+  }
+  if (menu) menu.classList.toggle('open', isOpen);
+  if (trigger) {
+    trigger.classList.toggle('active', isOpen);
+    trigger.setAttribute('aria-expanded', String(isOpen));
+  }
+}
 function setTableAffixEditorOpen(open, focusInput = false) {
   const editor = find('#table-affix-editor');
   const trigger = find('[data-action="table-affix-column"]');
   if (!editor) return;
   editor.hidden = !open;
+  if (open) setTableMoreMenuOpen(false);
   if (trigger) {
     trigger.classList.toggle('active', Boolean(open));
     trigger.setAttribute('aria-expanded', String(Boolean(open)));
@@ -2215,11 +2298,17 @@ function syncTableToolsState() {
   if (!bar) return;
   if (activePane !== 'rich' || !settings.rich || find('dialog[open]:not(#command-palette-dialog)')) {
     pinnedTableContext = null;
+    clearAllTableStickyClearance(null);
+    richEditor.tables?.syncStickyHeaders?.();
     setTableAffixEditorOpen(false);
+    setTableMoreMenuOpen(false);
     bar.hidden = true;
     return;
   }
   if (find('#command-palette-dialog[open]')) {
+    clearAllTableStickyClearance(null);
+    richEditor.tables?.syncStickyHeaders?.();
+    setTableMoreMenuOpen(false);
     bar.hidden = true;
     return;
   }
@@ -2232,7 +2321,10 @@ function syncTableToolsState() {
     pinnedTableContext = null;
   }
   if (!ctx) {
+    clearAllTableStickyClearance(null);
+    richEditor.tables?.syncStickyHeaders?.();
     setTableAffixEditorOpen(false);
+    setTableMoreMenuOpen(false);
     bar.hidden = true;
     return;
   }
@@ -2240,13 +2332,17 @@ function syncTableToolsState() {
   if (!tableDom) {
     try {
       const domAt = richEditor.view.domAtPos(ctx.tableStart);
-      tableDom = (domAt.node.nodeType === 1 ? domAt.node : domAt.node.parentElement)?.closest('table');
+      const baseEl = domAt.node.nodeType === 1 ? domAt.node : domAt.node.parentElement;
+      tableDom = baseEl?.closest?.('table') || baseEl?.querySelector?.('table') || null;
     } catch {}
   }
   if (!tableDom) {
     tableDom = document.getSelection()?.anchorNode?.parentElement?.closest('#rich-editor table');
   }
   if (!tableDom) {
+    clearAllTableStickyClearance(null);
+    richEditor.tables?.syncStickyHeaders?.();
+    setTableMoreMenuOpen(false);
     bar.hidden = true;
     return;
   }
@@ -2256,19 +2352,19 @@ function syncTableToolsState() {
     btn.classList.toggle('active', isPressed);
     btn.setAttribute('aria-pressed', String(isPressed));
   }
+  const isFrozen = richEditor.isActiveTableFirstColFrozen(ctx);
   const freezeBtn = bar.querySelector('[data-action="table-freeze-col"]');
   if (freezeBtn) {
-    const isFrozen = richEditor.isActiveTableFirstColFrozen(ctx);
     freezeBtn.classList.toggle('active', isFrozen);
     freezeBtn.setAttribute('aria-pressed', String(isFrozen));
     freezeBtn.textContent = isFrozen ? '已冻首列' : '冻结首列';
   }
+  const vs = richEditor.activeTableViewSortState(ctx);
+  const activeCol = ctx.columns?.[0] ?? 0;
+  const isSortedOnCol = Boolean(vs && vs.col === activeCol);
+  const hasAnyViewSort = Boolean(vs);
   const viewSortBtn = bar.querySelector('[data-action="table-view-sort"]');
   if (viewSortBtn) {
-    const vs = richEditor.activeTableViewSortState(ctx);
-    const activeCol = ctx.columns?.[0] ?? 0;
-    const isSortedOnCol = Boolean(vs && vs.col === activeCol);
-    const hasAnyViewSort = Boolean(vs);
     viewSortBtn.classList.toggle('active', hasAnyViewSort);
     viewSortBtn.setAttribute('aria-pressed', String(hasAnyViewSort));
     viewSortBtn.textContent = isSortedOnCol
@@ -2279,14 +2375,19 @@ function syncTableToolsState() {
   if (resetWidthBtn) {
     resetWidthBtn.hidden = !richEditor.hasActiveTableCustomWidths(ctx);
   }
+  const dupState = richEditor.activeTableDuplicateCheckState(ctx);
+  const isCheckedOnCol = Boolean(dupState && dupState.col === activeCol);
   const dupBtn = bar.querySelector('[data-action="table-highlight-duplicates"]');
   if (dupBtn) {
-    const dupState = richEditor.activeTableDuplicateCheckState(ctx);
-    const activeCol = ctx.columns?.[0] ?? 0;
-    const isCheckedOnCol = Boolean(dupState && dupState.col === activeCol);
     dupBtn.classList.toggle('active', Boolean(dupState));
     dupBtn.setAttribute('aria-pressed', String(Boolean(dupState)));
     dupBtn.textContent = isCheckedOnCol && dupState.dupCount > 0 ? `查重(${dupState.dupCount})` : '查重';
+  }
+  const moreTrigger = find('#table-more-trigger');
+  if (moreTrigger) {
+    const hasSecondaryState = Boolean(isFrozen || hasAnyViewSort || dupState || !find('#table-affix-editor')?.hidden);
+    if (hasSecondaryState) moreTrigger.dataset.hasState = 'true';
+    else delete moreTrigger.dataset.hasState;
   }
   const colStatsEl = find('#table-col-stats');
   if (colStatsEl) {
@@ -2306,19 +2407,49 @@ function syncTableToolsState() {
   const paneRect = find('#rich-editor').getBoundingClientRect();
   const tableRect = tableDom.getBoundingClientRect();
   if (tableRect.bottom < paneRect.top + 24 || tableRect.top > paneRect.bottom - 24) {
+    clearAllTableStickyClearance(null);
+    richEditor.tables?.syncStickyHeaders?.();
+    setTableMoreMenuOpen(false);
     bar.hidden = true;
     return;
   }
-  const barWidth = bar.offsetWidth || 380;
-  const barHeight = bar.offsetHeight || 38;
-  const preferredTop = tableRect.top - barHeight - 8;
-  const top = preferredTop >= Math.max(64, paneRect.top + 6)
-    ? preferredTop
-    : Math.min(window.innerHeight - barHeight - 44, Math.max(paneRect.top + 8, tableRect.top + 6));
-  const centerLeft = tableRect.left + (tableRect.width - barWidth) / 2;
-  const left = Math.max(12, Math.min(window.innerWidth - barWidth - 12, centerLeft));
-  bar.style.left = `${Math.round(left)}px`;
-  bar.style.top = `${Math.round(top)}px`;
+  const isCompact = paneRect.width > 0 && paneRect.width < 620;
+  if (isCompact) bar.dataset.compact = 'true';
+  else delete bar.dataset.compact;
+
+  const searchPanelEl = find('#search-panel');
+  const searchRect = (searchPanelEl && !searchPanelEl.hidden) ? searchPanelEl.getBoundingClientRect() : null;
+  const placement = computeTableToolbarPlacement({
+    paneRect,
+    tableRect,
+    searchRect,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    barWidth: bar.offsetWidth || 380,
+    barHeight: bar.offsetHeight || 36,
+    compactThreshold: 620,
+  });
+  bar.dataset.dock = placement.dockMode;
+  bar.style.left = `${placement.left}px`;
+  bar.style.top = `${placement.top}px`;
+
+  const tableWrap = tableDom.closest('.inklet-table');
+  clearAllTableStickyClearance(tableWrap);
+  if (tableWrap) {
+    if (placement.stickyClearancePx > 0) {
+      tableWrap.dataset.stickyClearance = String(placement.stickyClearancePx);
+      tableWrap.style.setProperty('--table-sticky-clearance', `${placement.stickyClearancePx}px`);
+    } else {
+      delete tableWrap.dataset.stickyClearance;
+      tableWrap.style.removeProperty('--table-sticky-clearance');
+    }
+    richEditor.tables?.syncStickyHeaders?.();
+  }
+
+  const menu = find('#table-more-menu');
+  if (menu) {
+    menu.classList.toggle('flip-up', placement.flipUp);
+  }
 }
 
 async function copyActiveTable(kind = 'tsv') {
@@ -4280,6 +4411,7 @@ sidebarHandle.addEventListener('keydown', event => {
 window.addEventListener('resize', () => {
   applySidebarWidth(sidebarDrag ? sidebarDrag.next ?? sidebarDrag.width : settings.sidebarWidth);
   scheduleReadingProgressUpdate();
+  if (!find('#table-tools').hidden) requestAnimationFrame(syncTableToolsState);
 });
 function applySettings(persist = true) {
   if (!interfaceThemes[settings.interfaceTheme]) settings.interfaceTheme = 'jade';
@@ -4352,6 +4484,9 @@ function applySettings(persist = true) {
   find('#splitter').hidden = !(settings.source && settings.rich);
   find('#workspace').classList.toggle('one-pane', !(settings.source && settings.rich));
   find('#empty-workspace').hidden = settings.source || settings.rich;
+  if (!find('#table-tools')?.hidden) {
+    requestAnimationFrame(syncTableToolsState);
+  }
   const viewMode = settings.source && settings.rich ? 'split' : settings.source ? 'source' : settings.rich ? 'rich' : 'empty';
   for (const action of ['focus', 'typewriter']) {
     const target = find('.view-tools [data-action="' + action + '"]');
@@ -4475,6 +4610,7 @@ function applySettings(persist = true) {
     if (item.active && item.tableView && item.dom.isConnected) richEditor.tables.fitColumns(item);
   }
   renderSearchResults();
+  if (!find('#table-tools').hidden) requestAnimationFrame(syncTableToolsState);
   scrollSync?.refresh();
   scheduleOutlineFollow();
   scheduleReadingProgressUpdate();
@@ -5692,6 +5828,10 @@ function toggleSearch(show = find('#search-panel').hidden) {
     richEditor.refreshSearch();
     reportSearchState();
   }
+  if (!find('#table-tools').hidden) {
+    syncTableToolsState();
+    requestAnimationFrame(syncTableToolsState);
+  }
 }
 
 function renderSearchResults() {
@@ -6165,6 +6305,14 @@ async function action(name, payload = {}) {
   if (workspaceBusy || closingWorkspace) return;
   if (name === 'heading-menu-toggle') { toggleToolbarMenu('#heading-menu', '[data-action="heading-menu-toggle"]'); return; }
   if (name === 'insert-menu-toggle') { toggleToolbarMenu('#insert-menu', '[data-action="insert-menu-toggle"]'); return; }
+  if (name === 'table-more-toggle') {
+    const isOpen = find('#table-tools')?.dataset.moreOpen === 'true';
+    setTableMoreMenuOpen(!isOpen);
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(TABLE_SECONDARY_ACTION_CATALOG, name)) {
+    recordRecentTableSecondaryAction(name);
+  }
   closeToolbarMenus();
   if (name === 'toggle-bookmark') { toggleBookmarkAtSelection(); return; }
   if (name === 'row-move-up' || name === 'row-move-down') {
@@ -7070,6 +7218,7 @@ async function action(name, payload = {}) {
       replaceLine.hidden = nextHidden;
       toggleBtn.setAttribute('aria-expanded', String(!nextHidden));
       toggleBtn.classList.toggle('collapsed', nextHidden);
+      if (!find('#table-tools').hidden) requestAnimationFrame(syncTableToolsState);
     }
     return;
   }
@@ -7258,6 +7407,9 @@ for (const dialogElement of document.querySelectorAll('dialog')) {
 }
 find('#rich-editor')?.addEventListener('pointerdown', event => {
   activePane = 'rich';
+  if (find('#table-tools')?.dataset.moreOpen === 'true') {
+    setTableMoreMenuOpen(false);
+  }
   if (!event.target?.closest?.('.inklet-table')) {
     pinnedTableContext = null;
     requestAnimationFrame(syncTableToolsState);
@@ -7578,6 +7730,7 @@ document.addEventListener('click', event => {
   if (!event.target.closest('#folder-context-menu, [data-folder-tree-menu]')) closeFolderContextMenu();
   if (!event.target.closest('#word-stats-popover, #word-count')) closeWordStatsPopover();
   if (!event.target.closest('#highlight-index-popover, #highlight-index-trigger')) closeHighlightIndexPopover();
+  if (!event.target.closest('#table-more-menu, #table-more-trigger')) setTableMoreMenuOpen(false);
 
   const paletteItemBtn = event.target.closest('[data-palette-index]');
   if (paletteItemBtn) {
@@ -7900,6 +8053,11 @@ document.addEventListener('click', event => {
   }
   const interfaceTheme = event.target.closest('button[data-interface-theme]');
   if (interfaceTheme) { settings.interfaceTheme = interfaceTheme.dataset.interfaceTheme; applySettings(); }
+  const recentTableBtn = event.target.closest('[data-table-recent-action]');
+  if (recentTableBtn) {
+    action(recentTableBtn.dataset.tableRecentAction, { shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey) }).catch(showError);
+    return;
+  }
   const actionButton = event.target.closest('[data-action]');
   if (actionButton) action(actionButton.dataset.action, { shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey) }).catch(showError);
   const color = event.target.closest('[data-color]');
@@ -8335,6 +8493,7 @@ document.addEventListener('keydown', event => {
     if (!find('#folder-context-menu').hidden) { closeFolderContextMenu(); return; }
     if (!find('#word-stats-popover').hidden) { closeWordStatsPopover(); return; }
     if (!find('#highlight-index-popover').hidden) { closeHighlightIndexPopover(); return; }
+    if (find('#table-tools')?.dataset.moreOpen === 'true') { setTableMoreMenuOpen(false); return; }
     if (!find('#selection-tools').hidden) find('#selection-tools').hidden = true;
     if (!find('#image-tools').hidden) hideImageTools(true);
   }

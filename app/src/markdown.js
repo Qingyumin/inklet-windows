@@ -3568,3 +3568,118 @@ export function inspectDocumentExportPreflight(source, parsed = null) {
     summary: summaryText,
   };
 }
+
+// --- v0.11.50: Table Floating Toolbar Layout, Recent Secondary Actions & Sticky Header Coordination ---
+export const TABLE_SECONDARY_ACTION_CATALOG = Object.freeze({
+  'row-move-up': { action: 'row-move-up', label: '↑移', title: '当前行上移 (Alt+↑)' },
+  'row-move-down': { action: 'row-move-down', label: '↓移', title: '当前行下移 (Alt+↓)' },
+  'column-move-left': { action: 'column-move-left', label: '←移', title: '当前列左移 (Alt+Shift+←)' },
+  'column-move-right': { action: 'column-move-right', label: '→移', title: '当前列右移 (Alt+Shift+→)' },
+  'table-duplicate-row': { action: 'table-duplicate-row', label: '复行', title: '在下方克隆复制当前行 (Alt+Shift+D)' },
+  'table-view-sort': { action: 'table-view-sort', label: '视图⇅', title: '只读视图排序（升序 / 降序 / 原序，不修改 Markdown 原文）' },
+  'table-freeze-col': { action: 'table-freeze-col', label: '冻结首列', title: '横向滚动宽表时固定首列（只读视图，不修改 Markdown）' },
+  'table-swap-header': { action: 'table-swap-header', label: '首行⇄表头', title: '将表头与第一行数据互换' },
+  'table-transpose': { action: 'table-transpose', label: '转置', title: '将整张表格行列转置（行变列、列变行）' },
+  'table-unify-align': { action: 'table-unify-align', label: '统一对齐', title: '将整张表格所有列统一设置为当前列的对齐方式' },
+  'table-highlight-duplicates': { action: 'table-highlight-duplicates', label: '查重', title: '只读高亮标记当前列中的重复单元格值' },
+  'table-dedup-column': { action: 'table-dedup-column', label: '去重', title: '按当前列删除重复数据行（保留首次出现行）' },
+  'table-number-column': { action: 'table-number-column', label: '编号', title: '当前列一键填充连续递增序号（1, 2, 3…）' },
+  'table-fill-blanks': { action: 'table-fill-blanks', label: '补空位', title: '将空白单元格一键填充为占位符「—」' },
+  'table-format-numbers': { action: 'table-format-numbers', label: '千分位', title: '将当前列纯数字切换千分位分隔符格式' },
+  'table-code-column': { action: 'table-code-column', label: '代码列', title: '将当前列单元格批量包裹或解包行内代码 `code`' },
+  'table-affix-column': { action: 'table-affix-column', label: '前后缀', title: '当前列批量添加或剥离前后缀（￥ / $ / % / 单位）' },
+  'table-case-column': { action: 'table-case-column', label: '大小写', title: '当前列英文大小写循环转换（UPPER → lower → Title）' },
+  'table-trim-column': { action: 'table-trim-column', label: '去空', title: '清理当前列首尾多余空白并折叠内部连续空格' },
+  'table-copy-row': { action: 'table-copy-row', label: '拷行', title: '复制当前行数据（Tab 分隔 TSV）' },
+  'table-copy-column': { action: 'table-copy-column', label: '拷列', title: '复制当前列数据（含表头，换行分隔）' },
+  'table-copy-csv': { action: 'table-copy-csv', label: 'CSV', title: '复制整张表格为 CSV' },
+  'table-copy-md': { action: 'table-copy-md', label: 'MD', title: '复制整张表格为对齐 GFM Markdown 源码' },
+  'table-clear-row': { action: 'table-clear-row', label: '清行', title: '清空当前行文字内容但保留行结构' },
+  'table-clear-column': { action: 'table-clear-column', label: '清列', title: '清空当前列数据单元格但保留表头与列结构' },
+  'table-compact-empty-rows': { action: 'table-compact-empty-rows', label: '去空行', title: '一键移除表内所有空白数据行（保留表头）' },
+});
+
+export function updateRecentTableSecondaryActions(recentList = [], actionName = '', maxCount = 3) {
+  const cap = Math.max(1, Math.min(6, Number(maxCount) || 3));
+  const normalized = Array.isArray(recentList)
+    ? recentList.filter(item => typeof item === 'string' && Object.prototype.hasOwnProperty.call(TABLE_SECONDARY_ACTION_CATALOG, item))
+    : [];
+  const deduped = [];
+  for (const item of normalized) {
+    if (!deduped.includes(item)) deduped.push(item);
+  }
+  const cleanAction = String(actionName || '').trim();
+  if (!cleanAction || !Object.prototype.hasOwnProperty.call(TABLE_SECONDARY_ACTION_CATALOG, cleanAction)) {
+    return deduped.slice(0, cap);
+  }
+  const next = [cleanAction, ...deduped.filter(item => item !== cleanAction)];
+  return next.slice(0, cap);
+}
+
+export function computeTableToolbarPlacement({
+  paneRect,
+  tableRect,
+  searchRect = null,
+  viewportWidth = 1440,
+  viewportHeight = 900,
+  barWidth = 380,
+  barHeight = 36,
+  compactThreshold = 620,
+} = {}) {
+  const pLeft = Number.isFinite(Number(paneRect?.left)) ? Number(paneRect.left) : 0;
+  const pTop = Number.isFinite(Number(paneRect?.top)) ? Number(paneRect.top) : 0;
+  const pRight = Number.isFinite(Number(paneRect?.right)) ? Number(paneRect.right) : viewportWidth;
+  const pBottom = Number.isFinite(Number(paneRect?.bottom)) ? Number(paneRect.bottom) : viewportHeight;
+  const pWidth = Math.max(0, Number.isFinite(Number(paneRect?.width)) ? Number(paneRect.width) : (pRight - pLeft));
+  const tLeft = Number.isFinite(Number(tableRect?.left)) ? Number(tableRect.left) : pLeft;
+  const tTop = Number.isFinite(Number(tableRect?.top)) ? Number(tableRect.top) : pTop;
+  const tRight = Number.isFinite(Number(tableRect?.right)) ? Number(tableRect.right) : pRight;
+  const tBottom = Number.isFinite(Number(tableRect?.bottom)) ? Number(tableRect.bottom) : pBottom;
+  const tWidth = Math.max(0, Number.isFinite(Number(tableRect?.width)) ? Number(tableRect.width) : (tRight - tLeft));
+
+  const compact = pWidth > 0 && pWidth < compactThreshold;
+  const searchBottom = (searchRect && Number(searchRect.height) > 0) ? (Number(searchRect.bottom) || 0) + 6 : 0;
+  const safeTopBound = Math.max(60, pTop + 6, searchBottom);
+  const safeBottomBound = Math.min(viewportHeight - 38, pBottom - 6);
+  const clampedBarWidth = Math.min(Math.max(120, Number(barWidth) || 380), Math.max(120, viewportWidth - 24));
+  const clampedBarHeight = Math.max(24, Number(barHeight) || 36);
+
+  const aboveTop = tTop - clampedBarHeight - 8;
+  const belowTop = tBottom + 8;
+  let top;
+  let dockMode = 'above';
+  if (aboveTop >= safeTopBound && aboveTop + clampedBarHeight <= safeBottomBound) {
+    top = aboveTop;
+    dockMode = 'above';
+  } else if (belowTop >= safeTopBound && belowTop + clampedBarHeight <= safeBottomBound) {
+    top = belowTop;
+    dockMode = 'below';
+  } else {
+    top = safeTopBound;
+    dockMode = 'docked-top';
+  }
+
+  const minLeft = Math.max(12, Math.min(pLeft + 12, viewportWidth - clampedBarWidth - 12));
+  const maxLeft = Math.max(minLeft, Math.min(viewportWidth - clampedBarWidth - 12, pRight - clampedBarWidth - 16));
+  const preferredLeft = dockMode === 'docked-top'
+    ? Math.min(maxLeft, Math.max(minLeft, tRight - clampedBarWidth))
+    : tLeft + (tWidth - clampedBarWidth) / 2;
+  const left = Math.round(Math.max(minLeft, Math.min(maxLeft, preferredLeft)));
+  const roundedTop = Math.round(top);
+  const spaceBelow = viewportHeight - (roundedTop + clampedBarHeight) - 16;
+  const flipUp = spaceBelow < 240 && roundedTop > 260;
+  const stickyClearancePx = dockMode === 'docked-top'
+    ? Math.max(0, Math.round((roundedTop - pTop) + clampedBarHeight + 6))
+    : 0;
+
+  return {
+    left,
+    top: roundedTop,
+    dockMode,
+    compact,
+    flipUp,
+    stickyClearancePx,
+    safeTopBound: Math.round(safeTopBound),
+    safeBottomBound: Math.round(safeBottomBound),
+  };
+}

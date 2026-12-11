@@ -1680,8 +1680,8 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.49');
-    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-10');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.50');
+    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-11');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
     await expect(dialog.locator('#check-update-button')).toBeVisible();
@@ -3111,6 +3111,7 @@ test('P1-2: Floating #table-tools positions near active table, toggles GFM colum
   const copiedTsv = await page.evaluate(() => window.__lastCopiedTableText);
   expect(copiedTsv).toContain('功能项\t优先级');
 
+  await tableTools.locator('[data-action="table-more-toggle"]').click();
   await tableTools.locator('[data-action="table-copy-csv"]').click();
   const copiedCsv = await page.evaluate(() => window.__lastCopiedTableText);
   expect(copiedCsv).toContain('功能项,优先级');
@@ -3577,6 +3578,7 @@ test('v0.11.28: Reading progress hairline, diff & collapsible code blocks, table
   await firstCell.click();
   const tableTools = page.locator('#table-tools');
   await expect(tableTools).toBeVisible();
+  await tableTools.locator('[data-action="table-more-toggle"]').click();
   await tableTools.locator('[data-action="table-freeze-col"]').click();
   await expect(page.locator('#rich-editor .inklet-table').first()).toHaveClass(/table-freeze-first-col/);
   await expect(tableTools.locator('[data-action="table-freeze-col"]')).toHaveAttribute('aria-pressed', 'true');
@@ -3665,6 +3667,7 @@ test('v0.11.29: View-only table sort, column resize & reset, math LaTeX copy, Me
   await numericCell.click();
   const tableTools = page.locator('#table-tools');
   await expect(tableTools).toBeVisible();
+  await tableTools.locator('[data-action="table-more-toggle"]').click();
 
   const viewSortBtn = tableTools.locator('[data-action="table-view-sort"]');
   await expect(viewSortBtn).toHaveText('视图⇅');
@@ -3682,6 +3685,7 @@ test('v0.11.29: View-only table sort, column resize & reset, math LaTeX copy, Me
   await viewSortBtn.click(); // -> reset to original order
   await expect(viewSortBtn).toHaveText('视图⇅');
   await expect(page.locator('#rich-editor .inklet-table tbody.table-view-sort-clone')).toHaveCount(0);
+  await tableTools.locator('[data-action="table-more-toggle"]').click();
 
   // 2. Column resize handle drag & reset button
   const firstHeader = page.locator('#rich-editor .inklet-table th').first();
@@ -4012,6 +4016,7 @@ test('v0.11.33: code fence start=N & copy with line numbers, table row move up/d
   await firstBodyCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="row-move-down"]').click();
   await expect.poll(() => page.locator('#rich-editor .inklet-table table tr').nth(1).locator('td').first().textContent()).toBe('次行乙');
   await expect.poll(() => page.locator('#rich-editor .inklet-table table tr').nth(2).locator('td').first().textContent()).toBe('首行甲');
@@ -4109,10 +4114,12 @@ test('v0.11.34: collapsed code cap + terminal prompt strip copy, table column mo
   await firstHeader.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="column-move-right"]').click();
   await expect.poll(() => page.locator('#rich-editor .inklet-table table tr').first().locator('th').allTextContents()).toEqual(['名称', '编码', '数量']);
   await tableBar.locator('[data-action="column-move-left"]').click();
   await expect.poll(() => page.locator('#rich-editor .inklet-table table tr').first().locator('th').allTextContents()).toEqual(['编码', '名称', '数量']);
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   // Paste 2x2 TSV starting at row 2 ("A02"), col 2 ("模块乙") -> overwrites (2,2)-(2,3) and auto-adds row 3!
   const targetCell = page.locator('#rich-editor .inklet-table table tr').nth(2).locator('td').nth(1);
@@ -4221,6 +4228,7 @@ test('v0.11.35: sticky table header + column copy/clear, diff clean new-code cop
   await secondColCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   await tableBar.locator('[data-action="table-copy-column"]').click();
   const copiedCol = await page.evaluate(() => window.__lastCopiedTableColumn);
@@ -4304,6 +4312,7 @@ test('v0.11.36: viewport-windowed search beyond 250 matches, source fold-all/unf
   await firstBodyCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   await tableBar.locator('[data-action="table-copy-row"]').click();
   expect(await page.evaluate(() => window.__lastCopiedTableRow)).toBe('gateway-api\t8080\t在线');
@@ -4414,6 +4423,7 @@ test('v0.11.37: outline DOM signature memoization & bulk replace-all, table clea
   await secondBodyCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   // Clear row 2 ("beta-temp") -> row 2 becomes empty alongside row 3
   await tableBar.locator('[data-action="table-clear-row"]').click();
@@ -4517,6 +4527,7 @@ test('v0.11.38: incremental source-to-rich block sync preserving untouched NodeV
   await thirdColBodyCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   await tableBar.locator('[data-action="table-swap-header"]').click();
   await expect(page.locator('#rich-editor .inklet-table table tr').nth(0).locator('th').nth(0)).toHaveText('业务科目');
@@ -4524,15 +4535,19 @@ test('v0.11.38: incremental source-to-rich block sync preserving untouched NodeV
   await expect(page.locator('#rich-editor .inklet-table table tr').nth(1).locator('td').nth(0)).toHaveText('临时占位A');
 
   // Click into column 2 ("预算金额") and format thousands; verify 1280500.5 -> 1,280,500.5 & ￥45000 -> ￥45,000 while year 2026 in col 1 stays 2026
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   const amountCell = page.locator('#rich-editor .inklet-table table tr').nth(2).locator('td').nth(2);
   await amountCell.click();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-format-numbers"]').click();
   await expect(page.locator('#rich-editor .inklet-table table tr').nth(2).locator('td').nth(2)).toHaveText('1,280,500.5');
   await expect(page.locator('#rich-editor .inklet-table table tr').nth(3).locator('td').nth(2)).toHaveText('￥45,000');
 
   // Also test clicking into the year column ("统计年度") and pressing 千分位: 2026 & 2025 must remain untouched!
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   const yearCell = page.locator('#rich-editor .inklet-table table tr').nth(2).locator('td').nth(1);
   await yearCell.click();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-format-numbers"]').click();
   await expect(page.locator('#rich-editor .inklet-table table tr').nth(2).locator('td').nth(1)).toHaveText('2026');
 
@@ -4632,6 +4647,7 @@ test('v0.11.39: Float64Array scroll geometry cache hits, table transpose & batch
   await q2Header.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   // Column 2 ("Q2") is right-aligned; unify all columns to right alignment
   await tableBar.locator('[data-action="table-unify-align"]').click();
@@ -4745,6 +4761,7 @@ test('v0.11.40: TableViewport coalesced rAF mount & view-sort DOM reuse, table d
   await col0Header.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   await tableBar.locator('[data-action="table-view-sort"]').click(); // asc: builds clone once
   const afterAsc = await page.evaluate(() => ({ ...window.__inkletTableViewportStats }));
@@ -4755,7 +4772,9 @@ test('v0.11.40: TableViewport coalesced rAF mount & view-sort DOM reuse, table d
   await tableBar.locator('[data-action="table-view-sort"]').click(); // restore original order
 
   // 2. P1-1: Duplicate highlight on Column 0 ("WO-101" x2) & Blank-cell placeholder fill ('—' x2)
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await col0Header.click();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   const dupBtn = tableBar.locator('[data-action="table-highlight-duplicates"]');
   await dupBtn.click();
   await expect(dupBtn).toHaveText('查重(2)');
@@ -4768,6 +4787,7 @@ test('v0.11.40: TableViewport coalesced rAF mount & view-sort DOM reuse, table d
   // Turn off duplicate highlight cleanly
   await dupBtn.click();
   await expect(firstTable.locator('td[data-dup-cell="true"]')).toHaveCount(0);
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
 
   // 3. P1-2: Code block in-place JSON pretty-format & JavaScript indentation normalize
   const jsonBlock = page.locator('#rich-editor .code-block-shell[data-code-lang="json"]');
@@ -5013,6 +5033,7 @@ test('v0.11.42: incremental outline section skip stats, standalone image sibling
   await firstDataCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   const freezeBtn = tableBar.locator('[data-action="table-freeze-col"]');
   await freezeBtn.click();
   await expect(tableWrap).toHaveClass(/table-freeze-first-col/);
@@ -5121,6 +5142,7 @@ test('v0.11.43: Per-block inline semantic cache, task list check-all/reset-all, 
   await matnrCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   const codeColBtn = tableBar.locator('[data-action="table-code-column"]');
   await expect(codeColBtn).toBeVisible();
   await codeColBtn.click();
@@ -5258,6 +5280,7 @@ test('v0.11.44 task-list WeakMap cache hits, persistent per-code-block line numb
   await rateCell.click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-affix-column"]').click();
   const affixEditor = tableBar.locator('#table-affix-editor');
   await expect(affixEditor).toBeVisible();
@@ -5364,6 +5387,7 @@ test('v0.11.45 blockquote/callout WeakMap cache hits, table column case/trim, cl
   await tableWrap.locator('td', { hasText: 'Core_Engine' }).first().click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-case-column"]').click();
   let curMd = await page.evaluate(() => window.inkletTest.source);
   expect(curMd).toContain('| CORE_ENGINE |');
@@ -5379,8 +5403,11 @@ test('v0.11.45 blockquote/callout WeakMap cache hits, table column case/trim, cl
   expect(curMd).toContain('| Core_Engine |');
   expect(curMd).toContain('| Table_Tools |');
 
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableWrap.locator('td', { hasText: 'ready' }).first().click();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-trim-column"]').click();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   curMd = await page.evaluate(() => window.inkletTest.source);
   expect(curMd).toContain('| ready to ship |');
   expect(curMd).toContain('| clean layout |');
@@ -5476,6 +5503,7 @@ test('v0.11.46 table WeakMap structure cache hits, active column deduplication, 
   await topTable.locator('td', { hasText: 'Auth_API' }).first().click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-dedup-column"]').click();
 
   let curMd = await page.evaluate(() => window.inkletTest.source);
@@ -5577,7 +5605,9 @@ test('v0.11.47 - v0.11.49 all-in-one regression: code block WeakMap cache & inli
   await table.locator('td').first().click();
   const tableBar = page.locator('#table-tools');
   await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   await tableBar.locator('[data-action="table-number-column"]').click();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
   let curMd = await page.evaluate(() => window.inkletTest.source);
   expect(curMd).toContain('| 1 | target_token | 表格命中 |');
   expect(curMd).toContain('| 2 | 增量映射 | 第二行 |');
@@ -5657,6 +5687,126 @@ test('v0.11.47 - v0.11.49 all-in-one regression: code block WeakMap cache & inli
   await expect(preflightBanner).toHaveAttribute('data-status', 'warning');
   await expect(preflightBanner).toContainText('1 项待留意');
   await exportDialog.locator('[data-action="export-close"]').first().click();
+});
+
+test('Table maintenance toolbar UX polish: compact primary bar with zero horizontal scrollbar, expandable "更多" popover, #rich-editor bounds clamping, #search-panel avoidance, and tall-table non-blocking placement', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  const sidebar = page.locator('#document-sidebar');
+  if (await sidebar.isHidden()) {
+    await page.locator('[data-action="sidebar"]').first().click();
+  }
+  await expect(sidebar).toBeVisible();
+
+  const rows = Array.from({ length: 32 }, (_, idx) => `| 指标-${idx + 1} | 模块-${idx + 1} | ${(idx + 1) * 10} | 在线 |`);
+  const tallTableMd = [
+    '# 表格维护工具条紧凑排版与避让回归',
+    '',
+    '| 指标名称 | 所属模块 | 预算数值 | 运行状态 |',
+    '| :--- | :--- | ---: | :---: |',
+    ...rows,
+    '',
+    '表格下方结尾说明段落。',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load({ name: 'TablePolish.md', path: 'D:/MockVault/TablePolish.md', text }), tallTableMd);
+  const firstHeader = page.locator('#rich-editor .inklet-table th').first();
+  await firstHeader.click();
+
+  const tableBar = page.locator('#table-tools');
+  await expect(tableBar).toBeVisible();
+
+  // 1. Primary bar is compact, has zero horizontal scrollbar, and stays strictly within #rich-editor horizontal bounds (never overlapping #document-sidebar)
+  const barMetrics = await page.evaluate(() => {
+    const bar = document.querySelector('#table-tools');
+    const pane = document.querySelector('#rich-editor').getBoundingClientRect();
+    const sb = document.querySelector('#document-sidebar').getBoundingClientRect();
+    const rect = bar.getBoundingClientRect();
+    const style = getComputedStyle(bar);
+    return {
+      width: rect.width,
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      scrollWidth: bar.scrollWidth,
+      clientWidth: bar.clientWidth,
+      overflowX: style.overflowX,
+      paneLeft: pane.left,
+      paneRight: pane.right,
+      sidebarRight: sb.right,
+      dock: bar.dataset.dock,
+    };
+  });
+  expect(barMetrics.overflowX).toBe('visible');
+  expect(barMetrics.scrollWidth).toBeLessThanOrEqual(barMetrics.clientWidth + 1);
+  expect(barMetrics.width).toBeLessThan(600);
+  expect(barMetrics.left).toBeGreaterThanOrEqual(barMetrics.paneLeft);
+  expect(barMetrics.right).toBeLessThanOrEqual(barMetrics.paneRight);
+  expect(barMetrics.left).toBeGreaterThanOrEqual(barMetrics.sidebarRight);
+  expect(barMetrics.dock).toBe('above');
+
+  // 2. "更多" popover opens on click, displays 4 categorized groups (+ optional recent section), and closes on Escape
+  const moreTrigger = tableBar.locator('#table-more-trigger');
+  const moreMenu = tableBar.locator('#table-more-menu');
+  await expect(moreTrigger).toHaveAttribute('aria-expanded', 'false');
+  await moreTrigger.click();
+  await expect(moreTrigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(moreMenu).toHaveClass(/open/);
+  await expect(moreMenu.locator('.table-more-section:not([hidden])')).toHaveCount(4);
+
+  // Trigger a secondary action ("冻结首列") while menu is open and verify it gets pinned into "最近使用" (#table-more-recent-section)
+  await moreMenu.locator('[data-action="table-freeze-col"]').click();
+  await moreTrigger.click();
+  const recentSection = moreMenu.locator('#table-more-recent-section');
+  await expect(recentSection).toBeVisible();
+  await expect(recentSection.locator('[data-table-recent="true"]').first()).toHaveAttribute('data-table-recent-action', 'table-freeze-col');
+  await page.keyboard.press('Escape');
+  await expect(moreTrigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(moreMenu).not.toHaveClass(/open/);
+
+  // 3. Scroll down into the middle of the tall table -> toolbar docks at top-right or below table, NEVER floating in the vertical center of #rich-editor, shifts below #search-panel when search opens, and sets sticky clearance on .inklet-table
+  await page.evaluate(() => {
+    const editor = document.querySelector('#rich-editor');
+    editor.scrollTop = 180;
+  });
+  await page.waitForTimeout(80);
+  const midTableCell = page.locator('#rich-editor .inklet-table tr').nth(5).locator('td').first();
+  await midTableCell.click();
+
+  await page.locator('[data-action="search"]').first().click();
+  const searchPanel = page.locator('#search-panel');
+  await expect(searchPanel).toBeVisible();
+  await page.waitForTimeout(60);
+
+  const searchAvoidMetrics = await page.evaluate(() => {
+    const bar = document.querySelector('#table-tools');
+    const rect = bar.getBoundingClientRect();
+    const searchRect = document.querySelector('#search-panel').getBoundingClientRect();
+    const paneRect = document.querySelector('#rich-editor').getBoundingClientRect();
+    const wrap = document.querySelector('#rich-editor .inklet-table');
+    return {
+      barTop: rect.top,
+      barBottom: rect.bottom,
+      searchBottom: searchRect.bottom,
+      paneMidY: paneRect.top + paneRect.height / 2,
+      dock: bar.dataset.dock,
+      stickyClearance: Number(wrap?.dataset.stickyClearance || 0),
+    };
+  });
+  expect(searchAvoidMetrics.barTop).toBeGreaterThanOrEqual(searchAvoidMetrics.searchBottom);
+  expect(searchAvoidMetrics.barBottom).toBeLessThan(searchAvoidMetrics.paneMidY);
+  expect(searchAvoidMetrics.dock).toBe('docked-top');
+  expect(searchAvoidMetrics.stickyClearance).toBeGreaterThan(30);
+
+  await searchPanel.locator('[data-action="search-close"]').click();
+
+  // 4. Narrow split-view mode (< 620px pane width) automatically switches #table-tools to data-compact="true"
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.locator('.view-tools [data-action="view-split"]').click();
+  await page.waitForTimeout(80);
+  await midTableCell.click();
+  await expect(tableBar).toHaveAttribute('data-compact', 'true');
+  await page.locator('.view-tools [data-action="rich"]').click();
 });
 
 

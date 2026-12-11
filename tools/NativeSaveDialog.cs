@@ -18,6 +18,8 @@ public static class NativeSaveDialog {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr window, string name);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int horizontal, int vertical);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(ScreenPoint point);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
@@ -36,6 +38,9 @@ public static class NativeSaveDialog {
         EnumWindows((window, data) => { uint owner; GetWindowThreadProcessId(window, out owner); if (owner == processId && GetProp(window, "InkletWindow-" + parts[0]) != IntPtr.Zero) target = window; return target == IntPtr.Zero; }, IntPtr.Zero);
         if (target == IntPtr.Zero) { Console.Error.WriteLine("DRAG_WINDOW_NOT_FOUND"); return 1; }
         ScreenPoint original; GetCursorPos(out original);
+        SetWindowPos(target, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        SetWindowPos(target, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        BringWindowToTop(target);
         bool focused = SetForegroundWindow(target);
         int step = 0, result = 1;
         using (var timer = new Timer { Interval = 35 }) {
