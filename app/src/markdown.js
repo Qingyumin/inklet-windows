@@ -3737,3 +3737,147 @@ export function computeTableToolbarPlacement({
     safeBottomBound: Math.round(safeBottomBound),
   };
 }
+
+// --- v0.11.55 ~ v0.11.60: Highlight Navigation, Scrollbar Rail & Workspace Multi-Doc Digest ---
+export function findParentHeadingForOffset(headings = [], from = 0) {
+  const safeFrom = Math.max(0, Number(from) || 0);
+  let active = null;
+  if (!Array.isArray(headings)) return null;
+  for (const h of headings) {
+    if (h && Number.isInteger(h.from) && h.from <= safeFrom) active = h;
+    else if (h && Number.isInteger(h.from) && h.from > safeFrom) break;
+  }
+  return active;
+}
+
+export function stepHighlightNavigationIndex(items = [], currentPos = 0, direction = 1) {
+  const sorted = (Array.isArray(items) ? items : [])
+    .filter(m => m && Number.isInteger(m.from))
+    .slice()
+    .sort((a, b) => a.from - b.from || (a.to ?? a.from) - (b.to ?? b.from));
+  if (!sorted.length) return { index: -1, item: null, target: null, total: 0 };
+  const pos = Math.max(0, Number(currentPos) || 0);
+  const dir = direction < 0 ? -1 : 1;
+  if (dir > 0) {
+    for (let i = 0; i < sorted.length; i++) {
+      if (sorted[i].from > pos) {
+        return { index: i, item: sorted[i], target: sorted[i], total: sorted.length };
+      }
+    }
+    return { index: 0, item: sorted[0], target: sorted[0], total: sorted.length };
+  }
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    if (sorted[i].from < pos) {
+      return { index: i, item: sorted[i], target: sorted[i], total: sorted.length };
+    }
+  }
+  const lastIdx = sorted.length - 1;
+  return { index: lastIdx, item: sorted[lastIdx], target: sorted[lastIdx], total: sorted.length };
+}
+
+export function computeScrollbarMarkerTicks({ sourceLength = 0, highlights = [], bookmarks = [], headings = [] } = {}) {
+  const denom = Math.max(1, Number(sourceLength) || 1);
+  const clampPct = offset => {
+    const raw = (Math.max(0, Math.min(denom, Number(offset) || 0)) / denom) * 100;
+    return Number(Math.max(1.5, Math.min(98.5, raw)).toFixed(2));
+  };
+  const ticks = [];
+  for (const bm of (Array.isArray(bookmarks) ? bookmarks : [])) {
+    if (!bm || !Number.isInteger(bm.from)) continue;
+    const ch = findParentHeadingForOffset(headings, bm.from);
+    const pct = clampPct(bm.from);
+    const chText = ch ? ch.text.trim() : '';
+    ticks.push({
+      kind: 'bookmark',
+      id: bm.id || `bm-${bm.from}`,
+      from: bm.from,
+      to: bm.from,
+      topPct: pct,
+      percent: pct,
+      ratio: pct / 100,
+      color: 'bookmark',
+      label: bm.label || '阅读书签',
+      note: bm.note || '',
+      line: bm.line || 1,
+      sectionTitle: chText,
+      headingText: chText,
+      chapter: chText,
+    });
+  }
+  for (const hl of (Array.isArray(highlights) ? highlights : [])) {
+    if (!hl || !Number.isInteger(hl.from) || !Number.isInteger(hl.to) || hl.to <= hl.from) continue;
+    const ch = findParentHeadingForOffset(headings, hl.from);
+    const pct = clampPct(hl.from);
+    const chText = ch ? ch.text.trim() : '';
+    ticks.push({
+      kind: 'highlight',
+      from: hl.from,
+      to: hl.to,
+      topPct: pct,
+      percent: pct,
+      ratio: pct / 100,
+      color: hl.color || 'yellow',
+      note: typeof hl.note === 'string' ? hl.note.trim() : '',
+      sectionTitle: chText,
+      headingText: chText,
+      chapter: chText,
+    });
+  }
+  return ticks.sort((a, b) => a.from - b.from);
+}
+
+export function formatWorkspaceHighlightsAsMarkdown(documents = [], colorLabels = {}) {
+  if (!Array.isArray(documents) || !documents.length) return '';
+  const docBlocks = [];
+  let totalHighlights = 0;
+  let totalBookmarks = 0;
+  for (const doc of documents) {
+    if (!doc) continue;
+    const src = String(doc.source || '');
+    const docName = String(doc.name || doc.title || '未命名文档').replace(/\.(md|markdown|txt)$/i, '').trim() || '未命名文档';
+    const validHl = (Array.isArray(doc.highlights) ? doc.highlights : [])
+      .filter(m => m && (typeof m.quote === 'string' && m.quote.trim() ? true : (Number.isInteger(m.from) && Number.isInteger(m.to) && m.to > m.from)))
+      .slice()
+      .sort((a, b) => (a.from ?? 0) - (b.from ?? 0));
+    const validBm = (Array.isArray(doc.bookmarks) ? doc.bookmarks : [])
+      .filter(b => b && Number.isInteger(b.from))
+      .slice()
+      .sort((a, b) => a.from - b.from);
+    if (!validHl.length && !validBm.length) continue;
+    const headings = Array.isArray(doc.headings) ? doc.headings : (src ? outlineOf(parseDocument(src)) : []);
+    const sectionLines = [`## 《${docName}》`, ''];
+    for (const mark of validHl) {
+      const rawSnippet = (typeof mark.quote === 'string' && mark.quote.trim())
+        ? mark.quote.replace(/\r\n/g, '\n').trim()
+        : src.slice(mark.from, mark.to).replace(/\r\n/g, '\n').trim();
+      if (!rawSnippet) continue;
+      totalHighlights++;
+      const ch = findParentHeadingForOffset(headings, mark.from ?? 0);
+      const chSuffix = ch ? ` · § ${ch.text.trim()}` : '';
+      const colorName = colorLabels[mark.color] || mark.color || '高亮';
+      const quoted = rawSnippet.split('\n').map(l => `> ${l.trim()}`).join('\n');
+      let entry = `${quoted} *（${colorName}${chSuffix}）*`;
+      if (typeof mark.note === 'string' && mark.note.trim()) {
+        entry += `\n> **批注**：${mark.note.trim().replace(/\r?\n/g, ' ')}`;
+      }
+      sectionLines.push(entry, '');
+    }
+    for (const bm of validBm) {
+      totalBookmarks++;
+      const ch = findParentHeadingForOffset(headings, bm.from);
+      const chBadge = ch ? `（§ ${ch.text.trim()}）` : '';
+      const notePart = bm.note && String(bm.note).trim() ? ` — *备注：${String(bm.note).trim()}*` : '';
+      sectionLines.push(`- 🔖 **[L${bm.line || 1}]** ${bm.label || '阅读书签'}${chBadge}${notePart}`, '');
+    }
+    docBlocks.push(sectionLines.join('\n').trimEnd());
+  }
+  if (!docBlocks.length) return '';
+  const header = [
+    '# 工作区跨文档高亮与批注汇总',
+    '',
+    `> 共收录 **${docBlocks.length}** 篇文档 · **${totalHighlights}** 处荧光高亮 · **${totalBookmarks}** 处页内书签`,
+    '',
+  ].join('\n');
+  return `${header}\n${docBlocks.join('\n\n')}\n`;
+}
+

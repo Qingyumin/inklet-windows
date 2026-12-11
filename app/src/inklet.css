@@ -2655,3 +2655,235 @@ body[data-ui-dark="true"] .inklet-table th[data-dup-cell="true"] {
   padding: 0 8px !important;
   font-size: 11px !important;
 }
+.highlight-nav-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border, #dce2df);
+  border-radius: 6px;
+  padding: 1px;
+}
+.highlight-nav-step-btn {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+}
+.highlight-index-search-row,
+.marks-sidebar-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border, #e5ebe8);
+  background: var(--surface-subtle, rgba(0, 0, 0, .018));
+}
+.marks-sidebar-search-row {
+  margin: 0 6px 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border, #dce2df);
+  border-radius: 6px;
+}
+.highlight-index-search-row svg,
+.marks-sidebar-search-icon svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ui-muted, #697970);
+  flex-shrink: 0;
+}
+.highlight-index-search,
+.marks-sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink, #1f2e27);
+  font-size: 12px;
+  outline: none;
+}
+.bookmark-item {
+  flex-direction: row !important;
+  align-items: center !important;
+  flex-wrap: wrap;
+  gap: 5px !important;
+}
+.bookmark-chapter-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(44, 116, 88, .1);
+  color: var(--ui-accent, #2c7458);
+  font-size: 10.5px;
+  font-weight: 600;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scrollbar-marker-rail {
+  position: absolute;
+  top: 40px;
+  bottom: 10px;
+  right: 2px;
+  width: 10px;
+  pointer-events: none;
+  z-index: 12;
+}
+.scrollbar-marker-tick {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  height: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--tick-color, #f6d54a);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .2);
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: .85;
+  transition: transform .12s ease, opacity .12s ease;
+}
+.scrollbar-marker-tick.is-bookmark {
+  background: var(--ui-accent, #2c7458);
+  height: 6px;
+  border-radius: 3px;
+}
+.scrollbar-marker-tick:hover {
+  opacity: 1;
+  transform: scaleX(1.35) scaleY(1.25);
+}
+.snapshot-diff-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.snapshot-highlights-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(246, 213, 74, .24);
+  color: var(--ink, #1f2e27);
+  font-size: 11px;
+  font-weight: 600;
+}
+.snapshot-view-mode-btn.active {
+  background: var(--ui-accent, #2c7458);
+  color: #ffffff;
+  border-color: var(--ui-accent, #2c7458);
+}
+.snapshot-highlights-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border, #e5ebe8);
+  background: var(--surface-subtle, rgba(0, 0, 0, .02));
+  font-size: 11.5px;
+}
+.snapshot-hl-preview-label {
+  color: var(--ui-muted, #697970);
+  font-weight: 600;
+}
+.snapshot-hl-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border-left: 3px solid #f6d54a;
+  background: var(--surface, #ffffff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  font-size: 11px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-marks-dialog {
+  width: min(760px, 92vw);
+  max-height: 82vh;
+}
+.workspace-marks-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border, #e5ebe8);
+}
+.workspace-marks-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  height: 32px;
+  border: 1px solid var(--border, #dce2df);
+  border-radius: 7px;
+  background: var(--surface, #ffffff);
+}
+.workspace-marks-search-wrap svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ui-muted, #697970);
+}
+.workspace-marks-search-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--ink, #1f2e27);
+  font-size: 13px;
+  outline: none;
+}
+.workspace-marks-color-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.workspace-marks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.workspace-marks-doc-group {
+  border: 1px solid var(--border, #e5ebe8);
+  border-radius: 8px;
+  background: var(--surface, #ffffff);
+  overflow: hidden;
+}
+.workspace-marks-doc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--surface-subtle, rgba(0, 0, 0, .025));
+  border-bottom: 1px solid var(--border, #e5ebe8);
+}
+.workspace-marks-doc-title {
+  font-size: 13px;
+}
+.workspace-marks-doc-meta {
+  font-size: 11.5px;
+  color: var(--ui-muted, #697970);
+}
+.workspace-marks-doc-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+}
+.workspace-marks-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--ui-muted, #697970);
+  font-size: 13px;
+}
+.workspace-marks-hint {
+  font-size: 12px;
+  color: var(--ui-muted, #697970);
+}

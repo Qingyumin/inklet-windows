@@ -1680,8 +1680,8 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.54');
-    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-11');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.60');
+    await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-12');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
     await expect(dialog.locator('#check-update-button')).toBeVisible();
@@ -6001,6 +6001,135 @@ test('v0.11.52 ~ v0.11.54 Batch features: highlight notes + bubble preview, filt
   await expect(summaryCheck).toBeChecked();
   await exportDialog.locator('[data-action="export-close"]').first().click();
 });
+
+test('v0.11.55 ~ v0.11.60 Batch features: highlight search & Alt+[/] nav, table cell highlight zero-drift sort, bookmark rename + chapter badge + scrollbar rail, snapshot diff mode & workspace marks hub', async ({ page }) => {
+  const docText = [
+    '# 第一章 核心架构设计',
+    '',
+    '这是第一章第一处核心重点文字，还有第二处架构结论文字。',
+    '',
+    '## 1.1 服务性能指标表',
+    '',
+    '| 服务模块 | 状态 | 延迟 |',
+    '| --- | --- | --- |',
+    '| Zeta 网关 | 稳定运行 | 42ms |',
+    '| Alpha 引擎 | 稳定运行 | 11ms |',
+    '| Beta 队列 | 告警观察 | 89ms |',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load({ name: 'HighlightSuite60.md', path: 'D:/MockVault/HighlightSuite60.md', text }), docText);
+
+  // 1. Paint two highlights in prose and one highlight inside a table cell ('稳定运行' in Zeta row)
+  const positions = await page.evaluate(() => {
+    const s = window.inkletTest.source;
+    const p1 = s.indexOf('第一处核心重点');
+    const p2 = s.indexOf('第二处架构结论');
+    const zetaRowStart = s.indexOf('Zeta 网关');
+    const cellPos = s.indexOf('稳定运行', zetaRowStart);
+    return {
+      p1,
+      p1End: p1 + 7,
+      p2,
+      p2End: p2 + 7,
+      cellPos,
+      cellEnd: cellPos + 4,
+    };
+  });
+
+  const selectionTools = page.locator('#selection-tools');
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: positions.p1, to: positions.p1End });
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('.color-swatch[data-color="yellow"]').click();
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: positions.p1, to: positions.p1End });
+  await selectionTools.locator('#selection-note-trigger').click();
+  await selectionTools.locator('#selection-note-input').fill('架构核心批注Alpha');
+  await selectionTools.locator('#selection-note-editor button[type="submit"]').click();
+
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: positions.cellPos, to: positions.cellEnd });
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('.color-swatch[data-color="green"]').click();
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: positions.cellPos, to: positions.cellEnd });
+  await selectionTools.locator('#selection-note-trigger').click();
+  await selectionTools.locator('#selection-note-input').fill('Zeta单元格批注');
+  await selectionTools.locator('#selection-note-editor button[type="submit"]').click();
+
+  // 2. v0.11.57: Add a bookmark under section 1.1, verify chapter badge & scrollbar marker rail, and rename bookmark
+  await page.evaluate(pos => window.inkletTest.select(pos, pos, 'rich'), positions.cellPos);
+  await page.locator('[data-tab="marks"]').click();
+  await page.locator('#marks-list [data-action="toggle-bookmark"]').click();
+
+  const rail = page.locator('#scrollbar-marker-rail');
+  await expect(rail).toBeVisible();
+  await expect(rail.locator('.scrollbar-marker-tick')).toHaveCount(3); // 2 highlights + 1 bookmark
+
+  // Open highlight index popover and verify search filtering (v0.11.55) & bookmark rename (v0.11.57)
+  await page.locator('#highlight-index-trigger').click();
+  const hlPop = page.locator('#highlight-index-popover');
+  await expect(hlPop).toBeVisible();
+  await expect(hlPop.locator('.bookmark-chapter-badge').first()).toContainText('1.1 服务性能指标表');
+
+  // Rename bookmark inline
+  await hlPop.locator('.bookmark-edit-btn').first().click();
+  const bmInput = hlPop.locator('.bookmark-edit-input').first();
+  await expect(bmInput).toBeVisible();
+  await bmInput.fill('性能表重点书签');
+  await hlPop.locator('.bookmark-edit-form button[type="submit"]').first().click();
+  await expect(hlPop.locator('.bookmark-label-text').first()).toContainText('性能表重点书签');
+
+  // Filter highlights & bookmarks by keyword search (#highlight-index-search)
+  const searchInput = hlPop.locator('#highlight-index-search');
+  await expect(searchInput).toBeVisible();
+  await searchInput.fill('Zeta单元格批注');
+  await expect(hlPop.locator('#highlight-index-list .mark-entry')).toHaveCount(1);
+  await searchInput.fill('');
+  await expect(hlPop.locator('#highlight-index-list .mark-entry')).toHaveCount(3);
+
+  // Test sequential navigation buttons
+  await hlPop.locator('[data-action="highlight-nav-next"]').click();
+  await page.locator('#highlight-index-trigger').click();
+
+  // 3. v0.11.56: Sort table ascending by column 0 and verify Zeta row's green highlight + note stay on Zeta row without drifting to Alpha row
+  const firstBodyCell = page.locator('#rich-editor .inklet-table table tr').nth(1).locator('td').first();
+  await firstBodyCell.click();
+  const tableBar = page.locator('#table-tools');
+  await expect(tableBar).toBeVisible();
+  await tableBar.locator('[data-action="table-more-toggle"]').click();
+  await tableBar.locator('[data-action="table-sort-asc"]').click();
+
+  const zetaMarkCheck = await page.evaluate(() => {
+    const s = window.inkletTest.source;
+    const zetaRowIdx = s.indexOf('Zeta 网关');
+    const alphaRowIdx = s.indexOf('Alpha 引擎');
+    const greenMark = window.inkletTest.marks.find(m => m.color === 'green');
+    return {
+      alphaBeforeZeta: alphaRowIdx < zetaRowIdx,
+      markFrom: greenMark?.from ?? -1,
+      zetaRowIdx,
+      markText: greenMark ? s.slice(greenMark.from, greenMark.to) : '',
+      markNote: greenMark?.note || '',
+    };
+  });
+  expect(zetaMarkCheck.alphaBeforeZeta).toBe(true);
+  expect(zetaMarkCheck.markText).toBe('稳定运行');
+  expect(zetaMarkCheck.markNote).toBe('Zeta单元格批注');
+  expect(zetaMarkCheck.markFrom).toBeGreaterThan(zetaMarkCheck.zetaRowIdx);
+
+  // 4. v0.11.60: Open Workspace Highlights & Notes Hub (#workspace-marks-dialog) and export Markdown digest
+  await page.locator('[data-tab="marks"]').click();
+  await page.locator('#marks-list [data-action="open-workspace-marks"]').click();
+  const wsDialog = page.locator('#workspace-marks-dialog');
+  await expect(wsDialog).toBeVisible();
+  await expect(wsDialog.locator('.workspace-marks-doc-group')).toHaveCount(1);
+  await expect(wsDialog.locator('.workspace-mark-jump-item')).toHaveCount(3);
+  await wsDialog.locator('#workspace-marks-copy-btn').click();
+  const copiedDigest = await page.evaluate(() => window.__lastCopiedWorkspaceHighlightsMarkdown || '');
+  expect(copiedDigest).toContain('# 工作区跨文档高亮与批注汇总');
+  expect(copiedDigest).toContain('Zeta单元格批注');
+  expect(copiedDigest).toContain('性能表重点书签');
+  await wsDialog.locator('.dialog-footer button').click();
+  await expect(wsDialog).toBeHidden();
+});
+
 
 
 

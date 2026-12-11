@@ -608,7 +608,7 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   const pageCss = buildExportPageCss(pageOptions);
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titleElement.innerHTML}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}</style></head><body><main>${sanitized}</main></body></html>`;
-  const interactiveHtml = buildInteractiveHtmlDocument({ title, sanitized, headings, pageCss, customFonts });
+  const interactiveHtml = buildInteractiveHtmlDocument({ title, sanitized, headings, pageCss, customFonts, highlights: resolvedHighlights });
   return { title, doc: parsed.doc, html, interactiveHtml, images, missingImages, graphics, colors, typography, pageOptions, highlights: resolvedHighlights };
 }
 
@@ -617,25 +617,32 @@ function escapeExportHtml(str) {
 }
 
 export function buildInteractiveHtmlDocument(snapshot) {
-  const { title = '文档', sanitized = '', headings = [], pageCss = '', customFonts = '' } = snapshot;
+  const { title = '文档', sanitized = '', headings = [], pageCss = '', customFonts = '', highlights = [] } = snapshot;
   const escapedTitle = escapeExportHtml(title);
   const tocItemsHtml = headings.map(h => {
     const indent = Math.max(0, Math.min(4, (h.level || 1) - 1)) * 12;
     return `<a class="ink-reader-toc-link" href="#${escapeExportHtml(h.id)}" data-toc-text="${escapeExportHtml((h.text || '').toLowerCase())}" style="padding-left:${10 + indent}px">${escapeExportHtml(h.text || '未命名章节')}</a>`;
   }).join('');
   const hasToc = headings.length > 0;
+  const hlList = Array.isArray(highlights) ? highlights : [];
+  const hasHighlights = hlList.length > 0 || /class="[^"]*\breading-highlight\b/.test(sanitized);
+  const hlCount = hlList.length || (sanitized.match(/class="[^"]*\breading-highlight\b/g) || []).length;
+  const hlToolbarHtml = hasHighlights
+    ? `<span class="ink-reader-hl-bar" id="ink-reader-hl-bar" role="group" aria-label="高亮与批注导览"><select id="ink-hl-color-filter" class="ink-reader-select" aria-label="按颜色筛选高亮"><option value="all">全部高亮 (${hlCount})</option><option value="yellow">暖黄</option><option value="green">草绿</option><option value="blue">晴蓝</option><option value="pink">樱粉</option><option value="orange">落日橙</option></select><button type="button" class="ink-reader-btn" id="ink-hl-prev" title="上一处高亮">↑高亮</button><button type="button" class="ink-reader-btn" id="ink-hl-next" title="下一处高亮">↓高亮</button><span id="ink-hl-stat" class="ink-reader-hl-stat">0/${hlCount}</span></span>`
+    : '';
   const readerCss = `
 :root[data-reader-theme="paper"]{--rb:#fbfbf9;--rt:#2d3a34;--rs:#f3f6f3;--rbd:#dce4df;--rac:#2a6b52;--rm:#687870}
 :root[data-reader-theme="sepia"]{--rb:#f7f2e7;--rt:#3b3228;--rs:#efe7d6;--rbd:#dfd3bc;--rac:#7d532d;--rm:#786a58}
 :root[data-reader-theme="dark"]{--rb:#181d1b;--rt:#dce4df;--rs:#202724;--rbd:#2f3a35;--rac:#6bc4a2;--rm:#93a39b}
 html{background:var(--rb,#fbfbf9);color:var(--rt,#2d3a34);scroll-behavior:smooth}
 body{background:var(--rb,#fbfbf9);color:var(--rt,#2d3a34);margin:0;padding:0;transition:background .18s,color .18s}
-.ink-reader-bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;background:var(--rs,#f3f6f3);border-bottom:1px solid var(--rbd,#dce4df);font-family:system-ui,'Microsoft YaHei',sans-serif;font-size:13px}
-.ink-reader-bar-left,.ink-reader-bar-right{display:flex;align-items:center;gap:8px}
+.ink-reader-bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;background:var(--rs,#f3f6f3);border-bottom:1px solid var(--rbd,#dce4df);font-family:system-ui,'Microsoft YaHei',sans-serif;font-size:13px;flex-wrap:wrap}
+.ink-reader-bar-left,.ink-reader-bar-right,.ink-reader-hl-bar{display:flex;align-items:center;gap:6px}
 .ink-reader-title{font-weight:600;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ink-reader-btn{border:1px solid var(--rbd,#dce4df);background:var(--rb,#fff);color:var(--rt,#2d3a34);border-radius:5px;padding:4px 10px;font-size:12px;cursor:pointer}
+.ink-reader-btn,.ink-reader-select{border:1px solid var(--rbd,#dce4df);background:var(--rb,#fff);color:var(--rt,#2d3a34);border-radius:5px;padding:4px 9px;font-size:12px;cursor:pointer}
 .ink-reader-btn[aria-pressed="true"]{border-color:var(--rac,#2a6b52);color:var(--rac,#2a6b52);font-weight:600}
-.ink-reader-search{border:1px solid var(--rbd,#dce4df);background:var(--rb,#fff);color:var(--rt,#2d3a34);border-radius:5px;padding:4px 9px;font-size:12px;width:170px}
+.ink-reader-hl-stat{font-size:11px;opacity:.8;min-width:34px;text-align:center}
+.ink-reader-search{border:1px solid var(--rbd,#dce4df);background:var(--rb,#fff);color:var(--rt,#2d3a34);border-radius:5px;padding:4px 9px;font-size:12px;width:160px}
 .ink-reader-shell{display:flex;align-items:flex-start;max-width:1200px;margin:0 auto}
 .ink-reader-toc{position:sticky;top:49px;width:250px;max-height:calc(100vh - 52px);overflow:auto;padding:16px 12px 32px;border-right:1px solid var(--rbd,#dce4df);flex-shrink:0;font-family:system-ui,'Microsoft YaHei',sans-serif}
 .ink-reader-toc[hidden]{display:none}
@@ -649,8 +656,16 @@ body{background:var(--rb,#fbfbf9);color:var(--rt,#2d3a34);margin:0;padding:0;tra
 :root[data-reader-theme="dark"] td,:root[data-reader-theme="dark"] th{border-color:#34403b}
 :root[data-reader-theme="dark"] blockquote{color:#b6c6be;border-left-color:#538c75}
 mark.ink-search-hit{background:#ffe57f;color:#1e2421;padding:0 2px;border-radius:2px}
+mark.reading-highlight{cursor:pointer;transition:outline .15s,opacity .15s}
+mark.reading-highlight[data-highlight-note]{border-bottom:1.5px dashed var(--rac,#2a6b52)}
+mark.reading-highlight.ink-hl-active{outline:2px solid var(--rac,#2a6b52);outline-offset:1px}
+mark.reading-highlight.ink-hl-dimmed{background-color:transparent!important;border-bottom-color:transparent!important}
+.ink-hl-note-popover{position:fixed;z-index:60;max-width:320px;padding:10px 14px;border-radius:8px;background:var(--rs,#f3f6f3);color:var(--rt,#2d3a34);border:1px solid var(--rbd,#dce4df);box-shadow:0 8px 24px rgba(0,0,0,.14);font-family:system-ui,'Microsoft YaHei',sans-serif;font-size:12.5px;line-height:1.55}
+.ink-hl-note-popover[hidden]{display:none}
+.ink-hl-note-popover-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600;margin-bottom:4px;color:var(--rac,#2a6b52)}
+.ink-hl-note-popover-close{border:none;background:transparent;color:var(--rm,#687870);cursor:pointer;font-size:13px;padding:0 4px}
 @media (max-width:860px){.ink-reader-toc{display:none!important}.ink-reader-main{padding:22px 18px 64px}}
-@media print{.ink-reader-bar,.ink-reader-toc{display:none!important}.ink-reader-shell{display:block;max-width:none}.ink-reader-main{max-width:none;padding:0}}`;
+@media print{.ink-reader-bar,.ink-reader-toc,.ink-hl-note-popover{display:none!important}.ink-reader-shell{display:block;max-width:none}.ink-reader-main{max-width:none;padding:0}}`;
 
   const readerScript = `(function(){
 var root=document.documentElement;
@@ -706,10 +721,71 @@ if(searchInput&&mainEl){
     if(first)first.scrollIntoView({block:'center',behavior:'smooth'});
   });
 }
+var hlColorFilter=document.getElementById('ink-hl-color-filter');
+var hlPrevBtn=document.getElementById('ink-hl-prev');
+var hlNextBtn=document.getElementById('ink-hl-next');
+var hlStat=document.getElementById('ink-hl-stat');
+var notePopover=document.getElementById('ink-hl-note-popover');
+var notePopoverBody=document.getElementById('ink-hl-note-popover-body');
+var notePopoverClose=document.getElementById('ink-hl-note-popover-close');
+var activeHlIndex=-1;
+function getVisibleHighlights(){
+  if(!mainEl)return[];
+  var c=hlColorFilter?hlColorFilter.value:'all';
+  var all=Array.prototype.slice.call(mainEl.querySelectorAll('mark.reading-highlight'));
+  all.forEach(function(m){
+    var mc=m.getAttribute('data-highlight-color')||'yellow';
+    var dim=(c!=='all'&&mc!==c);
+    m.classList.toggle('ink-hl-dimmed',dim);
+  });
+  return all.filter(function(m){return!m.classList.contains('ink-hl-dimmed');});
+}
+function showNoteForMark(mk){
+  if(!notePopover||!notePopoverBody)return;
+  var note=mk?mk.getAttribute('data-highlight-note'):'';
+  if(!note){notePopover.hidden=true;return;}
+  notePopoverBody.textContent=note;
+  notePopover.hidden=false;
+  var rect=mk.getBoundingClientRect();
+  var top=Math.min(window.innerHeight-90,Math.max(56,rect.bottom+8));
+  var left=Math.min(window.innerWidth-330,Math.max(12,rect.left));
+  notePopover.style.top=Math.round(top)+'px';
+  notePopover.style.left=Math.round(left)+'px';
+}
+function stepHighlight(dir){
+  var list=getVisibleHighlights();
+  if(!list.length){if(hlStat)hlStat.textContent='0/0';return;}
+  activeHlIndex=(activeHlIndex+dir+list.length)%list.length;
+  Array.prototype.forEach.call(mainEl.querySelectorAll('mark.reading-highlight'),function(m){m.classList.remove('ink-hl-active');});
+  var target=list[activeHlIndex];
+  target.classList.add('ink-hl-active');
+  if(hlStat)hlStat.textContent=(activeHlIndex+1)+'/'+list.length;
+  target.scrollIntoView({block:'center',behavior:'smooth'});
+  showNoteForMark(target);
+}
+if(hlColorFilter){hlColorFilter.addEventListener('change',function(){activeHlIndex=-1;var list=getVisibleHighlights();if(hlStat)hlStat.textContent='0/'+list.length;if(notePopover)notePopover.hidden=true;});}
+if(hlPrevBtn){hlPrevBtn.addEventListener('click',function(){stepHighlight(-1);});}
+if(hlNextBtn){hlNextBtn.addEventListener('click',function(){stepHighlight(1);});}
+if(notePopoverClose&&notePopover){notePopoverClose.addEventListener('click',function(){notePopover.hidden=true;});}
+if(mainEl){
+  mainEl.addEventListener('click',function(e){
+    var mk=e.target&&e.target.closest?e.target.closest('mark.reading-highlight'):null;
+    if(!mk)return;
+    var list=getVisibleHighlights();
+    var idx=list.indexOf(mk);
+    if(idx>=0){
+      activeHlIndex=idx;
+      Array.prototype.forEach.call(mainEl.querySelectorAll('mark.reading-highlight'),function(m){m.classList.remove('ink-hl-active');});
+      mk.classList.add('ink-hl-active');
+      if(hlStat)hlStat.textContent=(idx+1)+'/'+list.length;
+    }
+    showNoteForMark(mk);
+  });
+}
 })();`;
 
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
-  return `<!doctype html><html lang="zh-CN" data-reader-theme="paper"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${escapedTitle}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}${readerCss}</style></head><body><header class="ink-reader-bar"><div class="ink-reader-bar-left">${hasToc ? '<button type="button" class="ink-reader-btn" id="ink-toc-toggle" aria-pressed="true">目录</button>' : ''}<span class="ink-reader-title">${escapedTitle}</span></div><div class="ink-reader-bar-right"><input type="search" id="ink-doc-search" class="ink-reader-search" placeholder="页内检索…" aria-label="页内检索"><span id="ink-doc-search-stat" style="font-size:11px;opacity:.75"></span><button type="button" class="ink-reader-btn" data-theme-pick="paper" aria-pressed="true">素白</button><button type="button" class="ink-reader-btn" data-theme-pick="sepia" aria-pressed="false">暖宣</button><button type="button" class="ink-reader-btn" data-theme-pick="dark" aria-pressed="false">夜读</button></div></header><div class="ink-reader-shell">${hasToc ? `<aside class="ink-reader-toc" id="ink-reader-toc" aria-label="章节目录"><input type="search" id="ink-toc-filter" class="ink-reader-toc-filter" placeholder="筛选章节…" aria-label="筛选章节">${tocItemsHtml}</aside>` : ''}<main class="ink-reader-main" id="ink-reader-content">${sanitized}</main></div><script>${readerScript}</script></body></html>`;
+  return `<!doctype html><html lang="zh-CN" data-reader-theme="paper"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${escapedTitle}</title><style>${pageCss}${exportBaseCss}${navigationCss}${noteCss}${customFonts}${readerCss}</style></head><body><header class="ink-reader-bar"><div class="ink-reader-bar-left">${hasToc ? '<button type="button" class="ink-reader-btn" id="ink-toc-toggle" aria-pressed="true">目录</button>' : ''}<span class="ink-reader-title">${escapedTitle}</span></div><div class="ink-reader-bar-right">${hlToolbarHtml}<input type="search" id="ink-doc-search" class="ink-reader-search" placeholder="页内检索…" aria-label="页内检索"><span id="ink-doc-search-stat" style="font-size:11px;opacity:.75"></span><button type="button" class="ink-reader-btn" data-theme-pick="paper" aria-pressed="true">素白</button><button type="button" class="ink-reader-btn" data-theme-pick="sepia" aria-pressed="false">暖宣</button><button type="button" class="ink-reader-btn" data-theme-pick="dark" aria-pressed="false">夜读</button></div></header><div class="ink-reader-shell">${hasToc ? `<aside class="ink-reader-toc" id="ink-reader-toc" aria-label="章节目录"><input type="search" id="ink-toc-filter" class="ink-reader-toc-filter" placeholder="筛选章节…" aria-label="筛选章节">${tocItemsHtml}</aside>` : ''}<main class="ink-reader-main" id="ink-reader-content">${sanitized}</main></div><div class="ink-hl-note-popover" id="ink-hl-note-popover" role="dialog" aria-label="审阅批注详情" hidden><div class="ink-hl-note-popover-head"><span>审阅批注</span><button type="button" class="ink-hl-note-popover-close" id="ink-hl-note-popover-close" aria-label="关闭批注">✕</button></div><div id="ink-hl-note-popover-body"></div></div><script>${readerScript}</script></body></html>`;
 }
 
 export async function createWord(snapshot, wordOptions = {}) {

@@ -38,32 +38,60 @@ export function mapHighlights(highlights, change, previousSource = '') {
     if (position > change.to || (position === change.to && association > 0)) return position + delta;
     return change.from + (association > 0 ? change.insert.length : 0);
   };
+  const usedInsertSpans = [];
+  const isSpanAvailable = (start, end) => !usedInsertSpans.some(s => start < s.end && end > s.start);
+  const findCandidatesInInsert = (needle, expectedOffset, prefix = '', suffix = '') => {
+    if (!needle) return -1;
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+    let searchPos = 0;
+    while (searchPos <= change.insert.length - needle.length) {
+      const idx = change.insert.indexOf(needle, searchPos);
+      if (idx < 0) break;
+      const end = idx + needle.length;
+      if (isSpanAvailable(idx, end)) {
+        let score = -Math.abs(idx - expectedOffset);
+        if (prefix) {
+          const actualPrefix = change.insert.slice(Math.max(0, idx - prefix.length), idx);
+          if (actualPrefix === prefix) score += 10000;
+          else if (actualPrefix.trim() && prefix.trim() && actualPrefix.trim() === prefix.trim()) score += 4000;
+        }
+        if (suffix) {
+          const actualSuffix = change.insert.slice(end, end + suffix.length);
+          if (actualSuffix === suffix) score += 10000;
+          else if (actualSuffix.trim() && suffix.trim() && actualSuffix.trim() === suffix.trim()) score += 4000;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = idx;
+        }
+      }
+      searchPos = idx + 1;
+    }
+    return bestIdx;
+  };
   return highlights.map(mark => {
     if (previousSource && change.from < change.to && change.insert.length > 0 && mark.from < change.to && mark.to > change.from) {
       const overlapFrom = Math.max(mark.from, change.from);
       const overlapTo = Math.min(mark.to, change.to);
       const rawQuote = previousSource.slice(overlapFrom, overlapTo);
       const cleanQuote = rawQuote.replace(/^(?:\*\*|__|~~|\*|_)+|(?:\*\*|__|~~|\*|_)+$/g, '').replace(/^`+|`+$/g, '');
+      const lineStart = Math.max(change.from, previousSource.lastIndexOf('\n', Math.max(0, overlapFrom - 1)) + 1);
+      const nextNl = previousSource.indexOf('\n', overlapTo);
+      const lineEnd = nextNl < 0 ? change.to : Math.min(change.to, nextNl);
+      const rowPrefix = previousSource.slice(lineStart, overlapFrom);
+      const rowSuffix = previousSource.slice(overlapTo, lineEnd);
+      const expectedOffset = overlapFrom - change.from;
       for (const candidate of [rawQuote, cleanQuote]) {
         if (!candidate) continue;
-        const expectedOffset = overlapFrom - change.from;
-        let bestIdx = -1;
-        let bestDist = Infinity;
-        let searchPos = 0;
-        while (searchPos <= change.insert.length - candidate.length) {
-          const idx = change.insert.indexOf(candidate, searchPos);
-          if (idx < 0) break;
-          const dist = Math.abs(idx - expectedOffset);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestIdx = idx;
-          }
-          searchPos = idx + 1;
-        }
+        const bestIdx = findCandidatesInInsert(candidate, expectedOffset, rowPrefix, rowSuffix);
         if (bestIdx >= 0) {
           const newFrom = mark.from < change.from ? mark.from : change.from + bestIdx;
           const newTo = mark.to > change.to ? mark.to + delta : change.from + bestIdx + candidate.length;
-          if (newFrom < newTo) return { ...mark, from: newFrom, to: newTo };
+          if (newFrom < newTo) {
+            usedInsertSpans.push({ start: bestIdx, end: bestIdx + candidate.length });
+            return { ...mark, from: newFrom, to: newTo };
+          }
         }
       }
     }
@@ -217,16 +245,21 @@ export function restoreHighlights(source, saved, unchanged = false) {
       continue;
     }
     const candidates = [];
+    const allOccurrences = [];
     let position = source.indexOf(mark.quote);
     while (position >= 0) {
+      allOccurrences.push(position);
       const prefixMatches = !mark.prefix || source.slice(Math.max(0, position - mark.prefix.length), position) === mark.prefix;
       const suffixMatches = !mark.suffix || source.slice(position + mark.quote.length, position + mark.quote.length + mark.suffix.length) === mark.suffix;
       if (prefixMatches && suffixMatches) candidates.push(position);
       if (candidates.length > 1) break;
       position = source.indexOf(mark.quote, position + 1);
     }
-    if (candidates.length === 1) {
-      const restored = { from: candidates[0], to: candidates[0] + mark.quote.length, color: mark.color, opacity };
+    const resolvedPos = candidates.length === 1
+      ? candidates[0]
+      : (candidates.length === 0 && allOccurrences.length === 1 ? allOccurrences[0] : -1);
+    if (resolvedPos >= 0) {
+      const restored = { from: resolvedPos, to: resolvedPos + mark.quote.length, color: mark.color, opacity };
       if (note) restored.note = note;
       highlights.push(restored);
     } else unresolved.push(mark);

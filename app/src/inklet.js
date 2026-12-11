@@ -16,7 +16,7 @@ import { LazySourceEditor } from './lazy-source-editor.js';
 import { RichEditor } from './rich-editor.js';
 import { ScrollSynchronizer } from './scroll-sync.js';
 import { ReadingPositionTracker, resolveReadingPosition } from './reading-position.js';
-import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, extractSourceHighlightSubranges, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight, TABLE_SECONDARY_ACTION_CATALOG, updateRecentTableSecondaryActions, computeTableToolbarPlacement } from './markdown.js';
+import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, extractSourceHighlightSubranges, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight, TABLE_SECONDARY_ACTION_CATALOG, updateRecentTableSecondaryActions, computeTableToolbarPlacement, findParentHeadingForOffset, stepHighlightNavigationIndex, computeScrollbarMarkerTicks, formatWorkspaceHighlightsAsMarkdown } from './markdown.js';
 import { call, assetUrl, desktop, digest, selectDocument } from './bridge.js';
 import { sample } from './sample.js';
 import { codeLanguages, codeColorDefaults, codeColorLabels, codePalette, formatCodeBlockAsCollapsible, formatCodeBlockAsBlockquote, trimCodeHighlightCache } from './code-highlighting.js';
@@ -98,6 +98,12 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.60', '多文档工作区跨文件高亮与批注汇总中心及一键笔记导出', '2026-12-12'],
+  ['0.11.59', '独立网页书内置交互批注阅读器与按色导航及浮窗批注预览', '2026-12-12'],
+  ['0.11.58', '局部快照对比仅看差异行切换与历史高亮回溯预览', '2026-12-12'],
+  ['0.11.57', '页内书签自定义重命名、所属章节徽章与滚动条标记导轨', '2026-12-12'],
+  ['0.11.56', '表格行内荧光高亮、单元格批注与排序移位零漂移重映射', '2026-12-12'],
+  ['0.11.55', '批注与高亮全文检索过滤及上/下一处顺序导航流', '2026-12-12'],
   ['0.11.54', '导出附带高亮批注汇总索引表与双栏高亮悬停双向同步', '2026-12-11'],
   ['0.11.53', '跨列表引用多块选区平滑高亮、相邻同色无损合并与微调', '2026-12-11'],
   ['0.11.52', '阅读高亮绑定审阅批注、悬停气泡预览与按色筛选批量换色', '2026-12-11'],
@@ -218,7 +224,7 @@ document.querySelector('#app').innerHTML = `
   <div class="app-body" data-outline-side="${bootOutlineSide}">
     <aside class="sidebar" id="document-sidebar" aria-label="文档导航">
       <div class="sidebar-heading workspace-tabs"><div class="nav-tabs" role="tablist" aria-label="文档导航视图"><button type="button" role="tab" data-tab="workspace">工作空间 <span id="workspace-count">0</span></button><button type="button" role="tab" data-tab="outline">目录</button><button type="button" role="tab" data-tab="marks">标记 <span id="mark-count">0</span></button></div>${button('panel-left-close', '收起文档导航', 'sidebar')}</div>
-      <div id="workspace-panel"><div class="workspace-commands">${button('folder-open', '打开多个文件', 'open')}${button('folder-plus', '打开文件夹目录', 'open-folder', 'id="open-folder-button"')}${button('save-all', '保存全部文件', 'save-workspace')}${button('arrow-up-right', '在独立窗口中打开当前文件', 'detach-file', 'id="detach-file-button"')}${button('x', '关闭全部文件', 'close-workspace')}</div><div class="workspace-search-bar"><div class="workspace-search-row">${icon('search')}<input type="search" id="workspace-search-input" class="workspace-search-input" placeholder="跨文档全文检索..." aria-label="跨文档全文检索" autocomplete="off"><button type="button" id="workspace-case-toggle" class="text-toggle workspace-mini-toggle" title="区分大小写" aria-label="跨文档区分大小写" aria-pressed="false">Aa</button><button type="button" id="workspace-regex-toggle" class="text-toggle workspace-mini-toggle" title="正则表达式" aria-label="跨文档正则表达式" aria-pressed="false">.*</button></div><div id="workspace-search-status" class="workspace-search-status" role="status" hidden></div></div><div id="workspace-search-results" class="workspace-search-results" role="list" aria-label="跨文档搜索结果" hidden></div><section id="mounted-folder-section" class="mounted-folder-section" aria-label="文件夹目录树" hidden><div class="mounted-folder-bar"><button type="button" class="mounted-folder-title-btn" id="mounted-folder-toggle" aria-expanded="true" title="展开/收起文件夹目录"><span class="mounted-folder-caret">${icon('chevron-down')}</span><span class="mounted-folder-title-icon">${icon('folder-open')}</span><span id="mounted-folder-name" class="mounted-folder-name"></span></button><div class="mounted-folder-actions">${button('file-plus-2', '在文件夹中新建文档', 'folder-new-file')}${button('folder-plus', '新建子文件夹', 'folder-new-dir')}${button('refresh-cw', '刷新目录树', 'folder-refresh')}${button('x', '关闭文件夹', 'close-folder')}</div></div><div id="mounted-folder-tree" class="mounted-folder-tree" role="tree" aria-label="文件夹文件列表"></div></section><div id="workspace-files" role="list" aria-label="已打开文件"></div></div>
+      <div id="workspace-panel"><div class="workspace-commands">${button('folder-open', '打开多个文件', 'open')}${button('folder-plus', '打开文件夹目录', 'open-folder', 'id="open-folder-button"')}${button('save-all', '保存全部文件', 'save-workspace')}${button('highlighter', '工作区跨文档高亮与批注汇总中心', 'open-workspace-marks', 'id="open-workspace-marks-button"')}${button('arrow-up-right', '在独立窗口中打开当前文件', 'detach-file', 'id="detach-file-button"')}${button('x', '关闭全部文件', 'close-workspace')}</div><div class="workspace-search-bar"><div class="workspace-search-row">${icon('search')}<input type="search" id="workspace-search-input" class="workspace-search-input" placeholder="跨文档全文检索..." aria-label="跨文档全文检索" autocomplete="off"><button type="button" id="workspace-case-toggle" class="text-toggle workspace-mini-toggle" title="区分大小写" aria-label="跨文档区分大小写" aria-pressed="false">Aa</button><button type="button" id="workspace-regex-toggle" class="text-toggle workspace-mini-toggle" title="正则表达式" aria-label="跨文档正则表达式" aria-pressed="false">.*</button></div><div id="workspace-search-status" class="workspace-search-status" role="status" hidden></div></div><div id="workspace-search-results" class="workspace-search-results" role="list" aria-label="跨文档搜索结果" hidden></div><section id="mounted-folder-section" class="mounted-folder-section" aria-label="文件夹目录树" hidden><div class="mounted-folder-bar"><button type="button" class="mounted-folder-title-btn" id="mounted-folder-toggle" aria-expanded="true" title="展开/收起文件夹目录"><span class="mounted-folder-caret">${icon('chevron-down')}</span><span class="mounted-folder-title-icon">${icon('folder-open')}</span><span id="mounted-folder-name" class="mounted-folder-name"></span></button><div class="mounted-folder-actions">${button('file-plus-2', '在文件夹中新建文档', 'folder-new-file')}${button('folder-plus', '新建子文件夹', 'folder-new-dir')}${button('refresh-cw', '刷新目录树', 'folder-refresh')}${button('x', '关闭文件夹', 'close-folder')}</div></div><div id="mounted-folder-tree" class="mounted-folder-tree" role="tree" aria-label="文件夹文件列表"></div></section><div id="workspace-files" role="list" aria-label="已打开文件"></div></div>
       <button class="current-file" id="active-file-label" data-action="document" hidden><span>${icon('file-text')}</span><span id="sidebar-file"></span></button>
       <div class="outline-filter-bar" id="outline-filter-bar" hidden><input type="search" id="outline-filter-input" class="outline-filter-input" placeholder="筛选章节..." aria-label="筛选章节" autocomplete="off"><div class="outline-depth-group" role="group" aria-label="目录展开层级"><button type="button" class="outline-depth-btn active" data-outline-depth="0" title="展开全部章节层级" aria-pressed="true">全展</button><button type="button" class="outline-depth-btn" data-outline-depth="1" title="仅展开一级标题 (H1)" aria-pressed="false">H1</button><button type="button" class="outline-depth-btn" data-outline-depth="2" title="展开至二级标题 (H2)" aria-pressed="false">H2</button><button type="button" class="outline-depth-btn outline-fold-all-toggle" id="outline-fold-all-toggle" data-action="outline-toggle-fold-all" title="一键折叠全部目录子章节（不滚动正文）" aria-label="折叠全部目录层级" aria-pressed="false">折叠全部</button></div><button type="button" class="icon-button outline-fold-btn" data-action="fold-all-headings" title="收起全部章节内容" aria-label="收起全部章节内容">${icon('chevron-up')}</button><button type="button" class="icon-button outline-fold-btn" data-action="unfold-all-headings" title="展开全部已收起章节" aria-label="展开全部已收起章节">${icon('chevron-down')}</button><button type="button" class="icon-button outline-mindmap-btn" data-action="open-mindmap" title="章节结构思维导图" aria-label="章节结构思维导图">${icon('workflow')}</button></div>
       <nav id="outline" aria-label="文档目录" hidden></nav><div id="marks-list" hidden></div>
@@ -261,6 +267,7 @@ document.querySelector('#app').innerHTML = `
         <section class="editor-pane rich-pane" aria-label="阅读面板" data-paper-mode="${bootRightPaper.family === 'dark' ? 'dark' : 'light'}" data-paper="${Boolean(bootRightPaper.paper && bootPaperTexture)}" style="${bootPaneStyle(bootRightPaper)}" ${bootRich ? '' : 'hidden'}>
           <div class="pane-heading"><span>阅读与编辑</span><div>${button('focus', '章节专注锁定（仅高亮当前小节，其余半透明弱化）', 'section-focus-lock', 'id="pane-section-focus-button" aria-pressed="false"')}${button('volume-2', '朗读本文档', 'read-aloud', 'id="pane-read-aloud-button" aria-pressed="false"')}${button('bookmark', '在当前位置添加或移除页内书签 (Ctrl+Alt+B)', 'toggle-bookmark', 'id="pane-bookmark-button"')}<span class="jump-nav-group" role="group" aria-label="文档内跳转历史">${button('chevron-left', '后退到跳转前位置 (Alt+←)', 'jump-back', 'id="jump-back-button" disabled')}${button('chevron-right', '前进到跳转后位置 (Alt+→)', 'jump-forward', 'id="jump-forward-button" disabled')}</span>${button('arrow-up-to-line', '回到文首', 'reading-start')}${button('corner-up-left', '回到上次阅读位置', 'reading-return', 'id="reading-return-button" disabled')}</div></div>
           <div id="rich-editor"></div>
+          <div id="scrollbar-marker-rail" class="scrollbar-marker-rail" aria-label="全文高亮与书签位置轨" hidden></div>
           <div id="empty-doc-watermark" class="empty-doc-watermark" aria-hidden="true" hidden>
             <div class="empty-doc-watermark-inner">
               <p class="empty-doc-watermark-title">轻快落笔，或从本地打开 Markdown 文档</p>
@@ -279,7 +286,7 @@ document.querySelector('#app').innerHTML = `
       <footer class="status-bar copyright-notice"><div class="status-left"><button type="button" class="history-trigger" data-action="open-history" aria-haspopup="dialog" aria-controls="history-dialog" title="历史记录">${icon('history')}<span>历史记录</span></button><span id="save-state"></span></div><div class="status-right"><button type="button" id="word-count" class="word-count-trigger" data-action="toggle-word-stats" aria-expanded="false" aria-controls="word-stats-popover"></button><span id="selection-count"></span><span class="status-encoding">UTF-8</span><button data-action="zoom-out" aria-label="缩小字体">${icon('zoom-out')}</button><button type="button" id="font-size" class="font-size-reset" data-action="zoom-reset" title="点击重置默认字号 (18px)" aria-label="重置默认字号">18</button><button data-action="zoom-in" aria-label="放大字体">${icon('zoom-in')}</button></div></footer>
     </main>
   </div>
-  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史与版本</h2><div class="history-mode-tabs" role="tablist" aria-label="历史模式"><button type="button" class="history-mode-tab active" role="tab" data-history-tab="recent" aria-selected="true">最近打开文档</button><button type="button" class="history-mode-tab" role="tab" data-history-tab="snapshots" aria-selected="false">当前文档时光机</button></div><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div id="snapshot-panel" class="snapshot-panel" hidden><div class="snapshot-toolbar"><span id="snapshot-doc-label" class="snapshot-doc-label"></span><button type="button" class="small-command" data-action="snapshot-record">${icon('plus')} 立即存点</button></div><div class="snapshot-split"><div id="snapshot-list" class="snapshot-list" role="listbox" aria-label="历史快照列表"></div><div class="snapshot-preview-pane"><div class="snapshot-preview-head"><span id="snapshot-diff-stats" class="snapshot-diff-stats"></span><button type="button" class="primary-command small-primary" id="snapshot-restore-btn" data-action="snapshot-restore" hidden>恢复此版本</button></div><div id="snapshot-diff-view" class="snapshot-diff-view"></div></div></div></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
+  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史与版本</h2><div class="history-mode-tabs" role="tablist" aria-label="历史模式"><button type="button" class="history-mode-tab active" role="tab" data-history-tab="recent" aria-selected="true">最近打开文档</button><button type="button" class="history-mode-tab" role="tab" data-history-tab="snapshots" aria-selected="false">当前文档时光机</button></div><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div id="snapshot-panel" class="snapshot-panel" hidden><div class="snapshot-toolbar"><span id="snapshot-doc-label" class="snapshot-doc-label"></span><button type="button" class="small-command" data-action="snapshot-record">${icon('plus')} 立即存点</button></div><div class="snapshot-split"><div id="snapshot-list" class="snapshot-list" role="listbox" aria-label="历史快照列表"></div><div class="snapshot-preview-pane"><div class="snapshot-preview-head"><div class="snapshot-preview-head-left"><span id="snapshot-diff-stats" class="snapshot-diff-stats"></span><span id="snapshot-highlights-badge" class="snapshot-highlights-badge" hidden></span></div><div class="snapshot-preview-head-actions"><button type="button" class="small-command" id="snapshot-view-mode-btn" data-action="snapshot-toggle-view" aria-pressed="false" hidden>只看变动行</button><button type="button" class="primary-command small-primary" id="snapshot-restore-btn" data-action="snapshot-restore" hidden>恢复此版本</button></div></div><div id="snapshot-highlights-preview" class="snapshot-highlights-preview" hidden></div><div id="snapshot-diff-view" class="snapshot-diff-view"></div></div></div></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
   <dialog id="history-error-dialog" class="history-error-dialog" aria-labelledby="history-error-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-error-title">无法打开文件</h2><button class="icon-button" aria-label="关闭文件提示">${icon('x')}</button></div><div class="history-error-content"><p id="history-error-message"></p><p id="history-error-path"></p></div><div class="dialog-footer"><button class="primary-command">确定</button></div></form></dialog>
   <div class="selection-tools" id="selection-tools" role="toolbar" aria-label="阅读高亮" hidden>
     <div class="selection-tools-main">
@@ -530,6 +537,37 @@ document.querySelector('#app').innerHTML = `
       <span id="command-palette-count"></span>
     </div>
   </dialog>
+  <dialog id="workspace-marks-dialog" class="workspace-marks-dialog" aria-labelledby="workspace-marks-title">
+    <form method="dialog">
+      <div class="dialog-heading">
+        <h2 id="workspace-marks-title">${icon('highlighter')}<span>工作区跨文档高亮与批注汇总中心</span></h2>
+        <button class="icon-button" aria-label="关闭跨文档批注汇总">${icon('x')}</button>
+      </div>
+      <div class="workspace-marks-toolbar">
+        <div class="workspace-marks-search-box">
+          ${icon('search')}
+          <input type="search" id="workspace-marks-search" class="workspace-marks-search" placeholder="检索跨文档摘录原文、批注或书签..." aria-label="检索跨文档高亮与批注" autocomplete="off">
+        </div>
+        <select id="workspace-marks-color" class="workspace-marks-color" aria-label="按高亮颜色筛选跨文档标记">
+          <option value="all">全部颜色与书签</option>
+          <option value="notes">仅含批注项</option>
+          <option value="bookmarks">仅页内书签</option>
+          <option value="yellow">明黄高亮</option>
+          <option value="green">青绿高亮</option>
+          <option value="blue">天蓝高亮</option>
+          <option value="pink">珊瑚高亮</option>
+          <option value="purple">丁香高亮</option>
+        </select>
+        <button type="button" class="small-command" id="workspace-marks-copy-btn" data-action="copy-workspace-highlights-markdown">${icon('copy')}<span>复制全部摘录</span></button>
+      </div>
+      <div id="workspace-marks-summary" class="workspace-marks-summary" role="status"></div>
+      <div id="workspace-marks-list" class="workspace-marks-list" role="list"></div>
+      <div class="dialog-footer">
+        <span class="workspace-marks-hint">点击任意条目即可自动切换文档并精准定位到对应段落</span>
+        <button class="primary-command">关闭</button>
+      </div>
+    </form>
+  </dialog>
   <div id="word-stats-popover" class="word-stats-popover" role="region" aria-label="字数与阅读时长统计" hidden>
     <div class="word-stats-header">
       <strong>文档字数与阅读统计</strong>
@@ -543,9 +581,17 @@ document.querySelector('#app').innerHTML = `
     <div class="highlight-index-header">
       <strong>高亮标记索引 <span id="highlight-index-count" class="highlight-index-badge">0</span></strong>
       <div class="highlight-index-actions">
+        <div class="highlight-nav-step-group" role="group" aria-label="顺序跳转高亮标记">
+          <button type="button" class="icon-button highlight-nav-step-btn" data-action="highlight-nav-prev" title="上一处高亮/批注 (Alt+[)" aria-label="上一处高亮或批注">${icon('chevron-up')}</button>
+          <button type="button" class="icon-button highlight-nav-step-btn" data-action="highlight-nav-next" title="下一处高亮/批注 (Alt+])" aria-label="下一处高亮或批注">${icon('chevron-down')}</button>
+        </div>
         <button type="button" class="small-command highlight-copy-excerpts-btn" id="highlight-copy-excerpts-btn" data-action="copy-highlights-markdown" title="按章节分组复制当前筛选的高亮标记与批注为 Markdown 摘录" hidden>${icon('copy')}<span>复制摘录</span></button>
         <button type="button" class="icon-button" data-action="close-highlight-index" aria-label="关闭高亮索引">${icon('x')}</button>
       </div>
+    </div>
+    <div class="highlight-index-search-row" id="highlight-index-search-row">
+      ${icon('search')}
+      <input type="search" id="highlight-index-search" class="highlight-index-search" placeholder="筛选摘录文字、批注或书签..." aria-label="筛选高亮与批注" autocomplete="off">
     </div>
     <div id="highlight-index-toolbar" class="highlight-index-toolbar" hidden>
       <div id="highlight-filter-pills" class="highlight-filter-pills" role="group" aria-label="按高亮颜色筛选"></div>
@@ -2635,6 +2681,10 @@ function buildCommandPaletteCatalog() {
     { id: 'cmd:shortcuts', category: '工具与设置', label: '自定义键盘快捷键…', shortcut: '', icon: 'terminal', keywords: 'shortcuts keybindings 快捷键', run: () => action('shortcuts') },
     { id: 'cmd:history', category: '工具与设置', label: '最近打开文档历史记录', shortcut: '', icon: 'history', keywords: 'recent history 历史记录 最近打开', run: () => action('open-history') },
     { id: 'cmd:toggle-bookmark', category: '阅读与标记', label: findBookmarkNearSelection() ? '移除当前行页内书签' : '在当前位置添加页内书签', shortcut: scMap['toggle-bookmark'] || 'Ctrl+Alt+B', icon: 'bookmark', keywords: 'bookmark mark 添加 移除 页内书签 书签 阅读定位', run: () => action('toggle-bookmark') },
+    { id: 'cmd:highlight-nav-next', category: '阅读与标记', label: '跳至下一处阅读高亮或页内书签', shortcut: 'Alt+]', icon: 'chevron-down', keywords: 'highlight next 下一处 高亮 批注 书签 导航', run: () => action('highlight-nav-next') },
+    { id: 'cmd:highlight-nav-prev', category: '阅读与标记', label: '跳至上一处阅读高亮或页内书签', shortcut: 'Alt+[', icon: 'chevron-up', keywords: 'highlight prev 上一处 高亮 批注 书签 导航', run: () => action('highlight-nav-prev') },
+    { id: 'cmd:open-workspace-marks', category: '阅读与标记', label: '打开跨文档高亮与批注汇总中心', shortcut: '', icon: 'highlighter', keywords: 'workspace highlights notes hub 跨文档 工作区 高亮 批注 读书笔记 汇总', run: () => action('open-workspace-marks') },
+    { id: 'cmd:copy-workspace-highlights', category: '阅读与标记', label: '复制工作区跨文档高亮与批注读书笔记 (Markdown)', shortcut: '', icon: 'copy', keywords: 'workspace copy highlights markdown 跨文档 复制 读书笔记 摘录', run: () => action('copy-workspace-highlights-markdown') },
     { id: 'cmd:jump-back', category: '阅读与标记', label: '后退到文档内跳转前位置', shortcut: 'Alt+←', icon: 'chevron-left', keywords: 'jump back history 后退 返回 跳转前 位置', run: () => action('jump-back') },
     { id: 'cmd:jump-forward', category: '阅读与标记', label: '前进到文档内跳转后位置', shortcut: 'Alt+→', icon: 'chevron-right', keywords: 'jump forward history 前进 跳转后 位置', run: () => action('jump-forward') },
     { id: 'cmd:copy-highlights', category: '阅读与标记', label: '复制全部高亮标记为 Markdown 章节摘录', shortcut: '', icon: 'highlighter', keywords: 'highlights excerpts copy markdown 高亮 标记 摘录 复制 引用', run: () => action('copy-highlights-markdown') },
@@ -2826,10 +2876,61 @@ function openWordStatsPopover(forceOpen = null) {
 }
 
 let highlightIndexFilterColor = 'all';
+let highlightIndexSearchQuery = '';
 let activeNoteEditingMarkKey = '';
+let activeBookmarkEditingId = '';
 
 function markKey(mark) {
   return `${mark.from}:${mark.to}`;
+}
+
+function matchesHighlightSearch(mark, query, source = documentSession.source) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const snippet = String(source || '').slice(mark.from, mark.to).toLowerCase();
+  const note = String(mark.note || '').toLowerCase();
+  const colorName = String(swatchNames[mark.color] || '').toLowerCase();
+  return snippet.includes(q) || note.includes(q) || colorName.includes(q);
+}
+
+function matchesBookmarkSearch(bm, query, headings = []) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const label = String(bm.label || '').toLowerCase();
+  const lineStr = `l${bm.line || 1}`;
+  const parentHeading = findParentHeadingForOffset(headings, bm.from);
+  const headingText = String(parentHeading?.text || '').toLowerCase();
+  return label.includes(q) || lineStr.includes(q) || headingText.includes(q);
+}
+
+function navigateHighlightStep(direction = 1) {
+  const marks = documentSession.highlights || [];
+  const bookmarks = ensureBookmarksLoadedForDocument();
+  const candidates = [];
+  for (const m of marks) {
+    if (highlightIndexFilterColor !== 'all' && m.color !== highlightIndexFilterColor) continue;
+    if (!matchesHighlightSearch(m, highlightIndexSearchQuery)) continue;
+    candidates.push({ kind: 'highlight', from: m.from, to: m.to, color: m.color, note: m.note || '' });
+  }
+  if (highlightIndexFilterColor === 'all') {
+    const headings = outlineOf(richEditor.parsed);
+    for (const bm of bookmarks) {
+      if (!matchesBookmarkSearch(bm, highlightIndexSearchQuery, headings)) continue;
+      candidates.push({ kind: 'bookmark', from: bm.from, to: bm.from, label: bm.label || '阅读书签', line: bm.line || 1 });
+    }
+  }
+  const stepped = stepHighlightNavigationIndex(candidates, selection.from, direction);
+  if (!stepped || !stepped.item) {
+    toast(marks.length || bookmarks.length ? '当前筛选下无匹配的高亮或书签' : '当前文档尚无阅读高亮或页内书签', true);
+    return null;
+  }
+  const item = stepped.item;
+  reveal(item.from, item.to);
+  const desc = item.kind === 'bookmark'
+    ? `书签 L${item.line}: ${item.label}`
+    : `${swatchNames[item.color] || '高亮'}${item.note ? `（批注：${item.note}）` : ''}`;
+  toast(`[${stepped.index + 1}/${stepped.total}] ${desc}`);
+  return stepped;
 }
 
 function deleteHighlightRange(from, to) {
@@ -3012,6 +3113,90 @@ function createMarkRowElement(mark, context = 'sidebar') {
   return wrap;
 }
 
+function createBookmarkRowElement(bm, context = 'sidebar', headings = []) {
+  const wrap = document.createElement('div');
+  wrap.className = 'mark-entry bookmark-entry';
+  wrap.dataset.bookmarkId = bm.id;
+  const row = document.createElement('div');
+  row.className = 'mark-row bookmark-row';
+  row.dataset.bookmarkId = bm.id;
+  const jumpBtn = document.createElement('button');
+  jumpBtn.type = 'button';
+  jumpBtn.className = 'mark-item bookmark-item';
+  jumpBtn.dataset.bookmarkFrom = String(bm.from);
+  const badge = document.createElement('span');
+  badge.className = 'bookmark-line-badge';
+  badge.textContent = `L${bm.line || 1}`;
+  jumpBtn.append(badge);
+  const parentHeading = findParentHeadingForOffset(headings, bm.from);
+  if (parentHeading?.text) {
+    const chapBadge = document.createElement('span');
+    chapBadge.className = 'bookmark-chapter-badge';
+    chapBadge.textContent = parentHeading.text.slice(0, 18);
+    chapBadge.title = `所属章节：${parentHeading.text}`;
+    jumpBtn.append(chapBadge);
+  }
+  const textSpan = document.createElement('span');
+  textSpan.className = 'bookmark-label-text';
+  textSpan.textContent = bm.label || '阅读书签';
+  jumpBtn.append(textSpan);
+  jumpBtn.title = `页内书签 · 第 ${bm.line || 1} 行${parentHeading?.text ? `（${parentHeading.text}）` : ''}：${bm.label || '阅读书签'}`;
+  jumpBtn.addEventListener('click', () => reveal(bm.from, bm.from));
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'mark-note-btn bookmark-edit-btn';
+  editBtn.title = '重命名书签备注';
+  editBtn.setAttribute('aria-label', '重命名书签备注');
+  editBtn.innerHTML = icon('pencil');
+  const editKey = `${context}:${bm.id}`;
+  editBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    activeBookmarkEditingId = activeBookmarkEditingId === editKey ? '' : editKey;
+    updateNavigation();
+    if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+  });
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'mark-delete-btn';
+  delBtn.title = '移除此页内书签';
+  delBtn.setAttribute('aria-label', '移除此页内书签');
+  delBtn.innerHTML = icon('x');
+  delBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    removeBookmarkById(bm.id);
+  });
+  row.append(jumpBtn, editBtn, delBtn);
+  wrap.append(row);
+  if (activeBookmarkEditingId === editKey) {
+    const form = document.createElement('form');
+    form.className = 'mark-note-form bookmark-edit-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'mark-note-input bookmark-edit-input';
+    input.value = bm.label || '';
+    input.placeholder = '输入书签自定义名称或备注（Enter 保存）…';
+    input.setAttribute('aria-label', '书签备注名称');
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'submit';
+    saveBtn.className = 'small-command primary-command mark-note-save-btn';
+    saveBtn.textContent = '保存';
+    saveBtn.addEventListener('click', ev => ev.stopPropagation());
+    input.addEventListener('click', ev => ev.stopPropagation());
+    form.append(input, saveBtn);
+    form.addEventListener('submit', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      editBookmarkLabelById(bm.id, input.value);
+    });
+    wrap.append(form);
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  }
+  return wrap;
+}
+
 function renderHighlightIndexPopover() {
   const pop = find('#highlight-index-popover');
   if (!pop || pop.hidden) return;
@@ -3021,19 +3206,32 @@ function renderHighlightIndexPopover() {
   const toolbarEl = find('#highlight-index-toolbar');
   const filterPillsEl = find('#highlight-filter-pills');
   const batchRecolorEl = find('#highlight-batch-recolor');
+  const searchInput = find('#highlight-index-search');
+  const searchRow = find('#highlight-index-search-row');
   const marks = documentSession.highlights || [];
   const bookmarks = ensureBookmarksLoadedForDocument();
+  const headings = outlineOf(richEditor.parsed);
+  if (searchInput && searchInput.value !== highlightIndexSearchQuery && document.activeElement !== searchInput) {
+    searchInput.value = highlightIndexSearchQuery;
+  }
+  if (searchRow) {
+    searchRow.hidden = marks.length === 0 && bookmarks.length === 0;
+  }
   if (highlightIndexFilterColor !== 'all' && !marks.some(m => m.color === highlightIndexFilterColor)) {
     highlightIndexFilterColor = 'all';
   }
-  const filteredMarks = highlightIndexFilterColor === 'all'
+  const colorFilteredMarks = highlightIndexFilterColor === 'all'
     ? marks
     : marks.filter(m => m.color === highlightIndexFilterColor);
+  const filteredMarks = colorFilteredMarks.filter(m => matchesHighlightSearch(m, highlightIndexSearchQuery));
+  const filteredBookmarks = highlightIndexFilterColor === 'all'
+    ? bookmarks.filter(bm => matchesBookmarkSearch(bm, highlightIndexSearchQuery, headings))
+    : [];
   if (countEl) countEl.textContent = String(marks.length + bookmarks.length);
   if (copyBtn) {
     copyBtn.hidden = filteredMarks.length === 0;
     const span = copyBtn.querySelector('span');
-    if (span) span.textContent = highlightIndexFilterColor === 'all' ? '复制摘录' : `复制筛选 (${filteredMarks.length})`;
+    if (span) span.textContent = (highlightIndexFilterColor === 'all' && !highlightIndexSearchQuery.trim()) ? '复制摘录' : `复制筛选 (${filteredMarks.length})`;
   }
   if (toolbarEl && filterPillsEl && batchRecolorEl) {
     toolbarEl.hidden = marks.length === 0;
@@ -3102,35 +3300,15 @@ function renderHighlightIndexPopover() {
     listEl.append(empty);
     return;
   }
-  if (highlightIndexFilterColor === 'all') {
-    for (const bm of bookmarks) {
-      const row = document.createElement('div');
-      row.className = 'mark-row bookmark-row';
-      const jumpBtn = document.createElement('button');
-      jumpBtn.type = 'button';
-      jumpBtn.className = 'mark-item bookmark-item';
-      const badge = document.createElement('span');
-      badge.className = 'bookmark-line-badge';
-      badge.textContent = `L${bm.line || 1}`;
-      const textSpan = document.createElement('span');
-      textSpan.className = 'bookmark-label-text';
-      textSpan.textContent = bm.label || '阅读书签';
-      jumpBtn.append(badge, textSpan);
-      jumpBtn.title = `页内书签 · 第 ${bm.line || 1} 行`;
-      jumpBtn.addEventListener('click', () => reveal(bm.from, bm.from));
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'mark-delete-btn';
-      delBtn.title = '移除此页内书签';
-      delBtn.setAttribute('aria-label', '移除此页内书签');
-      delBtn.innerHTML = icon('x');
-      delBtn.addEventListener('click', event => {
-        event.stopPropagation();
-        removeBookmarkById(bm.id);
-      });
-      row.append(jumpBtn, delBtn);
-      listEl.append(row);
-    }
+  if (!filteredMarks.length && !filteredBookmarks.length) {
+    const empty = document.createElement('p');
+    empty.className = 'highlight-index-empty';
+    empty.textContent = '未找到匹配的摘录文字、审阅批注或书签。';
+    listEl.append(empty);
+    return;
+  }
+  for (const bm of filteredBookmarks) {
+    listEl.append(createBookmarkRowElement(bm, 'popover', headings));
   }
   for (const mark of filteredMarks) {
     listEl.append(createMarkRowElement(mark, 'popover'));
@@ -4030,6 +4208,78 @@ function removeBookmarkById(bookmarkId) {
   syncBookmarkButtonState();
   updateNavigation();
 }
+function editBookmarkLabelById(bookmarkId, nextLabel) {
+  ensureBookmarksLoadedForDocument();
+  const bm = currentDocBookmarks.find(b => b.id === bookmarkId);
+  activeBookmarkEditingId = '';
+  if (!bm) {
+    updateNavigation();
+    if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+    return false;
+  }
+  const clean = String(nextLabel || '').trim().slice(0, 80);
+  if (!clean) {
+    updateNavigation();
+    if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+    return false;
+  }
+  bm.label = clean;
+  persistCurrentBookmarks();
+  updateNavigation();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+  toast(`已更新页内书签名称：${clean}`);
+  return true;
+}
+function renderScrollbarMarkerRail() {
+  const rail = find('#scrollbar-marker-rail');
+  if (!rail) return;
+  const marks = documentSession.highlights || [];
+  const bookmarks = ensureBookmarksLoadedForDocument();
+  if (!marks.length && !bookmarks.length) {
+    rail.hidden = true;
+    rail.replaceChildren();
+    return;
+  }
+  const ticks = computeScrollbarMarkerTicks({
+    sourceLength: documentSession.source.length,
+    highlights: marks,
+    bookmarks,
+    headings: outlineEntries,
+  });
+  if (!ticks.length) {
+    rail.hidden = true;
+    rail.replaceChildren();
+    return;
+  }
+  rail.hidden = false;
+  rail.replaceChildren();
+  for (const tick of ticks) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `scrollbar-marker-tick is-${tick.kind}`;
+    btn.dataset.markerKind = tick.kind;
+    btn.dataset.markerFrom = String(tick.from);
+    btn.dataset.markerTo = String(tick.to);
+    btn.style.top = `${(tick.ratio * 100).toFixed(2)}%`;
+    if (tick.kind === 'highlight') {
+      const hex = highlightColors[tick.color] || highlightColors.yellow;
+      btn.style.setProperty('--tick-color', hex);
+      const colorLabel = swatchNames[tick.color] || '高亮';
+      const tip = `${colorLabel}${tick.headingText ? ` · ${tick.headingText}` : ''}${tick.note ? ` · 批注：${tick.note}` : ''}`;
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
+    } else {
+      const tip = `页内书签 · ${tick.label || '阅读书签'}${tick.headingText ? `（${tick.headingText}）` : ''}`;
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
+    }
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      reveal(tick.from, tick.to);
+    });
+    rail.append(btn);
+  }
+}
 let collapsedOutlineFroms = new Set();
 let outlineFilterQuery = '';
 function currentOutlineStorageId() {
@@ -4347,54 +4597,72 @@ function updateNavigation() {
     copyAllBtn.innerHTML = `${icon('copy')}<span>复制摘录 (${highlightTotal})</span>`;
     marksBar.append(copyAllBtn);
   }
+  const hubBtn = document.createElement('button');
+  hubBtn.type = 'button';
+  hubBtn.className = 'small-command marks-workspace-hub-btn';
+  hubBtn.dataset.action = 'open-workspace-marks';
+  hubBtn.title = '打开跨文档高亮与批注汇总中心';
+  hubBtn.innerHTML = `${icon('highlighter')}<span>汇总中心</span>`;
+  marksBar.append(hubBtn);
   marks.appendChild(marksBar);
-  if (bookmarks.length > 0) {
+  if (markTotal > 0) {
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'marks-sidebar-search-row';
+    const searchIconSpan = document.createElement('span');
+    searchIconSpan.className = 'marks-sidebar-search-icon';
+    searchIconSpan.innerHTML = icon('search');
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.id = 'marks-sidebar-search';
+    searchInput.className = 'marks-sidebar-search-input';
+    searchInput.placeholder = '检索标记、批注或书签...';
+    searchInput.setAttribute('aria-label', '检索当前文档标记、批注或书签');
+    searchInput.value = highlightIndexSearchQuery;
+    searchInput.addEventListener('input', event => {
+      highlightIndexSearchQuery = event.target.value;
+      updateNavigation();
+      if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+    });
+    const navPrevBtn = document.createElement('button');
+    navPrevBtn.type = 'button';
+    navPrevBtn.className = 'icon-button highlight-nav-step-btn';
+    navPrevBtn.dataset.action = 'highlight-nav-prev';
+    navPrevBtn.title = '上一处高亮/批注 (Alt+[)';
+    navPrevBtn.setAttribute('aria-label', '上一处高亮或批注');
+    navPrevBtn.innerHTML = icon('chevron-up');
+    const navNextBtn = document.createElement('button');
+    navNextBtn.type = 'button';
+    navNextBtn.className = 'icon-button highlight-nav-step-btn';
+    navNextBtn.dataset.action = 'highlight-nav-next';
+    navNextBtn.title = '下一处高亮/批注 (Alt+])';
+    navNextBtn.setAttribute('aria-label', '下一处高亮或批注');
+    navNextBtn.innerHTML = icon('chevron-down');
+    searchWrap.append(searchIconSpan, searchInput, navPrevBtn, navNextBtn);
+    marks.appendChild(searchWrap);
+  }
+  const filteredSidebarBookmarks = bookmarks.filter(bm => matchesBookmarkSearch(bm, highlightIndexSearchQuery, outlineEntries));
+  const filteredSidebarHighlights = documentSession.highlights.filter(m => matchesHighlightSearch(m, highlightIndexSearchQuery));
+  if (filteredSidebarBookmarks.length > 0) {
     const bmHeader = document.createElement('div');
     bmHeader.className = 'marks-group-heading';
-    bmHeader.textContent = `页内书签 (${bookmarks.length})`;
+    bmHeader.textContent = `页内书签 (${filteredSidebarBookmarks.length}${filteredSidebarBookmarks.length !== bookmarks.length ? `/${bookmarks.length}` : ''})`;
     marks.appendChild(bmHeader);
-    for (const bm of bookmarks) {
-      const row = document.createElement('div');
-      row.className = 'mark-row bookmark-row';
-      row.dataset.bookmarkId = bm.id;
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'mark-item bookmark-item';
-      item.dataset.bookmarkFrom = String(bm.from);
-      const badge = document.createElement('span');
-      badge.className = 'bookmark-line-badge';
-      badge.textContent = `L${bm.line || 1}`;
-      const textSpan = document.createElement('span');
-      textSpan.className = 'bookmark-label-text';
-      textSpan.textContent = bm.label || '阅读书签';
-      item.append(badge, textSpan);
-      item.title = `跳转到第 ${bm.line || 1} 行：${bm.label || '阅读书签'}`;
-      item.addEventListener('click', () => reveal(bm.from, bm.from));
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'mark-delete-btn';
-      delBtn.title = '移除此页内书签';
-      delBtn.setAttribute('aria-label', '移除此页内书签');
-      delBtn.innerHTML = icon('x');
-      delBtn.addEventListener('click', event => {
-        event.stopPropagation();
-        removeBookmarkById(bm.id);
-      });
-      row.append(item, delBtn);
-      marks.appendChild(row);
+    for (const bm of filteredSidebarBookmarks) {
+      marks.appendChild(createBookmarkRowElement(bm, 'sidebar', outlineEntries));
     }
   }
-  if (highlightTotal > 0 && bookmarks.length > 0) {
+  if (filteredSidebarHighlights.length > 0 && filteredSidebarBookmarks.length > 0) {
     const hlHeader = document.createElement('div');
     hlHeader.className = 'marks-group-heading';
-    hlHeader.textContent = `荧光高亮 (${highlightTotal})`;
+    hlHeader.textContent = `荧光高亮 (${filteredSidebarHighlights.length}${filteredSidebarHighlights.length !== highlightTotal ? `/${highlightTotal}` : ''})`;
     marks.appendChild(hlHeader);
   }
-  for (const mark of documentSession.highlights) {
+  for (const mark of filteredSidebarHighlights) {
     marks.appendChild(createMarkRowElement(mark, 'sidebar'));
   }
   createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.8 }, root: marks });
   syncBookmarkButtonState();
+  renderScrollbarMarkerRail();
   if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
   if (documentSession.unresolved.length) {
     const notice = document.createElement('p');
@@ -5144,6 +5412,7 @@ async function refreshExternal() {
 let activeHistoryTab = 'recent';
 let selectedSnapshotId = null;
 let selectedSnapshotContent = null;
+let snapshotOnlyChangesMode = false;
 let currentDiagramCode = '';
 
 async function openHistoryModal(initialTab = 'recent') {
@@ -5205,9 +5474,22 @@ async function loadDocumentSnapshotsList() {
   const diffStats = find('#snapshot-diff-stats');
   const restoreBtn = find('#snapshot-restore-btn');
   const docLabel = find('#snapshot-doc-label');
+  const hlBadge = find('#snapshot-highlights-badge');
+  const hlPreview = find('#snapshot-highlights-preview');
+  const viewModeBtn = find('#snapshot-view-mode-btn');
   selectedSnapshotId = null;
   selectedSnapshotContent = null;
   restoreBtn.hidden = true;
+  if (hlBadge) hlBadge.hidden = true;
+  if (hlPreview) {
+    hlPreview.hidden = true;
+    hlPreview.replaceChildren();
+  }
+  if (viewModeBtn) {
+    viewModeBtn.setAttribute('aria-pressed', String(snapshotOnlyChangesMode));
+    viewModeBtn.textContent = snapshotOnlyChangesMode ? '显示上下文' : '仅看差异行';
+    viewModeBtn.classList.toggle('active', snapshotOnlyChangesMode);
+  }
   diffStats.textContent = '';
   diffView.replaceChildren();
   docLabel.textContent = documentInfo.path ? `${documentInfo.name}` : `${documentInfo.name}（未保存草稿，保存后自动记录本地快照）`;
@@ -5255,6 +5537,95 @@ async function loadDocumentSnapshotsList() {
   }
 }
 
+function renderSelectedSnapshotDiff() {
+  const diffView = find('#snapshot-diff-view');
+  const diffStats = find('#snapshot-diff-stats');
+  const restoreBtn = find('#snapshot-restore-btn');
+  const hlBadge = find('#snapshot-highlights-badge');
+  const hlPreview = find('#snapshot-highlights-preview');
+  const viewModeBtn = find('#snapshot-view-mode-btn');
+  if (!diffView || typeof selectedSnapshotContent !== 'string') return;
+  if (viewModeBtn) {
+    viewModeBtn.setAttribute('aria-pressed', String(snapshotOnlyChangesMode));
+    viewModeBtn.textContent = snapshotOnlyChangesMode ? '显示上下文' : '仅看差异行';
+    viewModeBtn.classList.toggle('active', snapshotOnlyChangesMode);
+  }
+  const serializedMarks = [
+    ...serializeHighlights(documentSession.source, documentSession.highlights),
+    ...documentSession.unresolved,
+  ];
+  if (hlBadge && hlPreview) {
+    if (serializedMarks.length > 0) {
+      const restored = restoreHighlights(selectedSnapshotContent, serializedMarks);
+      const matchedCount = restored.highlights.length;
+      hlBadge.hidden = false;
+      hlBadge.textContent = `可回溯 ${matchedCount}/${serializedMarks.length} 处高亮`;
+      hlBadge.title = `在此历史快照中可精确锚定 ${matchedCount} 处当前高亮标记（共 ${serializedMarks.length} 处）`;
+      if (matchedCount > 0) {
+        hlPreview.hidden = false;
+        hlPreview.replaceChildren();
+        const titleEl = document.createElement('span');
+        titleEl.className = 'snapshot-hl-preview-label';
+        titleEl.textContent = '快照内锚定高亮预览：';
+        hlPreview.append(titleEl);
+        for (const m of restored.highlights.slice(0, 6)) {
+          const chip = document.createElement('span');
+          chip.className = 'snapshot-hl-chip';
+          chip.style.borderLeftColor = highlightColors[m.color] || highlightColors.yellow;
+          const snip = selectedSnapshotContent.slice(m.from, m.to).replace(/\s+/g, ' ').trim().slice(0, 28);
+          chip.textContent = `${snip}${m.note ? ` (${m.note.slice(0, 12)})` : ''}`;
+          chip.title = `${swatchNames[m.color] || '高亮'}：${snip}${m.note ? ` · 批注：${m.note}` : ''}`;
+          hlPreview.append(chip);
+        }
+      } else {
+        hlPreview.hidden = true;
+        hlPreview.replaceChildren();
+      }
+    } else {
+      hlBadge.hidden = true;
+      hlPreview.hidden = true;
+      hlPreview.replaceChildren();
+    }
+  }
+  const diff = computeLineDiff(selectedSnapshotContent, documentSession.source, snapshotOnlyChangesMode ? 0 : 2);
+  diffView.replaceChildren();
+  if (diff.identical) {
+    diffStats.textContent = '与当前编辑器内容完全一致';
+    restoreBtn.hidden = true;
+    const same = document.createElement('div');
+    same.className = 'snapshot-empty';
+    same.textContent = '此快照与当前文档无任何行级差异。';
+    diffView.append(same);
+    return;
+  }
+  diffStats.innerHTML = `当前文档较此快照：<span class="diff-stat-add">+${diff.added} 行</span> <span class="diff-stat-del">-${diff.removed} 行</span>`;
+  restoreBtn.hidden = false;
+  for (const row of diff.rows) {
+    const lineEl = document.createElement('div');
+    if (row.type === 'skip') {
+      lineEl.className = 'snapshot-diff-skip';
+      lineEl.textContent = `⋯ 省略 ${row.skipped} 行未变动内容 ⋯`;
+    } else {
+      lineEl.className = `snapshot-diff-line diff-${row.type}`;
+      const sign = row.type === 'add' ? '+' : row.type === 'remove' ? '-' : ' ';
+      const num = row.lineNew ?? row.lineOld ?? '';
+      const gutter = document.createElement('span');
+      gutter.className = 'snapshot-diff-gutter';
+      gutter.textContent = `${num} ${sign}`;
+      const code = document.createElement('span');
+      code.className = 'snapshot-diff-code';
+      code.textContent = row.text || ' ';
+      lineEl.append(gutter, code);
+    }
+    diffView.append(lineEl);
+  }
+}
+
+function toggleSnapshotDiffViewMode() {
+  snapshotOnlyChangesMode = !snapshotOnlyChangesMode;
+  renderSelectedSnapshotDiff();
+}
+
 async function selectSnapshotItem(snapshotId) {
   selectedSnapshotId = snapshotId;
   for (const item of document.querySelectorAll('#snapshot-list .snapshot-item')) {
@@ -5263,7 +5634,6 @@ async function selectSnapshotItem(snapshotId) {
     item.setAttribute('aria-selected', String(active));
   }
   const diffView = find('#snapshot-diff-view');
-  const diffStats = find('#snapshot-diff-stats');
   const restoreBtn = find('#snapshot-restore-btn');
   diffView.textContent = '正在比对差异...';
   try {
@@ -5275,38 +5645,7 @@ async function selectSnapshotItem(snapshotId) {
       return;
     }
     selectedSnapshotContent = res.text;
-    const diff = computeLineDiff(res.text, documentSession.source, 2);
-    diffView.replaceChildren();
-    if (diff.identical) {
-      diffStats.textContent = '与当前编辑器内容完全一致';
-      restoreBtn.hidden = true;
-      const same = document.createElement('div');
-      same.className = 'snapshot-empty';
-      same.textContent = '此快照与当前文档无任何行级差异。';
-      diffView.append(same);
-      return;
-    }
-    diffStats.innerHTML = `当前文档较此快照：<span class="diff-stat-add">+${diff.added} 行</span> <span class="diff-stat-del">-${diff.removed} 行</span>`;
-    restoreBtn.hidden = false;
-    for (const row of diff.rows) {
-      const lineEl = document.createElement('div');
-      if (row.type === 'skip') {
-        lineEl.className = 'snapshot-diff-skip';
-        lineEl.textContent = `⋯ 省略 ${row.skipped} 行未变动内容 ⋯`;
-      } else {
-        lineEl.className = `snapshot-diff-line diff-${row.type}`;
-        const sign = row.type === 'add' ? '+' : row.type === 'remove' ? '-' : ' ';
-        const num = row.lineNew ?? row.lineOld ?? '';
-        const gutter = document.createElement('span');
-        gutter.className = 'snapshot-diff-gutter';
-        gutter.textContent = `${num} ${sign}`;
-        const code = document.createElement('span');
-        code.className = 'snapshot-diff-code';
-        code.textContent = row.text || ' ';
-        lineEl.append(gutter, code);
-      }
-      diffView.append(lineEl);
-    }
+    renderSelectedSnapshotDiff();
   } catch (error) {
     diffView.textContent = '无法读取该快照。';
     showError(error);
@@ -5335,6 +5674,273 @@ function handleRestoreSelectedSnapshot() {
   changeDocument(diff, 'command');
   find('#history-dialog').close();
   toast('已恢复至所选历史版本（可按 Ctrl+Z 撤销）');
+}
+
+let workspaceMarksFilterColor = 'all';
+let workspaceMarksSearchQuery = '';
+let cachedWorkspaceAnnotations = [];
+
+function resolveBookmarksForDocumentKey(docPath, docId, docName) {
+  const map = readBookmarksMap();
+  const candidates = [docPath, docId, docName].filter(Boolean).map(v => String(v).replaceAll('\\', '/'));
+  for (const key of candidates) {
+    if (Array.isArray(map[key]) && map[key].length > 0) {
+      return map[key].filter(b => b && typeof b.from === 'number');
+    }
+  }
+  return [];
+}
+
+async function collectWorkspaceAnnotations() {
+  richEditor.flush();
+  captureDocumentState();
+  ensureBookmarksLoadedForDocument();
+  const entries = workspaceEntries();
+  const docs = [];
+  for (const entry of entries) {
+    let source = '';
+    let highlights = [];
+    const isActive = entry.id === recoveryDocumentId;
+    if (isActive) {
+      source = documentSession.source;
+      highlights = [...documentSession.highlights];
+    } else if (entry.state?.session) {
+      source = entry.state.session.source;
+      highlights = [...entry.state.session.highlights];
+    } else {
+      try {
+        const res = await call('readSession', { documentId: entry.id });
+        if (res && typeof res.text === 'string') {
+          source = res.text;
+          const restored = restoreHighlights(res.text, res.annotations?.marks || []);
+          highlights = restored.highlights || [];
+        }
+      } catch {}
+    }
+    const name = entry.info?.name || '未命名.md';
+    const path = entry.info?.path || '';
+    const bookmarks = isActive
+      ? [...currentDocBookmarks]
+      : resolveBookmarksForDocumentKey(path, entry.id, name);
+    const headings = isActive
+      ? outlineEntries
+      : outlineOf(parseDocument(source));
+    docs.push({
+      id: entry.id,
+      name,
+      path,
+      source,
+      highlights,
+      bookmarks,
+      headings,
+    });
+  }
+  cachedWorkspaceAnnotations = docs;
+  return docs;
+}
+
+function getFilteredWorkspaceAnnotations(docs = cachedWorkspaceAnnotations) {
+  const q = String(workspaceMarksSearchQuery || '').trim().toLowerCase();
+  const colorFilter = workspaceMarksFilterColor || 'all';
+  return docs.map(doc => {
+    const docMatches = q && (doc.name.toLowerCase().includes(q) || doc.path.toLowerCase().includes(q));
+    const filteredHighlights = (doc.highlights || []).filter(m => {
+      if (colorFilter !== 'all' && m.color !== colorFilter) return false;
+      if (!q || docMatches) return true;
+      return matchesHighlightSearch(m, q, doc.source);
+    });
+    const filteredBookmarks = colorFilter === 'all'
+      ? (doc.bookmarks || []).filter(bm => {
+          if (!q || docMatches) return true;
+          return matchesBookmarkSearch(bm, q, doc.headings);
+        })
+      : [];
+    return {
+      ...doc,
+      highlights: filteredHighlights,
+      bookmarks: filteredBookmarks,
+    };
+  }).filter(d => d.highlights.length > 0 || d.bookmarks.length > 0);
+}
+
+function renderWorkspaceMarksList() {
+  const listEl = find('#workspace-marks-list');
+  const countBadge = find('#workspace-marks-total-badge');
+  const filterPillsEl = find('#workspace-marks-color-pills');
+  const copyBtn = find('#workspace-marks-copy-md');
+  if (!listEl) return;
+  const allDocs = cachedWorkspaceAnnotations || [];
+  let totalHighlights = 0;
+  let totalBookmarks = 0;
+  for (const d of allDocs) {
+    totalHighlights += (d.highlights || []).length;
+    totalBookmarks += (d.bookmarks || []).length;
+  }
+  const filteredDocs = getFilteredWorkspaceAnnotations(allDocs);
+  let shownHighlights = 0;
+  let shownBookmarks = 0;
+  for (const d of filteredDocs) {
+    shownHighlights += d.highlights.length;
+    shownBookmarks += d.bookmarks.length;
+  }
+  if (countBadge) {
+    countBadge.textContent = `${ filteredDocs.length } 篇文档 · ${ shownHighlights + shownBookmarks } 处标记`;
+  }
+  if (copyBtn) {
+    copyBtn.disabled = shownHighlights === 0 && shownBookmarks === 0;
+  }
+  if (filterPillsEl) {
+    filterPillsEl.replaceChildren();
+    const allPill = document.createElement('button');
+    allPill.type = 'button';
+    allPill.className = workspaceMarksFilterColor === 'all' ? 'highlight-filter-pill active' : 'highlight-filter-pill';
+    allPill.dataset.wsHighlightFilter = 'all';
+    allPill.textContent = `全部 (${totalHighlights + totalBookmarks})`;
+    allPill.addEventListener('click', () => {
+      workspaceMarksFilterColor = 'all';
+      renderWorkspaceMarksList();
+    });
+    filterPillsEl.append(allPill);
+    for (const [colorKey, colorHex] of Object.entries(highlightColors)) {
+      let colorCount = 0;
+      for (const d of allDocs) {
+        colorCount += (d.highlights || []).filter(m => m.color === colorKey).length;
+      }
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = workspaceMarksFilterColor === colorKey ? 'highlight-filter-pill active' : 'highlight-filter-pill';
+      pill.dataset.wsHighlightFilter = colorKey;
+      pill.disabled = colorCount === 0;
+      const dot = document.createElement('span');
+      dot.className = 'highlight-filter-dot';
+      dot.style.background = colorHex;
+      const txt = document.createElement('span');
+      txt.textContent = `${swatchNames[colorKey]} ${colorCount}`;
+      pill.append(dot, txt);
+      pill.addEventListener('click', () => {
+        workspaceMarksFilterColor = workspaceMarksFilterColor === colorKey ? 'all' : colorKey;
+        renderWorkspaceMarksList();
+      });
+      filterPillsEl.append(pill);
+    }
+  }
+  listEl.replaceChildren();
+  if (!filteredDocs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'workspace-marks-empty';
+    empty.textContent = (totalHighlights + totalBookmarks) === 0
+      ? '当前工作区各打开文档暂无高亮标记、批注或页内书签。'
+      : '未找到符合当前筛选条件的跨文档高亮、批注或书签。';
+    listEl.append(empty);
+    return;
+  }
+  for (const doc of filteredDocs) {
+    const group = document.createElement('section');
+    group.className = 'workspace-marks-doc-group';
+    group.dataset.workspaceDocId = doc.id;
+    const head = document.createElement('header');
+    head.className = 'workspace-marks-doc-head';
+    const docTitle = document.createElement('strong');
+    docTitle.className = 'workspace-marks-doc-title';
+    docTitle.textContent = doc.name;
+    const docMeta = document.createElement('span');
+    docMeta.className = 'workspace-marks-doc-meta';
+    docMeta.textContent = `${doc.highlights.length} 处高亮 · ${doc.bookmarks.length} 处书签`;
+    head.append(docTitle, docMeta);
+    group.append(head);
+    const itemsWrap = document.createElement('div');
+    itemsWrap.className = 'workspace-marks-doc-items';
+    for (const bm of doc.bookmarks) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mark-item bookmark-item workspace-mark-jump-item';
+      btn.dataset.wsJumpDoc = doc.id;
+      btn.dataset.wsJumpFrom = String(bm.from);
+      btn.dataset.wsJumpTo = String(bm.from);
+      const badge = document.createElement('span');
+      badge.className = 'bookmark-line-badge';
+      badge.textContent = `书签 L${bm.line || 1}`;
+      btn.append(badge);
+      const parentH = findParentHeadingForOffset(doc.headings, bm.from);
+      if (parentH?.text) {
+        const chap = document.createElement('span');
+        chap.className = 'bookmark-chapter-badge';
+        chap.textContent = parentH.text.slice(0, 20);
+        btn.append(chap);
+      }
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'bookmark-label-text';
+      labelSpan.textContent = bm.label || '阅读书签';
+      btn.append(labelSpan);
+      btn.addEventListener('click', async () => {
+        find('#workspace-marks-dialog')?.close();
+        if (doc.id !== recoveryDocumentId) {
+          await switchDocument(doc.id);
+        }
+        reveal(bm.from, bm.from);
+      });
+      itemsWrap.append(btn);
+    }
+    for (const m of doc.highlights) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mark-item workspace-mark-jump-item';
+      btn.dataset.wsJumpDoc = doc.id;
+      btn.dataset.wsJumpFrom = String(m.from);
+      btn.dataset.wsJumpTo = String(m.to);
+      btn.style.borderLeftColor = highlightColors[m.color] || highlightColors.yellow;
+      const snippet = doc.source.slice(m.from, m.to).replace(/\s+/g, ' ').trim();
+      const parentH = findParentHeadingForOffset(doc.headings, m.from);
+      const topLine = document.createElement('span');
+      topLine.className = 'mark-snippet-text';
+      topLine.textContent = `${parentH?.text ? `[${parentH.text.slice(0, 18)}] ` : ''}${snippet.slice(0, 120) || '（空白选区）'}`;
+      btn.append(topLine);
+      if (typeof m.note === 'string' && m.note.trim()) {
+        const noteSub = document.createElement('span');
+        noteSub.className = 'mark-note-preview';
+        noteSub.textContent = `批注：${m.note.trim()}`;
+        btn.append(noteSub);
+      }
+      btn.addEventListener('click', async () => {
+        find('#workspace-marks-dialog')?.close();
+        if (doc.id !== recoveryDocumentId) {
+          await switchDocument(doc.id);
+        }
+        reveal(m.from, m.to);
+      });
+      itemsWrap.append(btn);
+    }
+    group.append(itemsWrap);
+    listEl.append(group);
+  }
+}
+
+async function openWorkspaceMarksHub() {
+  const dlg = find('#workspace-marks-dialog');
+  if (!dlg) return;
+  const searchInput = find('#workspace-marks-search');
+  if (searchInput) searchInput.value = workspaceMarksSearchQuery;
+  if (!dlg.open) dlg.showModal();
+  await collectWorkspaceAnnotations();
+  renderWorkspaceMarksList();
+}
+
+async function copyWorkspaceHighlightsAsMarkdown() {
+  if (!cachedWorkspaceAnnotations.length) {
+    await collectWorkspaceAnnotations();
+  }
+  const filteredDocs = getFilteredWorkspaceAnnotations(cachedWorkspaceAnnotations);
+  const markdown = formatWorkspaceHighlightsAsMarkdown(filteredDocs, swatchNames);
+  if (!markdown) {
+    toast('当前工作区筛选范围暂无可导出的高亮与批注', true);
+    return '';
+  }
+  window.__lastCopiedWorkspaceHighlightsMarkdown = markdown;
+  try {
+    await navigator.clipboard?.writeText?.(markdown);
+  } catch {}
+  toast(`已汇总复制 ${filteredDocs.length} 篇文档的高亮与批注读书笔记（Markdown）`);
+  return markdown;
 }
 
 function runFormatDocumentTypography() {
@@ -7391,6 +7997,11 @@ async function action(name, payload = {}) {
   if (name === 'format-typography') { runFormatDocumentTypography(); return; }
   if (name === 'snapshot-record') { await handleRecordManualSnapshot(); return; }
   if (name === 'snapshot-restore') { handleRestoreSelectedSnapshot(); return; }
+  if (name === 'snapshot-view-mode') { toggleSnapshotDiffViewMode(); return; }
+  if (name === 'highlight-nav-prev') { navigateHighlightStep(-1); return; }
+  if (name === 'highlight-nav-next') { navigateHighlightStep(1); return; }
+  if (name === 'open-workspace-marks') { await openWorkspaceMarksHub(); return; }
+  if (name === 'copy-workspace-highlights-markdown') { await copyWorkspaceHighlightsAsMarkdown(); return; }
   if (name === 'diagram-prev') { await stepImageGallery(-1); return; }
   if (name === 'diagram-next') { await stepImageGallery(1); return; }
   if (name === 'diagram-rotate') { rotateDiagramImage90(); return; }
@@ -8854,6 +9465,39 @@ for (const wsToggle of ['#workspace-case-toggle', '#workspace-regex-toggle']) {
     scheduleWorkspaceSearch();
   });
 }
+find('#highlight-index-search')?.addEventListener('input', event => {
+  highlightIndexSearchQuery = event.target.value;
+  renderHighlightIndexPopover();
+  updateNavigation();
+});
+find('#highlight-index-search')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    if (event.currentTarget.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.value = '';
+      highlightIndexSearchQuery = '';
+      renderHighlightIndexPopover();
+      updateNavigation();
+    }
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    navigateHighlightStep(event.shiftKey ? -1 : 1);
+  }
+});
+find('#workspace-marks-search')?.addEventListener('input', event => {
+  workspaceMarksSearchQuery = event.target.value;
+  renderWorkspaceMarksList();
+});
+find('#workspace-marks-search')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && event.currentTarget.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.value = '';
+    workspaceMarksSearchQuery = '';
+    renderWorkspaceMarksList();
+  }
+});
 function renderShortcuts(overrides) {
   find('#shortcuts-list').replaceChildren();
   find('#shortcut-error').textContent = '';
@@ -9019,6 +9663,12 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     event.stopPropagation();
     navigateJumpHistory(event.key === 'ArrowLeft' ? -1 : 1);
+    return;
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
+    event.preventDefault();
+    event.stopPropagation();
+    navigateHighlightStep(event.key === '[' ? -1 : 1);
     return;
   }
   if (command) {

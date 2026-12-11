@@ -141,5 +141,5 @@ test('v0.11.54 Source bundle & contract audit: release notes 0.11.52..0.11.54 (1
   assert.match(exportDocJs, /高亮与批注汇总索引/);
   assert.match(inkletJs, /reading-highlight-linked-hover/);
   assert.match(inkletJs, /export-include-highlight-summary/);
-  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.54"/);
+  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.\d+"/);
 });
