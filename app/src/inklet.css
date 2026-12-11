@@ -1722,8 +1722,38 @@ body[data-ui-dark="true"] .inklet-table.table-freeze-first-col[data-scrolled-x="
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding-right: 26px;
+  padding-right: 50px;
   border-radius: 4px;
+}
+.mark-note-btn {
+  position: absolute;
+  top: 5px;
+  right: 27px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  color: var(--ui-muted, #738379);
+  cursor: pointer;
+  transition: opacity .14s ease, background-color .14s ease, color .14s ease;
+}
+.mark-note-btn.has-note,
+.mark-row:hover .mark-note-btn,
+.mark-row:focus-within .mark-note-btn {
+  opacity: 1;
+}
+.mark-note-btn.has-note,
+.mark-note-btn:hover {
+  color: var(--ui-accent, #2c7458);
+  background: color-mix(in srgb, var(--ui-accent, #2c7458) 12%, transparent);
+}
+.mark-note-btn svg {
+  width: 12px !important;
+  height: 12px !important;
 }
 .mark-delete-btn {
   position: absolute;
@@ -2438,4 +2468,190 @@ body[data-ui-dark="true"] .inklet-table th[data-dup-cell="true"] {
 .export-preflight-issue-btn:hover {
   border-color: var(--ui-accent, #2c7458);
   color: var(--ui-accent, #2c7458);
+}
+
+/* --- v0.11.52 ~ v0.11.54: Highlight Notes, Filter/Recolor, Multi-Block & Linked Hover --- */
+.selection-tools {
+  height: auto;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.selection-tools-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.selection-note-editor {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--border, #dce2df) 75%, transparent);
+}
+.selection-note-editor[hidden] {
+  display: none !important;
+}
+.selection-note-input {
+  flex: 1;
+  min-width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #dce2df);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #1f2e27);
+  font-size: 12px;
+}
+.highlight-nudge-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+  padding: 1px 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ui-secondary, #f2f6f3) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border, #dce2df) 75%, transparent);
+}
+.highlight-nudge-group[hidden] {
+  display: none !important;
+}
+.highlight-nudge-btn {
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ui-ink, #263830);
+  cursor: pointer;
+}
+.highlight-nudge-btn:hover {
+  background: color-mix(in srgb, var(--ui-accent, #2c7458) 14%, transparent);
+  color: var(--ui-accent, #2c7458);
+}
+.reading-highlight-has-note {
+  border-bottom: 1.5px dotted color-mix(in srgb, var(--ui-accent, #2c7458) 70%, #8a5a00);
+}
+.reading-highlight-linked-hover {
+  outline: 2px solid var(--ui-accent, #2c7458);
+  outline-offset: 1px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent, #2c7458) 22%, transparent);
+  transition: outline .12s ease, box-shadow .12s ease;
+}
+.highlight-index-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border, #dce2df) 75%, transparent);
+  background: color-mix(in srgb, var(--ui-secondary, #f3f7f4) 45%, transparent);
+}
+.highlight-index-toolbar[hidden] {
+  display: none !important;
+}
+.highlight-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.highlight-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--border, #dce2df) 85%, transparent);
+  background: var(--surface, #ffffff);
+  color: var(--ui-ink, #263830);
+  cursor: pointer;
+}
+.highlight-filter-pill.active {
+  border-color: var(--ui-accent, #2c7458);
+  background: color-mix(in srgb, var(--ui-accent, #2c7458) 14%, var(--surface, #ffffff));
+  color: var(--ui-accent, #2c7458);
+}
+.highlight-filter-pill:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.highlight-filter-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, .14);
+}
+.highlight-batch-recolor {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.highlight-recolor-label {
+  font-size: 11px;
+  color: var(--ui-muted, #697970);
+}
+.highlight-recolor-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--swatch, #f6d54a);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .18);
+  cursor: pointer;
+  transition: transform .12s ease;
+}
+.highlight-recolor-swatch:hover {
+  transform: scale(1.14);
+}
+.mark-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mark-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.mark-snippet-text {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mark-note-preview {
+  display: block;
+  font-size: 11px;
+  color: var(--ui-accent, #2c7458);
+  font-weight: 500;
+  line-height: 1.35;
+}
+.mark-note-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 6px 8px;
+}
+.mark-note-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border, #dce2df);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #1f2e27);
+  font-size: 11.5px;
+}
+.mark-note-save-btn {
+  height: 26px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
 }

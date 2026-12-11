@@ -1680,7 +1680,7 @@ test('software information is accessible and never changes the document', async 
     await expect(dialog).toContainText('\u8fbe\u82ac\u5947Vincent');
     await expect(dialog).toContainText('seveniear_7');
     await expect(dialog).not.toContainText('软件付费及维护');
-    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.51');
+    await expect(dialog.locator('.release-version').first()).toHaveText('0.11.54');
     await expect(dialog.locator('.release-date').first()).toHaveText('2026-12-11');
     await expect(dialog.locator('.about-link-button')).toContainText('官方发布页');
     await expect(dialog.locator('#auto-update-input')).toBeChecked();
@@ -5900,6 +5900,108 @@ test('v0.11.51 Highlight rendering & toggle regression: #rich-editor renders .re
   await expect.poll(() => page.evaluate(() => window.inkletTest.marks.length)).toBe(0);
   await expect(page.locator('#rich-editor .reading-highlight')).toHaveCount(0);
 });
+
+test('v0.11.52 ~ v0.11.54 Batch features: highlight notes + bubble preview, filter/batch-recolor, multi-block highlight + boundary nudge, split-pane hover linkage & export summary table', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+
+  const sampleMd = [
+    '# 迭代五十四 综合验收文档',
+    '',
+    '这是第一段用于绑定审阅批注与微调边界的核心段落文字。',
+    '',
+    '- 列表第一项跨块高亮测试',
+    '- 列表第二项跨块高亮测试',
+    '',
+    '> 引用块跨段测试内容',
+  ].join('\n');
+
+  await page.evaluate(text => window.inkletTest.load({ name: 'HighlightSuite54.md', path: 'D:/MockVault/HighlightSuite54.md', text }), sampleMd);
+
+  // 1. v0.11.52: Select text in first paragraph, paint yellow, and bind an inline review note via #selection-note-editor
+  const targetPhrase = '用于绑定审阅批注与微调边界';
+  const phrasePos = await page.evaluate(txt => window.inkletTest.source.indexOf(txt), targetPhrase);
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: phrasePos, to: phrasePos + targetPhrase.length });
+
+  const selectionTools = page.locator('#selection-tools');
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('.color-swatch[data-color="yellow"]').click();
+
+  // Re-select the highlighted span to open note editor and boundary nudge controls
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: phrasePos, to: phrasePos + targetPhrase.length });
+  await expect(selectionTools.locator('#selection-nudge-group')).toBeVisible();
+  await selectionTools.locator('#selection-note-trigger').click();
+  await expect(selectionTools.locator('#selection-note-editor')).toBeVisible();
+  await selectionTools.locator('#selection-note-input').fill('此处需补充性能基线指标');
+  await selectionTools.locator('#selection-note-editor button[type="submit"]').click();
+
+  const markAfterNote = await page.evaluate(() => window.inkletTest.marks[0]);
+  expect(markAfterNote.note).toBe('此处需补充性能基线指标');
+  await expect(page.locator('#rich-editor .reading-highlight.reading-highlight-has-note').first()).toHaveAttribute('data-highlight-note', '此处需补充性能基线指标');
+
+  // Hovering the noted highlight shows #footnote-popover with the note preview
+  await page.evaluate(() => {
+    const span = document.querySelector('#rich-editor .reading-highlight.reading-highlight-has-note');
+    span?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('#footnote-popover')).toBeVisible();
+  await expect(page.locator('#footnote-popover-body')).toContainText('此处需补充性能基线指标');
+
+  // 2. v0.11.53: Nudge highlight end boundary +1 char via #selection-nudge-group
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), { from: phrasePos, to: phrasePos + targetPhrase.length });
+  await expect(selectionTools).toBeVisible();
+  await expect(selectionTools.locator('#selection-nudge-group')).toBeVisible();
+  await selectionTools.locator('[data-highlight-nudge="end:1"]').click();
+  const markAfterNudge = await page.evaluate(() => window.inkletTest.marks[0]);
+  expect(markAfterNudge.to).toBe(phrasePos + targetPhrase.length + 1);
+
+  // 3. v0.11.53: Multi-block selection across list items and blockquote paints clean block-level subranges
+  const multiBounds = await page.evaluate(() => {
+    const s = window.inkletTest.source;
+    return {
+      from: s.indexOf('列表第一项'),
+      to: s.indexOf('引用块跨段测试内容') + '引用块跨段测试内容'.length,
+    };
+  });
+  await page.evaluate(({ from, to }) => window.inkletTest.select(from, to, 'rich'), multiBounds);
+  await expect(selectionTools).toBeVisible();
+  await selectionTools.locator('.color-swatch[data-color="green"]').click();
+
+  const marksCount = await page.evaluate(() => window.inkletTest.marks.length);
+  expect(marksCount).toBe(4); // 1 yellow + 3 green subranges (list item 1, list item 2, blockquote)
+
+  // 4. v0.11.52: Open #highlight-index-popover, filter by green, and batch-recolor filtered green highlights to blue
+  await page.locator('#highlight-index-trigger').click();
+  const hlPop = page.locator('#highlight-index-popover');
+  await expect(hlPop).toBeVisible();
+  await expect(hlPop.locator('#highlight-index-toolbar')).toBeVisible();
+  await hlPop.locator('.highlight-filter-pill[data-highlight-filter="green"]').click();
+  await expect(hlPop.locator('#highlight-index-list .mark-row')).toHaveCount(3);
+  await hlPop.locator('.highlight-recolor-swatch[data-batch-recolor="blue"]').click();
+
+  const colorsAfterBatch = await page.evaluate(() => window.inkletTest.marks.map(m => m.color));
+  expect(colorsAfterBatch).toEqual(['yellow', 'blue', 'blue', 'blue']);
+  await page.locator('#highlight-index-trigger').click();
+
+  // 5. v0.11.54: Switch to split view and verify bidirectional highlight hover linkage (.reading-highlight-linked-hover)
+  await page.locator('.view-tools [data-action="view-split"]').click();
+  await page.evaluate(() => {
+    const span = document.querySelector('#rich-editor .reading-highlight');
+    span?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('#source-editor .reading-highlight.reading-highlight-linked-hover').first()).toBeVisible();
+  await page.locator('.view-tools [data-action="rich"]').click();
+
+  // 6. v0.11.54: Open export dialog, verify #export-include-highlight-summary checkbox is available and prepareExport generates summary table
+  await page.locator('[data-action="print"]').click();
+  const exportDialog = page.locator('#export-dialog');
+  await expect(exportDialog).toBeVisible();
+  const summaryCheck = exportDialog.locator('#export-include-highlight-summary');
+  await expect(summaryCheck).toBeVisible();
+  await summaryCheck.check();
+  await expect(summaryCheck).toBeChecked();
+  await exportDialog.locator('[data-action="export-close"]').first().click();
+});
+
 
 
 

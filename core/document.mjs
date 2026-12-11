@@ -75,27 +75,132 @@ export function mapHighlights(highlights, change, previousSource = '') {
   }).filter(mark => mark.from < mark.to);
 }
 
-export function paintHighlights(highlights, from, to, color, opacity = 0.3) {
+function joinHighlightNotes(firstNote, secondNote) {
+  const a = typeof firstNote === 'string' ? firstNote.trim() : '';
+  const b = typeof secondNote === 'string' ? secondNote.trim() : '';
+  if (!a) return b;
+  if (!b || a === b) return a;
+  return `${a}；${b}`;
+}
+
+export function mergeAdjacentHighlights(highlights) {
+  if (!Array.isArray(highlights) || highlights.length <= 1) return Array.isArray(highlights) ? highlights.slice() : [];
+  const sorted = [...highlights]
+    .filter(m => m && Number.isInteger(m.from) && Number.isInteger(m.to) && m.to > m.from)
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged = [];
+  for (const mark of sorted) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.color === mark.color && prev.to >= mark.from) {
+      const combinedNote = joinHighlightNotes(prev.note, mark.note);
+      const nextMark = {
+        ...prev,
+        to: Math.max(prev.to, mark.to),
+      };
+      if (combinedNote) nextMark.note = combinedNote;
+      else delete nextMark.note;
+      merged[merged.length - 1] = nextMark;
+    } else {
+      const copy = { ...mark };
+      if (typeof copy.note === 'string') {
+        const trimmed = copy.note.trim();
+        if (trimmed) copy.note = trimmed;
+        else delete copy.note;
+      } else {
+        delete copy.note;
+      }
+      merged.push(copy);
+    }
+  }
+  return merged;
+}
+
+export function paintHighlights(highlights, from, to, color, opacity = 0.3, note = undefined) {
   if (to <= from) return highlights;
   const output = [];
+  const overlappedNotes = [];
   for (const mark of highlights) {
     if (mark.to <= from || mark.from >= to) output.push(mark);
     else {
+      if (typeof mark.note === 'string' && mark.note.trim()) overlappedNotes.push(mark.note.trim());
       if (mark.from < from) output.push({ ...mark, to: from });
       if (mark.to > to) output.push({ ...mark, from: to });
     }
   }
-  if (color && highlightColors[color]) output.push({ from, to, color, opacity: Math.max(0.15, Math.min(0.5, opacity)) });
-  return output.sort((first, second) => first.from - second.from);
+  if (color && highlightColors[color]) {
+    const newMark = { from, to, color, opacity: Math.max(0.15, Math.min(0.5, opacity)) };
+    const resolvedNote = note !== undefined
+      ? (typeof note === 'string' ? note.trim() : '')
+      : overlappedNotes.reduce((acc, item) => joinHighlightNotes(acc, item), '');
+    if (resolvedNote) newMark.note = resolvedNote;
+    output.push(newMark);
+  }
+  return mergeAdjacentHighlights(output.sort((first, second) => first.from - second.from));
+}
+
+export function setHighlightNote(highlights, from, to, note) {
+  if (!Array.isArray(highlights) || !highlights.length) return highlights;
+  const cleanNote = typeof note === 'string' ? note.trim() : '';
+  let targetIdx = highlights.findIndex(m => m.from === from && m.to === to);
+  if (targetIdx < 0) {
+    targetIdx = highlights.findIndex(m => m.from <= from && m.to >= to && (from < to ? true : m.from <= from && m.to >= from));
+  }
+  if (targetIdx < 0 && from < to) {
+    targetIdx = highlights.findIndex(m => m.from < to && m.to > from);
+  }
+  if (targetIdx < 0) return highlights;
+  return highlights.map((m, idx) => {
+    if (idx !== targetIdx) return m;
+    const copy = { ...m };
+    if (cleanNote) copy.note = cleanNote;
+    else delete copy.note;
+    return copy;
+  });
+}
+
+export function batchRecolorHighlights(highlights, targetColor, filterColor = 'all', opacity = null) {
+  if (!Array.isArray(highlights) || !highlights.length || !highlightColors[targetColor]) return highlights;
+  const updated = highlights.map(m => {
+    if (filterColor && filterColor !== 'all' && m.color !== filterColor) return m;
+    const next = { ...m, color: targetColor };
+    if (Number.isFinite(opacity)) next.opacity = Math.max(0.15, Math.min(0.5, opacity));
+    return next;
+  });
+  return mergeAdjacentHighlights(updated);
+}
+
+export function nudgeHighlightBoundary(highlights, from, to, edge, delta, sourceLength) {
+  if (!Array.isArray(highlights) || !highlights.length || !Number.isInteger(delta) || delta === 0) return highlights;
+  const maxLen = Math.max(0, Number(sourceLength) || 0);
+  let targetIdx = highlights.findIndex(m => m.from === from && m.to === to);
+  if (targetIdx < 0) {
+    targetIdx = highlights.findIndex(m => m.from <= from && m.to >= to);
+  }
+  if (targetIdx < 0) return highlights;
+  const target = highlights[targetIdx];
+  const nextFrom = edge === 'start'
+    ? Math.max(0, Math.min(target.to - 1, target.from + delta))
+    : target.from;
+  const nextTo = edge === 'end'
+    ? Math.max(target.from + 1, Math.min(maxLen, target.to + delta))
+    : target.to;
+  if (nextFrom === target.from && nextTo === target.to) return highlights;
+  const withoutTarget = highlights.filter((_, idx) => idx !== targetIdx);
+  return paintHighlights(withoutTarget, nextFrom, nextTo, target.color, target.opacity, target.note || '');
 }
 
 export function serializeHighlights(source, highlights) {
-  return highlights.map(mark => ({
-    ...mark,
-    quote: source.slice(mark.from, mark.to),
-    prefix: source.slice(Math.max(0, mark.from - 32), mark.from),
-    suffix: source.slice(mark.to, mark.to + 32),
-  }));
+  return highlights.map(mark => {
+    const entry = {
+      ...mark,
+      quote: source.slice(mark.from, mark.to),
+      prefix: source.slice(Math.max(0, mark.from - 32), mark.from),
+      suffix: source.slice(mark.to, mark.to + 32),
+    };
+    if (typeof mark.note === 'string' && mark.note.trim()) entry.note = mark.note.trim();
+    else delete entry.note;
+    return entry;
+  });
 }
 
 export function restoreHighlights(source, saved, unchanged = false) {
@@ -104,8 +209,11 @@ export function restoreHighlights(source, saved, unchanged = false) {
   for (const mark of Array.isArray(saved) ? saved : []) {
     if (!mark || !highlightColors[mark.color] || typeof mark.quote !== 'string' || !mark.quote) continue;
     const opacity = Math.max(0.15, Math.min(0.5, Number(mark.opacity) || 0.3));
+    const note = typeof mark.note === 'string' && mark.note.trim() ? mark.note.trim() : undefined;
     if (unchanged && source.slice(mark.from, mark.to) === mark.quote) {
-      highlights.push({ from: mark.from, to: mark.to, color: mark.color, opacity });
+      const restored = { from: mark.from, to: mark.to, color: mark.color, opacity };
+      if (note) restored.note = note;
+      highlights.push(restored);
       continue;
     }
     const candidates = [];
@@ -117,10 +225,13 @@ export function restoreHighlights(source, saved, unchanged = false) {
       if (candidates.length > 1) break;
       position = source.indexOf(mark.quote, position + 1);
     }
-    if (candidates.length === 1) highlights.push({ from: candidates[0], to: candidates[0] + mark.quote.length, color: mark.color, opacity });
-    else unresolved.push(mark);
+    if (candidates.length === 1) {
+      const restored = { from: candidates[0], to: candidates[0] + mark.quote.length, color: mark.color, opacity };
+      if (note) restored.note = note;
+      highlights.push(restored);
+    } else unresolved.push(mark);
   }
-  return { highlights, unresolved };
+  return { highlights: mergeAdjacentHighlights(highlights), unresolved };
 }
 
 export class DocumentSession {
@@ -161,10 +272,58 @@ export class DocumentSession {
     return true;
   }
 
-  paint(from, to, color, opacity) {
+  paint(from, to, color, opacity, note = undefined) {
     if (from < 0 || to > this.source.length || to <= from) return false;
     const beforeMarks = this.highlights;
-    const afterMarks = paintHighlights(beforeMarks, from, to, color, opacity);
+    const afterMarks = paintHighlights(beforeMarks, from, to, color, opacity, note);
+    if (JSON.stringify(beforeMarks) === JSON.stringify(afterMarks)) return false;
+    this.record({ beforeMarks, afterMarks });
+    this.highlights = afterMarks;
+    this.revision++;
+    return true;
+  }
+
+  paintRanges(ranges, color, opacity = 0.3, note = undefined) {
+    if (!Array.isArray(ranges) || !ranges.length) return false;
+    const beforeMarks = this.highlights;
+    let current = beforeMarks;
+    for (const r of ranges) {
+      if (!r || !Number.isInteger(r.from) || !Number.isInteger(r.to)) continue;
+      const from = Math.max(0, Math.min(this.source.length, r.from));
+      const to = Math.max(0, Math.min(this.source.length, r.to));
+      if (to <= from) continue;
+      current = paintHighlights(current, from, to, color, opacity, note);
+    }
+    if (JSON.stringify(beforeMarks) === JSON.stringify(current)) return false;
+    this.record({ beforeMarks, afterMarks: current });
+    this.highlights = current;
+    this.revision++;
+    return true;
+  }
+
+  setNote(from, to, note) {
+    const beforeMarks = this.highlights;
+    const afterMarks = setHighlightNote(beforeMarks, from, to, note);
+    if (JSON.stringify(beforeMarks) === JSON.stringify(afterMarks)) return false;
+    this.record({ beforeMarks, afterMarks });
+    this.highlights = afterMarks;
+    this.revision++;
+    return true;
+  }
+
+  batchRecolor(targetColor, filterColor = 'all', opacity = null) {
+    const beforeMarks = this.highlights;
+    const afterMarks = batchRecolorHighlights(beforeMarks, targetColor, filterColor, opacity);
+    if (JSON.stringify(beforeMarks) === JSON.stringify(afterMarks)) return false;
+    this.record({ beforeMarks, afterMarks });
+    this.highlights = afterMarks;
+    this.revision++;
+    return true;
+  }
+
+  nudgeBoundary(from, to, edge, delta) {
+    const beforeMarks = this.highlights;
+    const afterMarks = nudgeHighlightBoundary(beforeMarks, from, to, edge, delta, this.source.length);
     if (JSON.stringify(beforeMarks) === JSON.stringify(afterMarks)) return false;
     this.record({ beforeMarks, afterMarks });
     this.highlights = afterMarks;

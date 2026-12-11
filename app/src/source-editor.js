@@ -110,7 +110,20 @@ export class SourceEditor {
           for (const mark of options.marks()) {
             const from = Math.max(mark.from, visible.from);
             const to = Math.min(mark.to, visible.to);
-            if (from < to) ranges.push(Decoration.mark({ attributes: { style: highlightStyle(mark) }, class: 'reading-highlight' }).range(from, to));
+            if (from < to) {
+              const hasNote = typeof mark.note === 'string' && mark.note.trim().length > 0;
+              const attributes = {
+                style: highlightStyle(mark),
+                'data-highlight-from': String(mark.from),
+                'data-highlight-to': String(mark.to),
+                'data-highlight-color': String(mark.color || 'yellow'),
+              };
+              if (hasNote) attributes['data-highlight-note'] = mark.note.trim();
+              ranges.push(Decoration.mark({
+                attributes,
+                class: hasNote ? 'reading-highlight reading-highlight-has-note' : 'reading-highlight',
+              }).range(from, to));
+            }
           }
         }
         return Decoration.set(ranges, true);

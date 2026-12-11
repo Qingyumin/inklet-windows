@@ -2740,7 +2740,12 @@ export function formatHighlightsAsMarkdown({ source = '', highlights = [], title
     }
     const quoted = rawSnippet.split('\n').map(line => `> ${line.trim()}`).join('\n');
     const colorName = colorLabels[mark.color] || '';
-    currentGroup.items.push(colorName ? `${quoted} *（${colorName}）*` : quoted);
+    const noteText = typeof mark.note === 'string' ? mark.note.trim() : '';
+    let entry = colorName ? `${quoted} *（${colorName}）*` : quoted;
+    if (noteText) {
+      entry += `\n> **批注**：${noteText.replace(/\r?\n/g, ' ')}`;
+    }
+    currentGroup.items.push(entry);
   }
   if (!groups.length) return '';
   const lines = [`# ${docTitle} · 阅读高亮摘录`, ''];
@@ -2751,6 +2756,55 @@ export function formatHighlightsAsMarkdown({ source = '', highlights = [], title
     }
   }
   return lines.join('\n').trimEnd() + '\n';
+}
+
+export function extractSourceHighlightSubranges(parsed, from, to) {
+  const safeFrom = Math.max(0, Number(from) || 0);
+  const safeTo = Math.max(safeFrom, Number(to) || 0);
+  if (safeTo <= safeFrom) return [];
+  const src = String(parsed?.source || '');
+  if (!src || !Array.isArray(parsed?.runs) || !parsed.runs.length) {
+    return [{ from: safeFrom, to: safeTo }];
+  }
+  const rawSlice = src.slice(safeFrom, safeTo);
+  // Single-line plain selection without structural block prefixes stays a single range
+  if (!/[\r\n]/.test(rawSlice) && !/\|/.test(rawSlice)) {
+    return [{ from: safeFrom, to: safeTo }];
+  }
+  const overlappingRuns = [];
+  for (const run of parsed.runs) {
+    if (run.to <= safeFrom) continue;
+    if (run.from >= safeTo) break;
+    const subFrom = Math.max(safeFrom, run.from);
+    const subTo = Math.min(safeTo, run.to);
+    if (subFrom < subTo) {
+      overlappingRuns.push({
+        from: subFrom,
+        to: subTo,
+        proseFrom: run.position + (subFrom - run.from),
+        proseTo: run.position + (subTo - run.from),
+      });
+    }
+  }
+  if (!overlappingRuns.length) return [{ from: safeFrom, to: safeTo }];
+  // Group contiguous runs that belong to the same inline textblock in ProseMirror
+  // (where prose positions are contiguous and source gap has only inline syntax like **, *, `, ~~)
+  const merged = [];
+  for (const seg of overlappingRuns) {
+    const prev = merged[merged.length - 1];
+    if (prev) {
+      const gapText = src.slice(prev.to, seg.from);
+      const isInlineGap = !/[\r\n|]/.test(gapText) && /^[ \t*_~`\\]*$/.test(gapText);
+      if (isInlineGap && seg.proseFrom === prev.proseTo) {
+        prev.to = seg.to;
+        prev.proseTo = seg.proseTo;
+        continue;
+      }
+    }
+    merged.push({ from: seg.from, to: seg.to, proseFrom: seg.proseFrom, proseTo: seg.proseTo });
+  }
+  // If all segments merged into 1 and match the original span closely, return it
+  return merged.map(({ from: f, to: t }) => ({ from: f, to: t })).filter(r => r.to > r.from);
 }
 
 export function normalizeCodeBlockIndentation(rawText, tabSize = 2) {

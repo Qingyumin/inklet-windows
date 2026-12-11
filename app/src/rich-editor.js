@@ -2453,7 +2453,18 @@ export class RichEditor {
     for (const mark of marks) {
       const from = this.resolveLiveProsePos(state.doc, mark.from);
       const to = this.resolveLiveProsePos(state.doc, mark.to);
-      if (from < to) output.push(Decoration.inline(from, to, { class: 'reading-highlight', style: highlightStyle(mark) }));
+      if (from < to) {
+        const hasNote = typeof mark.note === 'string' && mark.note.trim().length > 0;
+        const attrs = {
+          class: hasNote ? 'reading-highlight reading-highlight-has-note' : 'reading-highlight',
+          style: highlightStyle(mark),
+          'data-highlight-from': String(mark.from),
+          'data-highlight-to': String(mark.to),
+          'data-highlight-color': String(mark.color || 'yellow'),
+        };
+        if (hasNote) attrs['data-highlight-note'] = mark.note.trim();
+        output.push(Decoration.inline(from, to, attrs));
+      }
     }
     return { decorations: DecorationSet.create(state.doc, output), unloadedTables };
   }

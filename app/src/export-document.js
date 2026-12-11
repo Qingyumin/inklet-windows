@@ -1,7 +1,7 @@
 import { DOMSerializer } from 'prosemirror-model';
 import { TableMap } from 'prosemirror-tables';
 import DOMPurify from 'dompurify';
-import { parseDocument, schema, documentHeadings, documentAnchors, CALLOUT_TYPES, inspectCalloutNode, parseImageLayout, prosePosition } from './markdown.js';
+import { parseDocument, schema, documentHeadings, documentAnchors, outlineOf, CALLOUT_TYPES, inspectCalloutNode, parseImageLayout, prosePosition } from './markdown.js';
 import { highlightColors } from '../../core/document.mjs';
 import { textAlignment } from './html-tables.js';
 import { renderTableOfContents } from './document-toc.js';
@@ -79,7 +79,7 @@ export function resolveWordPageSection(pageOptions = {}) {
 const exportBaseCss = `*{box-sizing:border-box}body{margin:0;color:#26332b;background:white;font-family:"Noto Serif SC","SimSun",serif;font-size:17px;line-height:1.9}main{max-width:800px;margin:0 auto;padding:30px}h1,h2,h3,h4{line-height:1.5;page-break-after:avoid}h1{font-size:28px}h2{font-size:23px;margin-top:1.6em}h3{font-size:20px}p{margin:1em 0;overflow-wrap:anywhere}strong{font-weight:700}a{color:#286b91}blockquote{margin:1.3em 0;border-left:3px solid #9aaf9d;padding-left:18px;color:#566f5b}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;margin:20px 0}td,th{border:1px solid #bdcebf;padding:8px 10px;vertical-align:top}th{background:#eef3ed}td p,th p{margin:0}.front-matter-properties{table-layout:fixed;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;break-inside:avoid;border-radius:6px;overflow:hidden}.front-matter-properties .front-matter-card-caption{caption-side:top;text-align:left;background:#e7efe8;font-size:12px;font-weight:600;color:#3d5746;padding:6px 10px;border:1px solid #bdcebf;border-bottom:0;border-radius:6px 6px 0 0}.front-matter-properties .front-matter-card-bar{display:flex;align-items:center;justify-content:space-between}.front-matter-properties .front-matter-collapse-btn{display:none}.front-matter-properties .front-matter-card-count{margin-left:6px;font-weight:500;opacity:.75}.front-matter-properties .front-matter-tag-sep{font-size:0}.front-matter-properties .front-matter-tag-pill{display:inline-block;padding:1px 7px;margin:1px 4px 1px 0;border-radius:999px;background:#e4efe8;color:#285b46;font-size:12px;font-weight:500}.front-matter-properties th{width:28%;text-align:left}.front-matter-properties td{white-space:pre-wrap;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px;line-height:1.65;background:#f3f6f2;border:1px solid #d6dfd3;padding:16px;border-radius:4px;break-inside:avoid}code{font-family:Consolas,monospace}img{max-width:100%;height:auto}svg{max-width:100%;height:auto}.math-block,.diagram-block{text-align:center;margin:20px 0;break-inside:avoid}.math-inline{display:inline-block;vertical-align:middle}.math-inline img{vertical-align:middle;max-height:2.8em}.export-graphic{display:block;margin:0 auto}li p{margin:.2em 0}.export-auto-toc{margin:0 0 26px;padding:16px 20px;border:1px solid #d6dfd3;border-radius:8px;background:#f8faf7}.export-auto-toc-title{margin:0 0 10px;font-size:16px;font-weight:700;color:#26332b;letter-spacing:.02em}@media print{main{max-width:none;padding:0}body{font-size:11pt}pre{font-size:9pt}thead{display:table-header-group}a{color:inherit}}`;
 const graphicKey = (kind, value) => kind + '\0' + value;
 const navigationCss = '.document-toc-list{list-style:none;padding:0;margin:16px 0}.document-toc-list li{margin-block:5px}.document-toc-list a{text-decoration:none;overflow-wrap:anywhere}.document-pagebreak{break-after:page;page-break-after:always;height:0;margin:0;border:0}.image-placeholder{display:block;padding:18px;border:1px dashed #9aaf9d;border-radius:4px;text-align:center;overflow-wrap:anywhere}';
-const noteCss = 'blockquote{padding:14px 18px;border:1px solid #d3e0e6;border-left:3px solid #819eae;border-radius:6px;background:#edf4f6;color:#405766;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-size:.92em;line-height:1.85}blockquote>:first-child{margin-top:0}blockquote>:last-child{margin-bottom:0}blockquote strong{color:#29495b}blockquote blockquote{background:transparent;font-size:inherit;border-top:0;border-right:0;border-bottom:0;border-radius:0}.callout-block{padding:14px 18px;border-radius:8px;border:1px solid #dbe5f0;border-left:4px solid #3b82f6;background:#f4f8fd;color:#2c3e50}.callout-header{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px;font-size:.96em}.callout-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#ffffffb8;border:1px solid currentColor;opacity:.85}.callout-note{border-color:#cfe0f5;border-left-color:#3b82f6;background:#f2f7fd;color:#1e3a5f}.callout-tip{border-color:#cce8d6;border-left-color:#22c55e;background:#f1faf4;color:#1b4d32}.callout-important{border-color:#dfd4f7;border-left-color:#8b5cf6;background:#f6f3fd;color:#3d246c}.callout-warning{border-color:#f5e1bd;border-left-color:#f59e0b;background:#fdf8ee;color:#664211}.callout-caution{border-color:#f5cece;border-left-color:#ef4444;background:#fdf2f2;color:#691e1e}.task-list-item{list-style:none;margin-left:-1.2em}.task-list-item-checked{color:#6d7f73;text-decoration:line-through}.task-export-box{display:inline-block;margin-right:6px;font-weight:700;text-decoration:none}mark.reading-highlight{color:inherit;padding:0 1px;border-radius:2px}';
+const noteCss = 'blockquote{padding:14px 18px;border:1px solid #d3e0e6;border-left:3px solid #819eae;border-radius:6px;background:#edf4f6;color:#405766;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-size:.92em;line-height:1.85}blockquote>:first-child{margin-top:0}blockquote>:last-child{margin-bottom:0}blockquote strong{color:#29495b}blockquote blockquote{background:transparent;font-size:inherit;border-top:0;border-right:0;border-bottom:0;border-radius:0}.callout-block{padding:14px 18px;border-radius:8px;border:1px solid #dbe5f0;border-left:4px solid #3b82f6;background:#f4f8fd;color:#2c3e50}.callout-header{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px;font-size:.96em}.callout-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#ffffffb8;border:1px solid currentColor;opacity:.85}.callout-note{border-color:#cfe0f5;border-left-color:#3b82f6;background:#f2f7fd;color:#1e3a5f}.callout-tip{border-color:#cce8d6;border-left-color:#22c55e;background:#f1faf4;color:#1b4d32}.callout-important{border-color:#dfd4f7;border-left-color:#8b5cf6;background:#f6f3fd;color:#3d246c}.callout-warning{border-color:#f5e1bd;border-left-color:#f59e0b;background:#fdf8ee;color:#664211}.callout-caution{border-color:#f5cece;border-left-color:#ef4444;background:#fdf2f2;color:#691e1e}.task-list-item{list-style:none;margin-left:-1.2em}.task-list-item-checked{color:#6d7f73;text-decoration:line-through}.task-export-box{display:inline-block;margin-right:6px;font-weight:700;text-decoration:none}mark.reading-highlight{color:inherit;padding:0 1px;border-radius:2px}.export-highlight-summary{margin-top:36px;padding-top:18px;border-top:2px solid #d6e2d8;break-inside:avoid}.export-highlight-summary-title{margin:0 0 12px;font-size:19px;color:#26332b}.export-highlight-summary-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.6}.export-highlight-color-pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid #bdcebf;color:#26332b}';
 const bytesFromBase64 = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
 const fontAvailability = new Map();
 
@@ -209,6 +209,46 @@ function highlightFillHex(colorKey, opacity = 0.3) {
   return mix(r) + mix(g) + mix(b);
 }
 
+const HIGHLIGHT_COLOR_LABELS = {
+  yellow: '暖黄',
+  green: '翠绿',
+  blue: '晴蓝',
+  pink: '樱粉',
+  orange: '杏橙',
+};
+
+function wrapSingleHighlightTextSegment(body, segment, mark, r, g, b, opacity) {
+  if (!segment) return false;
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.parentElement || node.parentElement.closest('pre, code, script, style, nav[data-toc], section.export-highlight-summary, mark.reading-highlight')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return (node.nodeValue || '').includes(segment) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    },
+  });
+  if (!walker.nextNode()) return false;
+  const target = walker.currentNode;
+  const val = target.nodeValue || '';
+  const idx = val.indexOf(segment);
+  if (idx < 0) return false;
+  const frag = document.createDocumentFragment();
+  if (idx > 0) frag.append(document.createTextNode(val.slice(0, idx)));
+  const mk = document.createElement('mark');
+  mk.className = 'reading-highlight';
+  mk.setAttribute('data-highlight-color', mark.color || 'yellow');
+  if (typeof mark.note === 'string' && mark.note.trim()) {
+    mk.setAttribute('data-highlight-note', mark.note.trim());
+    mk.setAttribute('title', `批注：${mark.note.trim()}`);
+  }
+  mk.style.cssText = `background-color:rgba(${r},${g},${b},${opacity});border-radius:2px`;
+  mk.textContent = segment;
+  frag.append(mk);
+  if (idx + segment.length < val.length) frag.append(document.createTextNode(val.slice(idx + segment.length)));
+  target.replaceWith(frag);
+  return true;
+}
+
 function applyHighlightsToExportBody(body, highlights) {
   if (!Array.isArray(highlights) || !highlights.length) return;
   for (const mark of highlights) {
@@ -219,43 +259,80 @@ function applyHighlightsToExportBody(body, highlights) {
     const g = parseInt(colorHex.slice(3, 5), 16);
     const b = parseInt(colorHex.slice(5, 7), 16);
     const opacity = mark.opacity || 0.3;
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (!node.parentElement || node.parentElement.closest('pre, code, script, style, nav[data-toc], mark.reading-highlight')) {
-          return NodeFilter.FILTER_REJECT;
-        }
-        return (node.nodeValue || '').includes(quote) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-      },
-    });
-    if (walker.nextNode()) {
-      const target = walker.currentNode;
-      const val = target.nodeValue || '';
-      const idx = val.indexOf(quote);
-      if (idx >= 0) {
-        const frag = document.createDocumentFragment();
-        if (idx > 0) frag.append(document.createTextNode(val.slice(0, idx)));
-        const mk = document.createElement('mark');
-        mk.className = 'reading-highlight';
-        mk.setAttribute('data-highlight-color', mark.color || 'yellow');
-        mk.style.cssText = `background-color:rgba(${r},${g},${b},${opacity});border-radius:2px`;
-        mk.textContent = quote;
-        frag.append(mk);
-        if (idx + quote.length < val.length) frag.append(document.createTextNode(val.slice(idx + quote.length)));
-        target.replaceWith(frag);
+    if (!wrapSingleHighlightTextSegment(body, quote, mark, r, g, b, opacity)) {
+      const segments = quote
+        .split(/\r?\n|\|/)
+        .map(line => line.replace(/^\s*(?:[-*+]|\d+\.|>+)\s+/, '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim())
+        .filter(Boolean);
+      for (const seg of segments) {
+        wrapSingleHighlightTextSegment(body, seg, mark, r, g, b, opacity);
       }
     }
   }
 }
 
+function appendHighlightSummaryToExportBody(body, highlights) {
+  if (!Array.isArray(highlights) || !highlights.length) return;
+  const section = document.createElement('section');
+  section.className = 'export-highlight-summary';
+  section.setAttribute('data-highlight-summary', 'true');
+  section.setAttribute('aria-label', '高亮与批注汇总索引');
+  const heading = document.createElement('h2');
+  heading.className = 'export-highlight-summary-title';
+  heading.textContent = '高亮与批注汇总索引';
+  section.append(heading);
+  const table = document.createElement('table');
+  table.className = 'export-highlight-summary-table';
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  for (const label of ['序号', '颜色', '所在章节', '高亮原文', '审阅批注']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const tbody = document.createElement('tbody');
+  highlights.forEach((mark, idx) => {
+    const tr = document.createElement('tr');
+    const tdIndex = document.createElement('td');
+    tdIndex.textContent = String(idx + 1);
+    const tdColor = document.createElement('td');
+    tdColor.textContent = HIGHLIGHT_COLOR_LABELS[mark.color] || '暖黄';
+    const tdSection = document.createElement('td');
+    tdSection.textContent = mark.sectionTitle || '引言摘录';
+    const tdQuote = document.createElement('td');
+    tdQuote.textContent = String(mark.quote || '').replace(/\s+/g, ' ').trim();
+    const tdNote = document.createElement('td');
+    tdNote.textContent = (typeof mark.note === 'string' && mark.note.trim()) ? mark.note.trim() : '—';
+    tr.append(tdIndex, tdColor, tdSection, tdQuote, tdNote);
+    tbody.append(tr);
+  });
+  table.append(thead, tbody);
+  section.append(table);
+  body.append(section);
+}
+
 export async function prepareExport(source, { title = '文档', colors = {}, typography, readAsset, allowMissingImages = false, signal, onProgress = () => {}, onYield = null, pageOptions = {}, highlights = [] } = {}) {
   const parsed = parseDocument(source);
-  const resolvedHighlights = (pageOptions?.includeHighlights !== false && Array.isArray(highlights))
-    ? highlights.map(m => ({
-        ...m,
-        quote: m.quote || source.slice(m.from, m.to),
-        proseFrom: prosePosition(parsed, m.from),
-        proseTo: prosePosition(parsed, m.to),
-      })).filter(m => m.from < m.to)
+  const outlineHeadings = outlineOf(parsed);
+  const includeHl = pageOptions?.includeHighlights !== false;
+  const includeSummary = Boolean(pageOptions?.includeHighlightSummary);
+  const resolvedHighlights = ((includeHl || includeSummary) && Array.isArray(highlights))
+    ? highlights.map(m => {
+        let activeHeading = null;
+        for (const h of outlineHeadings) {
+          if (h.from <= m.from) activeHeading = h;
+          else break;
+        }
+        return {
+          ...m,
+          quote: m.quote || source.slice(m.from, m.to),
+          note: typeof m.note === 'string' && m.note.trim() ? m.note.trim() : '',
+          sectionTitle: activeHeading ? activeHeading.text.trim() : '引言摘录',
+          proseFrom: prosePosition(parsed, m.from),
+          proseTo: prosePosition(parsed, m.to),
+        };
+      }).filter(m => m.from < m.to)
     : [];
   const body = document.createElement('main');
   body.append(DOMSerializer.fromSchema(schema).serializeFragment(parsed.doc.content));
@@ -429,7 +506,8 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
       textNode.replaceWith(frag);
     }
   }
-  if (resolvedHighlights.length) applyHighlightsToExportBody(body, resolvedHighlights);
+  if (includeHl && resolvedHighlights.length) applyHighlightsToExportBody(body, resolvedHighlights);
+  if (includeSummary && resolvedHighlights.length) appendHighlightSummaryToExportBody(body, resolvedHighlights);
   const images = new Map();
   const missingImages = new Map();
   const graphics = new Map();
@@ -928,6 +1006,53 @@ export async function createWord(snapshot, wordOptions = {}) {
     }
   }
   children.push(...await blocks(snapshot.doc));
+  if (snapshot.pageOptions?.includeHighlightSummary && Array.isArray(snapshot.highlights) && snapshot.highlights.length > 0) {
+    children.push(new Paragraph({
+      heading: HeadingLevel.HEADING_2,
+      children: [new TextRun({ text: '高亮与批注汇总索引', bold: true })],
+      spacing: { before: 360, after: 180 },
+    }));
+    const summaryColWidths = [700, 1000, 2000, 3566, 2600];
+    const summaryBorder = { style: BorderStyle.SINGLE, size: 4, color: 'BDCEBF' };
+    const summaryBorders = { top: summaryBorder, bottom: summaryBorder, left: summaryBorder, right: summaryBorder };
+    const headerLabels = ['序号', '颜色', '所在章节', '高亮原文', '审阅批注'];
+    const summaryRows = [
+      new TableRow({
+        tableHeader: true,
+        children: headerLabels.map((lbl, cIdx) => new TableCell({
+          width: { size: summaryColWidths[cIdx], type: WidthType.DXA },
+          shading: { fill: 'EEF3ED' },
+          borders: summaryBorders,
+          margins: { top: 80, bottom: 80, left: 120, right: 120 },
+          children: [new Paragraph({ style: 'InkletTableHeader', children: [new TextRun({ text: lbl, bold: true })] })],
+        })),
+      }),
+    ];
+    for (let i = 0; i < snapshot.highlights.length; i++) {
+      const hl = snapshot.highlights[i];
+      const cells = [
+        String(i + 1),
+        HIGHLIGHT_COLOR_LABELS[hl.color] || '暖黄',
+        hl.sectionTitle || '引言摘录',
+        String(hl.quote || '').replace(/\s+/g, ' ').trim(),
+        (typeof hl.note === 'string' && hl.note.trim()) ? hl.note.trim() : '—',
+      ];
+      summaryRows.push(new TableRow({
+        children: cells.map((val, cIdx) => new TableCell({
+          width: { size: summaryColWidths[cIdx], type: WidthType.DXA },
+          borders: summaryBorders,
+          margins: { top: 80, bottom: 80, left: 120, right: 120 },
+          children: [new Paragraph({ style: 'InkletTable', children: [new TextRun({ text: val })] })],
+        })),
+      }));
+    }
+    children.push(new Table({
+      rows: summaryRows,
+      columnWidths: summaryColWidths,
+      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+    }));
+  }
   await wordBudget.maybeYield();
   const wordPage = resolveWordPageSection(snapshot.pageOptions);
   const document = new Document({ title: snapshot.title, creator: '', description: '',

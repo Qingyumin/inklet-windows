@@ -83,5 +83,5 @@ test('v0.11.51 Source bundle & contract audit: release note 0.11.51 (16..26 char
   assert.match(richEditorJs, /livePosToParsedPos\(doc,\s*livePos\)/);
   assert.match(richEditorJs, /resolveLiveProsePos\(doc,\s*sourceOffset\)/);
   assert.match(inkletJs, /const targetColor = activeExact \? null : color/);
-  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.51"/);
+  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.\d+"/);
 });

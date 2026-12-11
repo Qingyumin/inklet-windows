@@ -16,7 +16,7 @@ import { LazySourceEditor } from './lazy-source-editor.js';
 import { RichEditor } from './rich-editor.js';
 import { ScrollSynchronizer } from './scroll-sync.js';
 import { ReadingPositionTracker, resolveReadingPosition } from './reading-position.js';
-import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight, TABLE_SECONDARY_ACTION_CATALOG, updateRecentTableSecondaryActions, computeTableToolbarPlacement } from './markdown.js';
+import { outlineOf, imageInsertion, wordStatistics, detailedDocumentStatistics, parseDocument, formatHighlightsAsMarkdown, extractSourceHighlightSubranges, findLastRangeBySourcePos, applySmartUrlToMarkdownSelection, normalizeCodeBlockIndentation, canFormatStructuredCodeLanguage, formatStructuredCodeSnippet, shiftMarkdownSectionHeadings, moveMarkdownTaskLine, toggleMarkdownTaskDueDate, toggleMarkdownTaskListAll, formatLocalIsoDate, nextCalloutFoldModifier, renumberDocumentFootnotes, extractHeadingSectionMarkdown, formatImageAsMarkdownOrHtml, inspectDocumentExportPreflight, TABLE_SECONDARY_ACTION_CATALOG, updateRecentTableSecondaryActions, computeTableToolbarPlacement } from './markdown.js';
 import { call, assetUrl, desktop, digest, selectDocument } from './bridge.js';
 import { sample } from './sample.js';
 import { codeLanguages, codeColorDefaults, codeColorLabels, codePalette, formatCodeBlockAsCollapsible, formatCodeBlockAsBlockquote, trimCodeHighlightCache } from './code-highlighting.js';
@@ -98,6 +98,9 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.54', '导出附带高亮批注汇总索引表与双栏高亮悬停双向同步', '2026-12-11'],
+  ['0.11.53', '跨列表引用多块选区平滑高亮、相邻同色无损合并与微调', '2026-12-11'],
+  ['0.11.52', '阅读高亮绑定审阅批注、悬停气泡预览与按色筛选批量换色', '2026-12-11'],
   ['0.11.51', '可视区空段偏移高亮实时渲染、同色开关与清除同步', '2026-12-11'],
   ['0.11.50', '表格紧凑工具条、更多二级面板、粘性避障与最近动作', '2026-12-11'],
   ['0.11.49', '高亮缓存治理、结构域查找替换、章节专注锁定与导出预检', '2026-12-10'],
@@ -278,7 +281,19 @@ document.querySelector('#app').innerHTML = `
   </div>
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-title">历史与版本</h2><div class="history-mode-tabs" role="tablist" aria-label="历史模式"><button type="button" class="history-mode-tab active" role="tab" data-history-tab="recent" aria-selected="true">最近打开文档</button><button type="button" class="history-mode-tab" role="tab" data-history-tab="snapshots" aria-selected="false">当前文档时光机</button></div><button class="icon-button" aria-label="关闭历史记录">${icon('x')}</button></div><div id="history-list" class="history-list"></div><div id="snapshot-panel" class="snapshot-panel" hidden><div class="snapshot-toolbar"><span id="snapshot-doc-label" class="snapshot-doc-label"></span><button type="button" class="small-command" data-action="snapshot-record">${icon('plus')} 立即存点</button></div><div class="snapshot-split"><div id="snapshot-list" class="snapshot-list" role="listbox" aria-label="历史快照列表"></div><div class="snapshot-preview-pane"><div class="snapshot-preview-head"><span id="snapshot-diff-stats" class="snapshot-diff-stats"></span><button type="button" class="primary-command small-primary" id="snapshot-restore-btn" data-action="snapshot-restore" hidden>恢复此版本</button></div><div id="snapshot-diff-view" class="snapshot-diff-view"></div></div></div></div><div class="dialog-footer"><span id="history-count" role="status"></span><button class="primary-command">关闭</button></div></form></dialog>
   <dialog id="history-error-dialog" class="history-error-dialog" aria-labelledby="history-error-title"><form method="dialog"><div class="dialog-heading"><h2 id="history-error-title">无法打开文件</h2><button class="icon-button" aria-label="关闭文件提示">${icon('x')}</button></div><div class="history-error-content"><p id="history-error-message"></p><p id="history-error-path"></p></div><div class="dialog-footer"><button class="primary-command">确定</button></div></form></dialog>
-  <div class="selection-tools" id="selection-tools" role="toolbar" aria-label="阅读高亮" hidden><div class="selection-format-group" role="group" aria-label="文本格式"><button type="button" class="icon-button selection-format-button" data-selection-action="bold" title="加粗选中文字" aria-label="加粗选中文字" aria-pressed="false">${icon('bold')}<span>加粗</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="italic" title="斜体选中文字" aria-label="斜体选中文字" aria-pressed="false">${icon('italic')}<span>斜体</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="strike" title="删除线选中文字" aria-label="删除线选中文字" aria-pressed="false">${icon('strikethrough')}<span>删除线</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="code" title="行内代码" aria-label="行内代码" aria-pressed="false">${icon('code-2')}<span>代码</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="link" title="插入超链接" aria-label="插入超链接" aria-pressed="false">${icon('link')}<span>链接</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="copy" title="复制选中文字" aria-label="复制选中文字">${icon('copy')}<span>复制</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="copy-rich" title="复制为富文本（带内联样式，适配公众号/飞书/Word）" aria-label="复制为富文本">${icon('file-text')}<span>富文本</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="share-card" title="生成精选长图分享卡片" aria-label="生成长图卡片">${icon('image-plus')}<span>卡片</span></button></div><span class="tool-separator"></span><div class="selection-color-group" role="group" aria-label="高亮颜色">${icon('highlighter')}${Object.entries(highlightColors).map(([name, color]) => `<button type="button" class="color-swatch" style="--swatch:${color}" data-color="${name}" title="${swatchNames[name]}高亮" aria-label="${swatchNames[name]}高亮" aria-pressed="false"></button>`).join('')}${button('eraser', '清除高亮', 'clear-highlight')}</div><span class="tool-separator"></span>${button('volume-2', '朗读选中文字', 'speak-selection')}</div>
+  <div class="selection-tools" id="selection-tools" role="toolbar" aria-label="阅读高亮" hidden>
+    <div class="selection-tools-main">
+      <div class="selection-format-group" role="group" aria-label="文本格式"><button type="button" class="icon-button selection-format-button" data-selection-action="bold" title="加粗选中文字" aria-label="加粗选中文字" aria-pressed="false">${icon('bold')}<span>加粗</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="italic" title="斜体选中文字" aria-label="斜体选中文字" aria-pressed="false">${icon('italic')}<span>斜体</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="strike" title="删除线选中文字" aria-label="删除线选中文字" aria-pressed="false">${icon('strikethrough')}<span>删除线</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="code" title="行内代码" aria-label="行内代码" aria-pressed="false">${icon('code-2')}<span>代码</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="link" title="插入超链接" aria-label="插入超链接" aria-pressed="false">${icon('link')}<span>链接</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="copy" title="复制选中文字" aria-label="复制选中文字">${icon('copy')}<span>复制</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="copy-rich" title="复制为富文本（带内联样式，适配公众号/飞书/Word）" aria-label="复制为富文本">${icon('file-text')}<span>富文本</span></button><button type="button" class="icon-button selection-format-button" data-selection-action="share-card" title="生成精选长图分享卡片" aria-label="生成长图卡片">${icon('image-plus')}<span>卡片</span></button></div>
+      <span class="tool-separator"></span>
+      <div class="selection-color-group" role="group" aria-label="高亮颜色">${icon('highlighter')}${Object.entries(highlightColors).map(([name, color]) => `<button type="button" class="color-swatch" style="--swatch:${color}" data-color="${name}" title="${swatchNames[name]}高亮" aria-label="${swatchNames[name]}高亮" aria-pressed="false"></button>`).join('')}<button type="button" class="icon-button selection-format-button highlight-note-trigger" id="selection-note-trigger" data-selection-action="highlight-note" title="为当前高亮添加或编辑审阅批注" aria-label="添加或编辑高亮批注" aria-pressed="false">${icon('pencil')}<span>批注</span></button><div class="highlight-nudge-group" id="selection-nudge-group" role="group" aria-label="微调高亮边界" hidden><button type="button" class="highlight-nudge-btn" data-highlight-nudge="start:-1" title="高亮起点左扩 1 字" aria-label="高亮起点左扩 1 字">◀起</button><button type="button" class="highlight-nudge-btn" data-highlight-nudge="start:1" title="高亮起点右缩 1 字" aria-label="高亮起点右缩 1 字">起▶</button><button type="button" class="highlight-nudge-btn" data-highlight-nudge="end:-1" title="高亮终点左缩 1 字" aria-label="高亮终点左缩 1 字">◀终</button><button type="button" class="highlight-nudge-btn" data-highlight-nudge="end:1" title="高亮终点右扩 1 字" aria-label="高亮终点右扩 1 字">终▶</button></div>${button('eraser', '清除高亮', 'clear-highlight')}</div>
+      <span class="tool-separator"></span>${button('volume-2', '朗读选中文字', 'speak-selection')}
+    </div>
+    <form class="selection-note-editor" id="selection-note-editor" hidden>
+      <input type="text" id="selection-note-input" class="selection-note-input" placeholder="输入高亮审阅批注（Enter 保存，留空清除）…" aria-label="高亮批注内容" autocomplete="off" spellcheck="false">
+      <button type="submit" class="link-tool-btn primary" data-selection-note-save title="保存批注 (Enter)">保存</button>
+      <button type="button" class="link-tool-btn" data-selection-action="cancel-note" title="收起批注 (Esc)">取消</button>
+    </form>
+  </div>
   <div class="slash-menu" id="slash-menu" role="listbox" aria-label="斜杠快捷插入菜单" hidden></div>
   <div class="image-tools" id="image-tools" role="toolbar" aria-label="图片排版工具" hidden>
     <div class="image-tool-group" role="group" aria-label="图片宽度">
@@ -433,6 +448,7 @@ document.querySelector('#app').innerHTML = `
     </div>
     <label class="checkbox-setting"><input id="export-auto-toc" type="checkbox">自动在文档首部插入章节目录（TOC）</label>
     <label class="checkbox-setting"><input id="export-include-highlights" type="checkbox" checked>导出包含阅读高亮标记（取消勾选则导出洁净终稿）</label>
+    <label class="checkbox-setting"><input id="export-include-highlight-summary" type="checkbox">文末附带高亮与批注汇总索引表（PDF / Word / HTML）</label>
     <div class="export-quick-actions"><button type="button" class="small-command" data-action="copy-doc-rich">复制全文为富文本</button><button type="button" class="small-command" data-action="open-share-card">生成分享长图卡片</button><button type="button" class="small-command" data-action="export-preflight-check">文档规范预检</button></div>
     <div id="export-preflight-banner" class="export-preflight-banner" role="region" aria-label="文档导出规范预检摘要" hidden></div>
     <p id="export-status" role="status"></p>
@@ -527,9 +543,13 @@ document.querySelector('#app').innerHTML = `
     <div class="highlight-index-header">
       <strong>高亮标记索引 <span id="highlight-index-count" class="highlight-index-badge">0</span></strong>
       <div class="highlight-index-actions">
-        <button type="button" class="small-command highlight-copy-excerpts-btn" id="highlight-copy-excerpts-btn" data-action="copy-highlights-markdown" title="按章节分组复制全部高亮标记为 Markdown 引用摘录" hidden>${icon('copy')}<span>复制摘录</span></button>
+        <button type="button" class="small-command highlight-copy-excerpts-btn" id="highlight-copy-excerpts-btn" data-action="copy-highlights-markdown" title="按章节分组复制当前筛选的高亮标记与批注为 Markdown 摘录" hidden>${icon('copy')}<span>复制摘录</span></button>
         <button type="button" class="icon-button" data-action="close-highlight-index" aria-label="关闭高亮索引">${icon('x')}</button>
       </div>
+    </div>
+    <div id="highlight-index-toolbar" class="highlight-index-toolbar" hidden>
+      <div id="highlight-filter-pills" class="highlight-filter-pills" role="group" aria-label="按高亮颜色筛选"></div>
+      <div id="highlight-batch-recolor" class="highlight-batch-recolor" role="group" aria-label="一键批量换色"></div>
     </div>
     <div id="highlight-index-list" class="highlight-index-list" role="list"></div>
   </div>
@@ -644,7 +664,7 @@ const startupDocument = startupSession ? { ...startupSession.info, id: startupSe
 let documentSession = startupSession ? DocumentSession.restore(startupSession.session) : new DocumentSession(startupDocument.text || '');
 const startupHighlights = restoreHighlights(documentSession.source, startupDocument.annotations?.marks, !!startupDocument.hash && startupDocument.annotations?.textHash === startupDocument.hash);
 if (!startupSession) { documentSession.highlights = startupHighlights.highlights; documentSession.unresolved = startupHighlights.unresolved; }
-let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, focusSpotlight: false, showReadingProgress: true, toolbarCompact: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, exportIncludeHighlights: true, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
+let settings = { leftTheme: 'white', rightTheme: 'white', backgroundPaletteVersion: 1, interfaceTheme: 'jade', ctrlWheelZoom: true, separateWindows: false, embedImages: false, imageFolderMode: 'inklet', sourceLineNumbers: true, sourceSpellcheck: false, focusSpotlight: false, showReadingProgress: true, toolbarCompact: false, exportPageSize: 'A4', exportOrientation: 'portrait', exportMargins: 'normal', exportHeaderFooter: false, exportAutoToc: false, exportIncludeHighlights: true, exportIncludeHighlightSummary: false, restoreReadingPosition: false, autoCheckUpdate: true, fontSize: 18, readingFont: 'book', headingFont: 'inherit', tableFont: 'sans', quoteFont: 'sans', codeFont: 'mono', lineHeight: 2.05, paragraphGap: 1, readingWidth: 720, readingFullWidth: false, paperTexture: true, opacity: 0.3, source: defaultSourceEnabled, rich: true, sidebar: true, outlineSide: 'left', outlineWrap: true, shortcuts: {}, focus: false, typewriter: false, syncScroll: true, searchResults: false, compress: false, speechVoice: defaultSpeechVoice, speechRate: defaultSpeechRate, speechPitch: defaultSpeechPitch, speechStopMode: 'continuous', speechSkipCode: true, speechProvider: 'edge', speechEndpoint: '', speechModel: 'tts-1', speechCustomVoice: 'alloy', speechApiKey: '' };
 settings = { ...settings, ...startupState.settings, typewriter: false };
 if (!settings.shortcuts || validateShortcuts(settings.shortcuts)) settings.shortcuts = {};
 if (startupState.settings && startupState.settings.backgroundPaletteVersion === undefined) {
@@ -2805,6 +2825,13 @@ function openWordStatsPopover(forceOpen = null) {
   renderWordStatsPopover();
 }
 
+let highlightIndexFilterColor = 'all';
+let activeNoteEditingMarkKey = '';
+
+function markKey(mark) {
+  return `${mark.from}:${mark.to}`;
+}
+
 function deleteHighlightRange(from, to) {
   if (!documentSession.paint(from, to, null, settings.opacity)) return;
   sourceEditor.refresh();
@@ -2815,10 +2842,74 @@ function deleteHighlightRange(from, to) {
   if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
 }
 
-async function copyHighlightsAsMarkdown() {
-  const marks = documentSession.highlights || [];
+function saveHighlightNoteAt(from, to, noteText) {
+  const cleanNote = String(noteText || '').trim();
+  const changedOk = documentSession.setNote(from, to, cleanNote);
+  activeNoteEditingMarkKey = '';
+  if (!changedOk) {
+    updateNavigation();
+    if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+    return false;
+  }
+  sourceEditor.refresh();
+  richEditor.refresh();
+  changed();
+  updateNavigation();
+  updateSelectionToolsState();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+  toast(cleanNote ? '已保存高亮审阅批注' : '已清除高亮批注');
+  return true;
+}
+
+function applyBatchRecolorHighlights(targetColor) {
+  if (!highlightColors[targetColor]) return false;
+  const filterColor = highlightIndexFilterColor || 'all';
+  if (!documentSession.batchRecolor(targetColor, filterColor, settings.opacity)) {
+    toast('当前筛选范围已是该高亮颜色');
+    return false;
+  }
+  if (filterColor !== 'all') {
+    highlightIndexFilterColor = targetColor;
+  }
+  sourceEditor.refresh();
+  richEditor.refresh();
+  changed();
+  updateNavigation();
+  updateSelectionToolsState();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+  toast(`已将${filterColor === 'all' ? '全部' : (swatchNames[filterColor] || '')}高亮统一换为${swatchNames[targetColor] || targetColor}`);
+  return true;
+}
+
+function nudgeActiveHighlightBoundary(edge, delta) {
+  const activeMark = documentSession.highlights.find(m => m.from < selection.to && m.to > selection.from)
+    || documentSession.highlights.find(m => m.from <= selection.from && m.to >= selection.from);
+  if (!activeMark) return false;
+  const oldFrom = activeMark.from;
+  const oldTo = activeMark.to;
+  if (!documentSession.nudgeBoundary(oldFrom, oldTo, edge, delta)) return false;
+  const updated = documentSession.highlights.find(m => (edge === 'start' ? m.to === oldTo : m.from === oldFrom))
+    || documentSession.highlights.find(m => m.from <= oldFrom && m.to >= oldTo);
+  if (updated) {
+    selection = { from: updated.from, to: updated.to };
+  }
+  sourceEditor.refresh();
+  richEditor.refresh();
+  changed();
+  updateNavigation();
+  updateSelectionToolsState();
+  if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+  return true;
+}
+
+async function copyHighlightsAsMarkdown(filterColor = null) {
+  const allMarks = documentSession.highlights || [];
+  const effectiveFilter = filterColor ?? (!find('#highlight-index-popover')?.hidden ? highlightIndexFilterColor : 'all');
+  const marks = effectiveFilter && effectiveFilter !== 'all'
+    ? allMarks.filter(m => m.color === effectiveFilter)
+    : allMarks;
   if (!marks.length) {
-    toast('当前文档暂无可复制的高亮标记', true);
+    toast('当前筛选范围暂无可复制的高亮标记', true);
     return;
   }
   const headings = outlineOf(richEditor.parsed);
@@ -2838,7 +2929,87 @@ async function copyHighlightsAsMarkdown() {
   try {
     await navigator.clipboard?.writeText?.(markdown);
   } catch {}
-  toast(`已按章节复制 ${marks.length} 处高亮摘录（Markdown）`);
+  const filterPrefix = effectiveFilter && effectiveFilter !== 'all' ? `${swatchNames[effectiveFilter] || ''}筛选下 ` : '';
+  toast(`已按章节复制 ${filterPrefix}${marks.length} 处高亮与批注摘录（Markdown）`);
+}
+
+function createMarkRowElement(mark, context = 'sidebar') {
+  const key = markKey(mark);
+  const wrap = document.createElement('div');
+  wrap.className = 'mark-entry';
+  wrap.dataset.markFrom = String(mark.from);
+  wrap.dataset.markTo = String(mark.to);
+  const row = document.createElement('div');
+  row.className = 'mark-row';
+  const jumpBtn = document.createElement('button');
+  jumpBtn.type = 'button';
+  jumpBtn.className = 'mark-item';
+  jumpBtn.style.borderLeftColor = highlightColors[mark.color] || highlightColors.yellow;
+  const snippet = documentSession.source.slice(mark.from, mark.to).replace(/\s+/g, ' ').trim();
+  const textSpan = document.createElement('span');
+  textSpan.className = 'mark-snippet-text';
+  textSpan.textContent = snippet.slice(0, 120) || '（空白选区）';
+  jumpBtn.append(textSpan);
+  if (typeof mark.note === 'string' && mark.note.trim()) {
+    const noteSub = document.createElement('span');
+    noteSub.className = 'mark-note-preview';
+    noteSub.textContent = `批注：${mark.note.trim()}`;
+    jumpBtn.append(noteSub);
+  }
+  jumpBtn.title = `${swatchNames[mark.color] || '高亮'}${mark.note ? ` · 批注：${mark.note}` : ''} · 点击定位`;
+  jumpBtn.addEventListener('click', () => {
+    reveal(mark.from, mark.to);
+  });
+  const noteBtn = document.createElement('button');
+  noteBtn.type = 'button';
+  noteBtn.className = mark.note ? 'mark-note-btn has-note' : 'mark-note-btn';
+  noteBtn.title = mark.note ? '编辑审阅批注' : '添加审阅批注';
+  noteBtn.setAttribute('aria-label', mark.note ? '编辑审阅批注' : '添加审阅批注');
+  noteBtn.innerHTML = icon('pencil');
+  noteBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    const targetKey = `${context}:${key}`;
+    activeNoteEditingMarkKey = activeNoteEditingMarkKey === targetKey ? '' : targetKey;
+    updateNavigation();
+    if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
+  });
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'mark-delete-btn';
+  delBtn.title = '移除此高亮标记';
+  delBtn.setAttribute('aria-label', '移除此高亮标记');
+  delBtn.innerHTML = icon('x');
+  delBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    deleteHighlightRange(mark.from, mark.to);
+  });
+  row.append(jumpBtn, noteBtn, delBtn);
+  wrap.append(row);
+  if (activeNoteEditingMarkKey === `${context}:${key}`) {
+    const form = document.createElement('form');
+    form.className = 'mark-note-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'mark-note-input';
+    input.value = mark.note || '';
+    input.placeholder = '输入审阅批注（Enter 保存，留空清除）…';
+    input.setAttribute('aria-label', '高亮批注内容');
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'submit';
+    saveBtn.className = 'small-command primary-command mark-note-save-btn';
+    saveBtn.textContent = '保存';
+    saveBtn.addEventListener('click', ev => ev.stopPropagation());
+    input.addEventListener('click', ev => ev.stopPropagation());
+    form.append(input, saveBtn);
+    form.addEventListener('submit', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      saveHighlightNoteAt(mark.from, mark.to, input.value);
+    });
+    wrap.append(form);
+    requestAnimationFrame(() => input.focus());
+  }
+  return wrap;
 }
 
 function renderHighlightIndexPopover() {
@@ -2847,10 +3018,82 @@ function renderHighlightIndexPopover() {
   const listEl = find('#highlight-index-list');
   const countEl = find('#highlight-index-count');
   const copyBtn = find('#highlight-copy-excerpts-btn');
+  const toolbarEl = find('#highlight-index-toolbar');
+  const filterPillsEl = find('#highlight-filter-pills');
+  const batchRecolorEl = find('#highlight-batch-recolor');
   const marks = documentSession.highlights || [];
   const bookmarks = ensureBookmarksLoadedForDocument();
+  if (highlightIndexFilterColor !== 'all' && !marks.some(m => m.color === highlightIndexFilterColor)) {
+    highlightIndexFilterColor = 'all';
+  }
+  const filteredMarks = highlightIndexFilterColor === 'all'
+    ? marks
+    : marks.filter(m => m.color === highlightIndexFilterColor);
   if (countEl) countEl.textContent = String(marks.length + bookmarks.length);
-  if (copyBtn) copyBtn.hidden = marks.length === 0;
+  if (copyBtn) {
+    copyBtn.hidden = filteredMarks.length === 0;
+    const span = copyBtn.querySelector('span');
+    if (span) span.textContent = highlightIndexFilterColor === 'all' ? '复制摘录' : `复制筛选 (${filteredMarks.length})`;
+  }
+  if (toolbarEl && filterPillsEl && batchRecolorEl) {
+    toolbarEl.hidden = marks.length === 0;
+    filterPillsEl.replaceChildren();
+    batchRecolorEl.replaceChildren();
+    if (marks.length > 0) {
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = highlightIndexFilterColor === 'all' ? 'highlight-filter-pill active' : 'highlight-filter-pill';
+      allBtn.dataset.highlightFilter = 'all';
+      allBtn.setAttribute('aria-pressed', String(highlightIndexFilterColor === 'all'));
+      allBtn.textContent = `全部 (${marks.length})`;
+      allBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        highlightIndexFilterColor = 'all';
+        renderHighlightIndexPopover();
+      });
+      filterPillsEl.append(allBtn);
+      for (const [colorKey, colorHex] of Object.entries(highlightColors)) {
+        const count = marks.filter(m => m.color === colorKey).length;
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = highlightIndexFilterColor === colorKey ? 'highlight-filter-pill active' : 'highlight-filter-pill';
+        pill.dataset.highlightFilter = colorKey;
+        pill.disabled = count === 0;
+        pill.setAttribute('aria-pressed', String(highlightIndexFilterColor === colorKey));
+        pill.title = `${swatchNames[colorKey]}高亮筛选（${count} 处）`;
+        const dot = document.createElement('span');
+        dot.className = 'highlight-filter-dot';
+        dot.style.background = colorHex;
+        const txt = document.createElement('span');
+        txt.textContent = `${swatchNames[colorKey]} ${count}`;
+        pill.append(dot, txt);
+        pill.addEventListener('click', event => {
+          event.stopPropagation();
+          highlightIndexFilterColor = highlightIndexFilterColor === colorKey ? 'all' : colorKey;
+          renderHighlightIndexPopover();
+        });
+        filterPillsEl.append(pill);
+      }
+      const recolorLabel = document.createElement('span');
+      recolorLabel.className = 'highlight-recolor-label';
+      recolorLabel.textContent = highlightIndexFilterColor === 'all' ? '批量换色：' : '筛选换色：';
+      batchRecolorEl.append(recolorLabel);
+      for (const [colorKey, colorHex] of Object.entries(highlightColors)) {
+        const swatchBtn = document.createElement('button');
+        swatchBtn.type = 'button';
+        swatchBtn.className = 'highlight-recolor-swatch';
+        swatchBtn.dataset.batchRecolor = colorKey;
+        swatchBtn.style.setProperty('--swatch', colorHex);
+        swatchBtn.title = `将${highlightIndexFilterColor === 'all' ? '全部' : swatchNames[highlightIndexFilterColor]}高亮统一换为${swatchNames[colorKey]}`;
+        swatchBtn.setAttribute('aria-label', `批量换为${swatchNames[colorKey]}`);
+        swatchBtn.addEventListener('click', event => {
+          event.stopPropagation();
+          applyBatchRecolorHighlights(colorKey);
+        });
+        batchRecolorEl.append(swatchBtn);
+      }
+    }
+  }
   listEl.replaceChildren();
   if (!marks.length && !bookmarks.length) {
     const empty = document.createElement('p');
@@ -2859,59 +3102,38 @@ function renderHighlightIndexPopover() {
     listEl.append(empty);
     return;
   }
-  for (const bm of bookmarks) {
-    const row = document.createElement('div');
-    row.className = 'mark-row bookmark-row';
-    const jumpBtn = document.createElement('button');
-    jumpBtn.type = 'button';
-    jumpBtn.className = 'mark-item bookmark-item';
-    const badge = document.createElement('span');
-    badge.className = 'bookmark-line-badge';
-    badge.textContent = `L${bm.line || 1}`;
-    const textSpan = document.createElement('span');
-    textSpan.className = 'bookmark-label-text';
-    textSpan.textContent = bm.label || '阅读书签';
-    jumpBtn.append(badge, textSpan);
-    jumpBtn.title = `页内书签 · 第 ${bm.line || 1} 行`;
-    jumpBtn.addEventListener('click', () => reveal(bm.from, bm.from));
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'mark-delete-btn';
-    delBtn.title = '移除此页内书签';
-    delBtn.setAttribute('aria-label', '移除此页内书签');
-    delBtn.innerHTML = icon('x');
-    delBtn.addEventListener('click', event => {
-      event.stopPropagation();
-      removeBookmarkById(bm.id);
-    });
-    row.append(jumpBtn, delBtn);
-    listEl.append(row);
+  if (highlightIndexFilterColor === 'all') {
+    for (const bm of bookmarks) {
+      const row = document.createElement('div');
+      row.className = 'mark-row bookmark-row';
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'mark-item bookmark-item';
+      const badge = document.createElement('span');
+      badge.className = 'bookmark-line-badge';
+      badge.textContent = `L${bm.line || 1}`;
+      const textSpan = document.createElement('span');
+      textSpan.className = 'bookmark-label-text';
+      textSpan.textContent = bm.label || '阅读书签';
+      jumpBtn.append(badge, textSpan);
+      jumpBtn.title = `页内书签 · 第 ${bm.line || 1} 行`;
+      jumpBtn.addEventListener('click', () => reveal(bm.from, bm.from));
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'mark-delete-btn';
+      delBtn.title = '移除此页内书签';
+      delBtn.setAttribute('aria-label', '移除此页内书签');
+      delBtn.innerHTML = icon('x');
+      delBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        removeBookmarkById(bm.id);
+      });
+      row.append(jumpBtn, delBtn);
+      listEl.append(row);
+    }
   }
-  for (const mark of marks) {
-    const row = document.createElement('div');
-    row.className = 'mark-row';
-    const jumpBtn = document.createElement('button');
-    jumpBtn.type = 'button';
-    jumpBtn.className = 'mark-item';
-    jumpBtn.style.borderLeftColor = highlightColors[mark.color] || highlightColors.yellow;
-    const snippet = documentSession.source.slice(mark.from, mark.to).replace(/\s+/g, ' ').trim();
-    jumpBtn.textContent = snippet.slice(0, 120) || '（空白选区）';
-    jumpBtn.title = `${swatchNames[mark.color] || '高亮'} · 点击定位`;
-    jumpBtn.addEventListener('click', () => {
-      reveal(mark.from, mark.to);
-    });
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'mark-delete-btn';
-    delBtn.title = '移除此高亮标记';
-    delBtn.setAttribute('aria-label', '移除此高亮标记');
-    delBtn.innerHTML = icon('x');
-    delBtn.addEventListener('click', event => {
-      event.stopPropagation();
-      deleteHighlightRange(mark.from, mark.to);
-    });
-    row.append(jumpBtn, delBtn);
-    listEl.append(row);
+  for (const mark of filteredMarks) {
+    listEl.append(createMarkRowElement(mark, 'popover'));
   }
   createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.8 }, root: listEl });
 }
@@ -3528,6 +3750,15 @@ function detectSourceInlineFormats(from, to) {
   return { bold, italic, strike, code, link };
 }
 
+function getActiveSelectionHighlightMark() {
+  const from = Math.min(selection.from, selection.to);
+  const to = Math.max(selection.from, selection.to);
+  if (from < to) {
+    return documentSession.highlights.find(m => m.from < to && m.to > from) || null;
+  }
+  return documentSession.highlights.find(m => m.from <= from && m.to >= from) || null;
+}
+
 function updateSelectionToolsState() {
   const toolbar = find('#selection-tools');
   if (!toolbar) return;
@@ -3539,11 +3770,22 @@ function updateSelectionToolsState() {
       btn.setAttribute('aria-pressed', String(!!formats[key]));
     }
   }
-  const activeMark = documentSession.highlights.find(m => m.from < selection.to && m.to > selection.from);
+  const activeMark = getActiveSelectionHighlightMark();
   for (const swatch of toolbar.querySelectorAll('.color-swatch[data-color]')) {
     const isMatched = activeMark?.color === swatch.dataset.color;
     swatch.classList.toggle('active', isMatched);
     swatch.setAttribute('aria-pressed', String(isMatched));
+  }
+  const noteTrigger = find('#selection-note-trigger');
+  if (noteTrigger) {
+    const hasNote = Boolean(activeMark?.note && String(activeMark.note).trim());
+    noteTrigger.classList.toggle('active', hasNote);
+    noteTrigger.setAttribute('aria-pressed', String(hasNote));
+    noteTrigger.title = hasNote ? `编辑高亮批注：${activeMark.note}` : '为当前高亮添加审阅批注';
+  }
+  const nudgeGroup = find('#selection-nudge-group');
+  if (nudgeGroup) {
+    nudgeGroup.hidden = !activeMark;
   }
 }
 
@@ -3598,6 +3840,8 @@ function setSelection(from, to) {
     const toolbar = find('#selection-tools');
     if (!hasSelectedText() || find('dialog[open]') || document.activeElement?.closest('.search-panel, .search-results-panel')) { toolbar.hidden = true; return; }
     try {
+      const fnPop = find('#footnote-popover');
+      if (fnPop) fnPop.hidden = true;
       const anchor = activePane === 'source' ? sourceEditor.anchor : richEditor.anchor;
       updateSelectionToolsState();
       toolbar.hidden = false;
@@ -3611,7 +3855,7 @@ function setSelection(from, to) {
   if (activePane === 'source' || !settings.rich) scheduleOutlineFollow();
   if (!find('#word-stats-popover')?.hidden) renderWordStatsPopover();
 }
-function paint(color) {
+function paint(color, keepToolbarOpen = false) {
   richEditor.flush();
   let from = Math.max(0, Math.min(selection.from, selection.to));
   let to = Math.min(documentSession.source.length, Math.max(selection.from, selection.to));
@@ -3629,13 +3873,19 @@ function paint(color) {
       to = overlapping.to;
     }
   }
-  const activeExact = color !== null && from < to
-    ? documentSession.highlights.find(m => m.from <= from && m.to >= to && m.color === color)
-    : null;
+  const subranges = color !== null && from < to
+    ? extractSourceHighlightSubranges(richEditor.parsed, from, to)
+    : [{ from, to }];
+  const activeExact = color !== null && from < to && subranges.length > 0 && subranges.every(r =>
+    documentSession.highlights.some(m => m.from <= r.from && m.to >= r.to && m.color === color)
+  );
   const targetColor = activeExact ? null : color;
-  if (!documentSession.paint(from, to, targetColor, settings.opacity)) {
-    find('#selection-tools').hidden = true;
-    return;
+  const painted = targetColor !== null && subranges.length > 1
+    ? documentSession.paintRanges(subranges, targetColor, settings.opacity)
+    : documentSession.paint(from, to, targetColor, settings.opacity);
+  if (!painted) {
+    if (!keepToolbarOpen) find('#selection-tools').hidden = true;
+    return false;
   }
   sourceEditor.refresh();
   richEditor.refresh();
@@ -3643,7 +3893,12 @@ function paint(color) {
   updateNavigation();
   updateSelectionToolsState();
   if (!find('#highlight-index-popover')?.hidden) renderHighlightIndexPopover();
-  find('#selection-tools').hidden = true;
+  if (!keepToolbarOpen) {
+    const noteEditor = find('#selection-note-editor');
+    if (noteEditor) noteEditor.hidden = true;
+    find('#selection-tools').hidden = true;
+  }
+  return true;
 }
 function readBookmarksMap() {
   try {
@@ -4136,26 +4391,7 @@ function updateNavigation() {
     marks.appendChild(hlHeader);
   }
   for (const mark of documentSession.highlights) {
-    const row = document.createElement('div');
-    row.className = 'mark-row';
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'mark-item';
-    item.style.borderLeftColor = highlightColors[mark.color];
-    item.textContent = documentSession.source.slice(mark.from, mark.to).slice(0, 120);
-    item.addEventListener('click', () => reveal(mark.from, mark.to));
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'mark-delete-btn';
-    delBtn.title = '移除此高亮标记';
-    delBtn.setAttribute('aria-label', '移除此高亮标记');
-    delBtn.innerHTML = icon('x');
-    delBtn.addEventListener('click', event => {
-      event.stopPropagation();
-      deleteHighlightRange(mark.from, mark.to);
-    });
-    row.append(item, delBtn);
-    marks.appendChild(row);
+    marks.appendChild(createMarkRowElement(mark, 'sidebar'));
   }
   createIcons({ icons: iconSet, nameAttr: 'data-lucide', attrs: { 'stroke-width': 1.8 }, root: marks });
   syncBookmarkButtonState();
@@ -4589,6 +4825,7 @@ function applySettings(persist = true) {
   if (find('#export-header-footer')) find('#export-header-footer').checked = settings.exportHeaderFooter === true;
   if (find('#export-auto-toc')) find('#export-auto-toc').checked = settings.exportAutoToc === true;
   if (find('#export-include-highlights')) find('#export-include-highlights').checked = settings.exportIncludeHighlights !== false;
+  if (find('#export-include-highlight-summary')) find('#export-include-highlight-summary').checked = settings.exportIncludeHighlightSummary === true;
   if (find('#auto-update-input')) find('#auto-update-input').checked = settings.autoCheckUpdate !== false;
   settings.speechVoice = normalizeSpeechVoice(settings.speechVoice);
   settings.speechRate = normalizeSpeechRate(settings.speechRate);
@@ -7303,13 +7540,17 @@ async function action(name, payload = {}) {
 document.addEventListener('pointerdown', event => {
   const file = event.target.closest('[data-document-open]');
   if (multipleWindows && file && event.button === 0 && !incomingTransfer && !detaching) dragCandidate = { id: file.dataset.documentOpen, x: event.clientX, y: event.clientY };
-  if (event.target.closest('.toolbar,.selection-tools,.table-tools,.link-tools-bar,.image-tools') && !event.target.closest('.table-affix-input')) event.preventDefault();
-  if (!event.target.closest('.selection-tools')) find('#selection-tools').hidden = true;
+  if (event.target.closest('.toolbar,.selection-tools,.table-tools,.link-tools-bar,.image-tools') && !event.target.closest('.table-affix-input,.selection-note-input')) event.preventDefault();
+  if (!event.target.closest('.selection-tools')) {
+    find('#selection-tools').hidden = true;
+    const noteEditor = find('#selection-note-editor');
+    if (noteEditor) noteEditor.hidden = true;
+  }
   if (!event.target.closest('.link-tools, #rich-editor a[href]')) hideLinkTools();
   if (!event.target.closest('.image-tools, #rich-editor img.document-image')) hideImageTools(true);
 });
 document.addEventListener('mousedown', event => {
-  if (event.target.closest('.toolbar,.selection-tools,.table-tools,.link-tools-bar,.image-tools') && !event.target.closest('.table-affix-input')) event.preventDefault();
+  if (event.target.closest('.toolbar,.selection-tools,.table-tools,.link-tools-bar,.image-tools') && !event.target.closest('.table-affix-input,.selection-note-input')) event.preventDefault();
 });
 document.addEventListener('pointermove', event => {
   if (!dragCandidate || !(event.buttons & 1) || draggingFile || Math.hypot(event.clientX - dragCandidate.x, event.clientY - dragCandidate.y) < 8) return;
@@ -7742,10 +7983,107 @@ find('#rich-editor').addEventListener('mouseover', event => {
     actionsEl.hidden = true;
     pop.hidden = false;
     positionReferencePopover(pop, anchorLink);
+    return;
+  }
+  const hlSpan = event.target.closest('.reading-highlight[data-highlight-from][data-highlight-to]');
+  if (hlSpan) {
+    syncLinkedHighlightHover(hlSpan, 'rich');
+    const noteText = hlSpan.getAttribute('data-highlight-note');
+    if (noteText && noteText.trim()) {
+      clearTimeout(footnoteHideTimer);
+      activePopoverFootnoteId = '';
+      const pop = find('#footnote-popover');
+      delete pop.dataset.brokenAnchor;
+      pop.dataset.interactive = 'true';
+      pop.setAttribute('aria-label', '高亮批注预览');
+      const colorKey = hlSpan.getAttribute('data-highlight-color') || 'yellow';
+      find('#footnote-popover-badge').textContent = `${swatchNames[colorKey] || '高亮'}批注`;
+      find('#footnote-popover-hint').textContent = '审阅批注';
+      find('#footnote-popover-title').hidden = true;
+      find('#footnote-popover-body').textContent = noteText.trim();
+      const actionsEl = find('#footnote-popover-actions');
+      actionsEl.replaceChildren();
+      const fromNum = Number(hlSpan.getAttribute('data-highlight-from'));
+      const toNum = Number(hlSpan.getAttribute('data-highlight-to'));
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'footnote-popover-btn primary';
+      editBtn.textContent = '定位并编辑批注';
+      editBtn.addEventListener('click', () => {
+        pop.hidden = true;
+        reveal(fromNum, toNum);
+        selection = { from: fromNum, to: toNum };
+        updateSelectionToolsState();
+        const toolbar = find('#selection-tools');
+        const noteForm = find('#selection-note-editor');
+        const noteInput = find('#selection-note-input');
+        if (toolbar && noteForm && noteInput) {
+          toolbar.hidden = false;
+          noteForm.hidden = false;
+          noteForm.dataset.markFrom = String(fromNum);
+          noteForm.dataset.markTo = String(toNum);
+          noteInput.value = noteText;
+          requestAnimationFrame(() => noteInput.focus());
+        }
+      });
+      actionsEl.append(editBtn);
+      actionsEl.hidden = false;
+      pop.hidden = false;
+      positionReferencePopover(pop, hlSpan);
+    }
   }
 });
+
+function clearLinkedHighlightHover() {
+  for (const el of document.querySelectorAll('.reading-highlight-linked-hover')) {
+    el.classList.remove('reading-highlight-linked-hover');
+  }
+}
+
+function syncLinkedHighlightHover(targetEl, originPane) {
+  clearLinkedHighlightHover();
+  if (!targetEl) return;
+  const from = targetEl.getAttribute('data-highlight-from');
+  const to = targetEl.getAttribute('data-highlight-to');
+  if (from === null || to === null) return;
+  const peerSelector = originPane === 'rich'
+    ? `#source-editor .reading-highlight[data-highlight-from="${from}"][data-highlight-to="${to}"]`
+    : `#rich-editor .reading-highlight[data-highlight-from="${from}"][data-highlight-to="${to}"]`;
+  const selfSelector = originPane === 'rich'
+    ? `#rich-editor .reading-highlight[data-highlight-from="${from}"][data-highlight-to="${to}"]`
+    : `#source-editor .reading-highlight[data-highlight-from="${from}"][data-highlight-to="${to}"]`;
+  for (const el of document.querySelectorAll(peerSelector)) {
+    el.classList.add('reading-highlight-linked-hover');
+  }
+  for (const el of document.querySelectorAll(selfSelector)) {
+    el.classList.add('reading-highlight-linked-hover');
+  }
+}
+
+find('#source-editor').addEventListener('mouseover', event => {
+  const hlEl = event.target.closest('.reading-highlight[data-highlight-from][data-highlight-to]');
+  if (hlEl) {
+    syncLinkedHighlightHover(hlEl, 'source');
+  }
+});
+
+find('#source-editor').addEventListener('mouseout', event => {
+  const hlEl = event.target.closest('.reading-highlight[data-highlight-from][data-highlight-to]');
+  if (!hlEl) return;
+  const rel = event.relatedTarget;
+  if (rel && hlEl.contains(rel)) return;
+  clearLinkedHighlightHover();
+});
+
 find('#rich-editor').addEventListener('mouseout', event => {
-  const hovered = event.target.closest('[data-footnote-ref], [data-equation-reference], a[href^="#"]:not([data-heading-index])');
+  const hlOut = event.target.closest('.reading-highlight[data-highlight-from][data-highlight-to]');
+  if (hlOut) {
+    const rel = event.relatedTarget;
+    if (!rel || !hlOut.contains(rel)) {
+      clearLinkedHighlightHover();
+    }
+  }
+  const hovered = event.target.closest('[data-footnote-ref], [data-equation-reference], a[href^="#"]:not([data-heading-index]), .reading-highlight[data-highlight-note]');
   if (!hovered) return;
   const rel = event.relatedTarget;
   if (rel && (hovered.contains(rel) || rel.closest?.('#footnote-popover'))) return;
@@ -8026,6 +8364,16 @@ document.addEventListener('click', event => {
     }
   }
   if (!event.target.closest('#slash-menu')) closeSlashMenu();
+  const nudgeBtn = event.target.closest('[data-highlight-nudge]');
+  if (nudgeBtn) {
+    event.preventDefault();
+    const [edge, deltaStr] = String(nudgeBtn.dataset.highlightNudge || '').split(':');
+    const delta = Number(deltaStr);
+    if ((edge === 'start' || edge === 'end') && Number.isFinite(delta)) {
+      nudgeActiveHighlightBoundary(edge, delta);
+    }
+    return;
+  }
   const selectionActionBtn = event.target.closest('[data-selection-action]');
   if (selectionActionBtn) {
     event.preventDefault();
@@ -8048,6 +8396,29 @@ document.addEventListener('click', event => {
     } else if (selAct === 'link') {
       find('#selection-tools').hidden = true;
       action('link').catch(showError);
+    } else if (selAct === 'highlight-note') {
+      let activeMark = getActiveSelectionHighlightMark();
+      if (!activeMark && selection.from < selection.to) {
+        paint('yellow', true);
+        activeMark = getActiveSelectionHighlightMark();
+      }
+      const noteForm = find('#selection-note-editor');
+      const noteInput = find('#selection-note-input');
+      if (noteForm && noteInput && activeMark) {
+        noteForm.hidden = !noteForm.hidden;
+        if (!noteForm.hidden) {
+          noteForm.dataset.markFrom = String(activeMark.from);
+          noteForm.dataset.markTo = String(activeMark.to);
+          noteInput.value = activeMark.note || '';
+          requestAnimationFrame(() => {
+            noteInput.focus();
+            noteInput.select();
+          });
+        }
+      }
+    } else if (selAct === 'cancel-note') {
+      const noteForm = find('#selection-note-editor');
+      if (noteForm) noteForm.hidden = true;
     } else {
       format(selAct);
     }
@@ -8231,6 +8602,25 @@ function resetExportConfirmation() {
   syncExportDialogVisibility();
   renderExportPreflightBanner();
 }
+find('#selection-note-editor')?.addEventListener('submit', event => {
+  event.preventDefault();
+  const noteForm = find('#selection-note-editor');
+  const noteInput = find('#selection-note-input');
+  if (!noteForm || !noteInput) return;
+  const from = Number(noteForm.dataset.markFrom ?? selection.from);
+  const to = Number(noteForm.dataset.markTo ?? selection.to);
+  saveHighlightNoteAt(from, to, noteInput.value);
+  noteForm.hidden = true;
+  find('#selection-tools').hidden = true;
+});
+find('#selection-note-input')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    const noteForm = find('#selection-note-editor');
+    if (noteForm) noteForm.hidden = true;
+  }
+});
 find('#export-dialog').addEventListener('close', () => { exportController?.abort(); resetExportConfirmation(); });
 find('#export-format').addEventListener('change', resetExportConfirmation);
 find('#export-page-size')?.addEventListener('change', event => { settings.exportPageSize = event.target.value; applySettings(); });
@@ -8239,6 +8629,7 @@ find('#export-margins')?.addEventListener('change', event => { settings.exportMa
 find('#export-header-footer')?.addEventListener('change', event => { settings.exportHeaderFooter = event.target.checked; applySettings(); });
 find('#export-auto-toc')?.addEventListener('change', event => { settings.exportAutoToc = event.target.checked; applySettings(); });
 find('#export-include-highlights')?.addEventListener('change', event => { settings.exportIncludeHighlights = event.target.checked; applySettings(); });
+find('#export-include-highlight-summary')?.addEventListener('change', event => { settings.exportIncludeHighlightSummary = event.target.checked; applySettings(); });
 find('#export-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (exportController) return;
@@ -8246,6 +8637,7 @@ find('#export-form').addEventListener('submit', async event => {
   const controller = exportController;
   const format = find('#export-format').value;
   const includeHighlights = find('#export-include-highlights') ? find('#export-include-highlights').checked : settings.exportIncludeHighlights !== false;
+  const includeHighlightSummary = find('#export-include-highlight-summary') ? find('#export-include-highlight-summary').checked : settings.exportIncludeHighlightSummary === true;
   const pageOptions = {
     pageSize: find('#export-page-size')?.value || settings.exportPageSize || 'A4',
     orientation: find('#export-orientation')?.value || settings.exportOrientation || 'portrait',
@@ -8253,6 +8645,7 @@ find('#export-form').addEventListener('submit', async event => {
     headerAndFooter: find('#export-header-footer')?.checked ?? Boolean(settings.exportHeaderFooter),
     autoToc: find('#export-auto-toc')?.checked ?? Boolean(settings.exportAutoToc),
     includeHighlights,
+    includeHighlightSummary,
   };
   const text = documentSession.source;
   const name = documentInfo.name;
@@ -8266,7 +8659,7 @@ find('#export-form').addEventListener('submit', async event => {
     await recoveryWriter?.flush().catch(() => {});
     const { prepareExport, createWord, captureReadingTypography } = await import('./export-document.js');
     const typography = format === 'docx' ? await captureReadingTypography(richEditor.view.dom) : undefined;
-    const exportHighlights = includeHighlights ? serializeHighlights(text, documentSession.highlights) : [];
+    const exportHighlights = (includeHighlights || includeHighlightSummary) ? serializeHighlights(text, documentSession.highlights) : [];
     const snapshot = await prepareExport(text, {
       title: cleanTitle, colors: settings.codeColors || {},
       typography,
