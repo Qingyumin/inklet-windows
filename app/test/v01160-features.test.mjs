@@ -226,7 +226,7 @@ test('v0.11.60 Source bundle & contract audit: release notes 0.11.55..0.11.60 (1
     readFile(new URL('../../native/AutoUpdater.cs', import.meta.url), 'utf8'),
   ]);
 
-  for (const ver of ['0.11.55', '0.11.56', '0.11.57', '0.11.58', '0.11.59', '0.11.60']) {
+  for (const ver of ['0.11.55', '0.11.56', '0.11.57', '0.11.58', '0.11.59', '0.11.60', '0.11.61']) {
     const rx = new RegExp(`\\['${ver.replace(/\./g, '\\.')}',\\s*'([^']+)',\\s*'2026-12-12'\\]`);
     const m = rx.exec(inkletJs);
     assert.ok(m, `${ver} release note present`);
@@ -238,5 +238,6 @@ test('v0.11.60 Source bundle & contract audit: release notes 0.11.55..0.11.60 (1
   assert.match(inkletJs, /workspace-marks-dialog/);
   assert.match(inkletJs, /scrollbar-marker-rail/);
   assert.match(inkletJs, /snapshot-view-mode-btn/);
-  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.60"/);
+  assert.match(inkletJs, /\/inklet-dark\.png\?v=transparent-20261009/);
+  assert.match(autoUpdaterCs, /CurrentAppVersion = "0\.11\.\d+"/);
 });

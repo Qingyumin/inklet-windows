@@ -815,7 +815,7 @@ dialog, .selection-tools, .table-tools { background: linear-gradient(150deg, #ff
 [data-ui-mode="dark"] .search-result-heading:hover { background: #ffffff0b; border-color: var(--border); }
 [data-ui-mode="dark"] .splitter { background: linear-gradient(90deg, var(--ui-base), #69797465, var(--ui-secondary)); }
 [data-ui-mode="dark"] .empty-workspace { background: var(--ui-base); color: var(--ui-muted); }
-[data-ui-mode="dark"] .brand-logo, [data-ui-mode="dark"] .about-product img, [data-ui-mode="dark"] .update-brand-icon { filter: invert(.92); }
+[data-ui-mode="dark"] .brand-logo, [data-ui-mode="dark"] .about-product img, [data-ui-mode="dark"] .update-brand-icon { filter: drop-shadow(0 2px 4px #00000042); }
 [data-ui-mode="dark"] .update-pill-button, [data-ui-mode="dark"] .about-update-button:not([data-has-update="true"]) { background: color-mix(in srgb, var(--ui-accent) 16%, transparent); border-color: color-mix(in srgb, var(--ui-accent) 38%, var(--border)); color: var(--ui-accent); box-shadow: none; }
 [data-ui-mode="dark"] .update-notes-card { background: #ffffff08; border-color: var(--border); }
 [data-ui-mode="dark"] .update-security-banner { background: color-mix(in srgb, var(--ui-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ui-accent) 32%, var(--border)); }

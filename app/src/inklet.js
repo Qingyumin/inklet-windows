@@ -98,6 +98,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.61', '商业级深蓝与玄墨双色品牌标志及深浅主题自适应图标', '2026-12-12'],
   ['0.11.60', '多文档工作区跨文件高亮与批注汇总中心及一键笔记导出', '2026-12-12'],
   ['0.11.59', '独立网页书内置交互批注阅读器与按色导航及浮窗批注预览', '2026-12-12'],
   ['0.11.58', '局部快照对比仅看差异行切换与历史高亮回溯预览', '2026-12-12'],
@@ -4950,7 +4951,14 @@ function applySettings(persist = true) {
   if (!interfaceThemes[settings.interfaceTheme]) settings.interfaceTheme = 'jade';
   const shell = interfaceThemes[settings.interfaceTheme];
   document.documentElement.dataset.interfaceTheme = settings.interfaceTheme;
-  document.documentElement.dataset.uiMode = shell.family === 'dark' ? 'dark' : 'light';
+  const isDarkUi = shell.family === 'dark';
+  document.documentElement.dataset.uiMode = isDarkUi ? 'dark' : 'light';
+  const brandLogoSrc = isDarkUi ? '/inklet-dark.png?v=transparent-20261009' : '/inklet.png?v=transparent-20261009';
+  for (const logoEl of document.querySelectorAll('.brand-logo, .about-product img, .update-brand-icon')) {
+    if (logoEl.getAttribute('src') !== brandLogoSrc) logoEl.setAttribute('src', brandLogoSrc);
+  }
+  const faviconEl = document.querySelector('link[rel="icon"]');
+  if (faviconEl && faviconEl.getAttribute('href') !== brandLogoSrc) faviconEl.setAttribute('href', brandLogoSrc);
   for (const token of ['base', 'secondary', 'ink', 'muted', 'accent']) document.documentElement.style.setProperty('--ui-' + token, shell[token]);
   find('#interface-family-input').value = shell.family;
   for (const option of document.querySelectorAll('[data-interface-theme]')) {

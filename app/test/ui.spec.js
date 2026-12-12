@@ -1015,8 +1015,18 @@ test('header and software information use the same transparent logo without a wh
     expect(alpha.cornerAlpha).toBe(0);
   }
   expect(await page.locator('.brand-logo').getAttribute('src')).toBe(await page.locator('.about-product img').getAttribute('src'));
+  await expect(page.locator('.brand-logo')).toHaveAttribute('src', '/inklet.png?v=transparent-20261009');
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /transparent-20261009/);
   await page.screenshot({ path: testInfo.outputPath('transparent-logo-about.png') });
+  await page.keyboard.press('Escape');
+  await page.locator('[data-action="settings"]').click();
+  await page.locator('[data-accordion="appearance"] > summary').click();
+  await page.locator('#interface-family-input').selectOption('dark');
+  await expect(page.locator('.brand-logo')).toHaveAttribute('src', '/inklet-dark.png?v=transparent-20261009');
+  await expect(page.locator('.about-product img')).toHaveAttribute('src', '/inklet-dark.png?v=transparent-20261009');
+  await expect(page.locator('.update-brand-icon')).toHaveAttribute('src', '/inklet-dark.png?v=transparent-20261009');
+  await page.locator('#interface-family-input').selectOption('clear');
+  await expect(page.locator('.brand-logo')).toHaveAttribute('src', '/inklet.png?v=transparent-20261009');
   await page.keyboard.press('Escape');
   await page.screenshot({ path: testInfo.outputPath('transparent-logo-header.png') });
 });
