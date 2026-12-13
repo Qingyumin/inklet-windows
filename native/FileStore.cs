@@ -104,12 +104,7 @@ namespace Inklet {
             try { text = Utf8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0)); }
             catch (DecoderFallbackException) { throw new IOException("文件不是有效的 UTF-8 编码，请先转换编码后打开。"); }
             if (text.IndexOf('\0') >= 0) throw new IOException("该文件包含二进制内容。");
-            object annotations = null;
-            string annotationPath = path + ".inklet.json";
-            if (File.Exists(annotationPath)) {
-                try { annotations = Json.DeserializeObject(File.ReadAllText(annotationPath, Utf8)); }
-                catch { annotations = null; }
-            }
+            object annotations = AnnotationStore.Read(History.DirectoryPath, path);
             string stamp = Hash(bytes);
             bool hasCrLf = text.IndexOf("\r\n", StringComparison.Ordinal) >= 0;
             string normalizedText = hasCrLf ? text.Replace("\r\n", "\n") : text;
@@ -297,8 +292,8 @@ namespace Inklet {
             CurrentPath = path;
             CurrentStamp = Hash(contents);
             string hash = (!HasBom && LineEnding != "\r\n") ? CurrentStamp : TextHash(text);
-            annotations["textHash"] = hash;
-            AtomicWrite(path + ".inklet.json", Utf8.GetBytes(Json.Serialize(annotations)), true);
+            if (annotations != null) annotations["textHash"] = hash;
+            AnnotationStore.Save(History.DirectoryPath, path, annotations);
             try { SnapshotHistory.Record(History.DirectoryPath, path, text, "保存版本"); } catch { }
             ClearRecovery();
             return new Dictionary<string, object> {

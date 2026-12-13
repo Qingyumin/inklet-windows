@@ -38,13 +38,15 @@ Copy-Item "$root\licenses" (Join-Path $release 'licenses') -Recurse -Force
 Copy-Item "$sdk\LICENSE.txt" (Join-Path $release 'licenses\WebView2-LICENSE.txt') -Force
 Copy-Item "$root\QUICKSTART.md" $release -Force
 Copy-Item "$root\LICENSE" $release -Force
+Copy-Item "$root\tools\inklet-mcp.mjs" $release -Force
 if (Test-Path -LiteralPath (Join-Path $root 'assets\inklet.png')) {
     [void][IO.Directory]::CreateDirectory((Join-Path $release 'assets'))
     Copy-Item -LiteralPath (Join-Path $root 'assets\inklet.png') -Destination (Join-Path $release 'assets\inklet.png') -Force
 }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32icon:"$release\Inklet.ico" /reference:System.Web.Extensions.dll /reference:System.Web.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:"$release\Microsoft.Web.WebView2.Core.dll" /reference:"$release\Microsoft.Web.WebView2.WinForms.dll" /out:"$release\Inklet.exe" "$root\native\FileStore.cs" "$root\native\WorkspaceStore.cs" "$root\native\OpenHistory.cs" "$root\native\RuntimeDiagnostics.cs" "$root\native\ShellIntegration.cs" "$root\native\SpeechService.cs" "$root\native\ExportService.cs" "$root\native\ResourcePack.cs" "$root\native\AutoUpdater.cs" "$root\native\InkletApp.cs"
+& $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32icon:"$release\Inklet.ico" /reference:System.Web.Extensions.dll /reference:System.Web.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:"$release\Microsoft.Web.WebView2.Core.dll" /reference:"$release\Microsoft.Web.WebView2.WinForms.dll" /out:"$release\Inklet.exe" "$root\native\FileStore.cs" "$root\native\WorkspaceStore.cs" "$root\native\OpenHistory.cs" "$root\native\RuntimeDiagnostics.cs" "$root\native\ShellIntegration.cs" "$root\native\SpeechService.cs" "$root\native\ExportService.cs" "$root\native\ResourcePack.cs" "$root\native\AutoUpdater.cs" "$root\native\CliEngine.cs" "$root\native\InkletApp.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Windows executable build failed.' }
+Remove-Item -LiteralPath (Join-Path $release 'inklet-cli.exe') -Force -ErrorAction SilentlyContinue
 Write-Output 'INKLET_NATIVE_BUILD_OK'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archiveName = $ReleaseName + '-Windows-x64.zip'

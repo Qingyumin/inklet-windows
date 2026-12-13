@@ -1,4 +1,4 @@
-# Inklet 0.11.61 for Windows
+# Inklet 0.11.62 for Windows
 
 Extract the complete ZIP, keep all files together, and run Inklet.exe.
 Save your documents and close the previous version before switching versions.
@@ -23,6 +23,8 @@ Settings and recovery data are stored locally; do not delete them during an upda
 - Explicit image placeholders stay as placeholders and do not block saving.
 - If image embedding fails, review the warning and cancel or save with the original references retained. Document size limits, disk errors and external-file conflicts still block unsafe saves.
 - Local images, math and Mermaid are supported, with HTML/PDF/DOCX export.
+- Annotations and bookmarks are stored centrally under %LOCALAPPDATA%\Inklet\annotations (zero .inklet.json sidecar files in your document folders; legacy sidecars are migrated automatically).
+- Headless CLI and MCP (Model Context Protocol stdio JSON-RPC 2.0) are built in: run Inklet.exe --cli help or Inklet.exe --mcp (or node tools/inklet-mcp.mjs).
 - Keep backups and try important workflows on copies first.
 
 This build is unsigned; Windows may show an unknown-publisher warning.

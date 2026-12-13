@@ -157,7 +157,14 @@ public static class FileStoreTests {
             Assert(File.ReadAllText(document).Contains("\r\n"), "preserves CRLF");
             Assert(File.ReadAllBytes(document)[0] == 239, "preserves UTF-8 BOM");
             Assert(File.ReadAllText(Path.Combine(root, ".inklet-backups", "notes.md.bak")).Contains("Original"), "retains previous source backup");
-            Assert(File.Exists(document + ".inklet.json"), "annotation sidecar saved");
+            Assert(!File.Exists(document + ".inklet.json"), "zero sidecar clutter: saving without marks does not create .inklet.json next to .md");
+            store.Save(document, "# Title\n\nUpdated\n", new Dictionary<string, object> {
+                { "marks", new object[] { new Dictionary<string, object> { { "from", 0 }, { "to", 7 }, { "color", "yellow" }, { "quote", "# Title" } } } }
+            }, new string[0]);
+            Assert(!File.Exists(document + ".inklet.json"), "zero sidecar clutter: saving with marks stores annotations in centralized AppData without creating .inklet.json next to .md");
+            Assert(File.Exists(AnnotationStore.EntryPath(Path.Combine(root, "profile"), document)), "centralized AnnotationStore entry saved in profile/annotations");
+            var reopenedWithMarks = store.Open(document);
+            Assert(reopenedWithMarks["annotations"] != null, "reopening document restores centralized annotations seamlessly");
             File.WriteAllText(document, "External edit");
             bool conflict = false;
             try { store.Save(document, "Wrong", new Dictionary<string, object>(), new string[0]); } catch (IOException) { conflict = true; }
@@ -563,11 +570,11 @@ public static class FileStoreTests {
             try { revealStore.FormatReboundImageReference(Path.Combine(revealVault, "missing-404.png")); } catch (FileNotFoundException) { blockedMissingRebind = true; }
             Assert(blockedMissingRebind, "v0.11.32 FormatReboundImageReference rejects missing files cleanly");
 
-            // v0.11.37 .. v0.11.61: AutoUpdater.CurrentAppVersion matches 0.11.61, IsVersionNewer orders 0.11.61 > 0.11.60, ReadImage resolves sibling assets, snippet atomic write leaves CurrentPath untouched, & zero .inklet* sidecars
-            Assert(AutoUpdater.CurrentAppVersion == "0.11.61", "v0.11.61 AutoUpdater.CurrentAppVersion equals 0.11.61");
-            Assert(AutoUpdater.IsVersionNewer("0.11.60", "0.11.61"), "v0.11.61 IsVersionNewer orders 0.11.61 newer than 0.11.60");
-            Assert(!AutoUpdater.IsVersionNewer("0.11.61", "0.11.60"), "v0.11.61 IsVersionNewer rejects downgrade to 0.11.60");
-            Assert(AutoUpdater.IsVersionNewer("0.11.9", "0.11.61"), "v0.11.61 multi-digit minor patch semver comparison orders 0.11.61 > 0.11.9");
+            // v0.11.37 .. v0.11.62: AutoUpdater.CurrentAppVersion matches 0.11.62, IsVersionNewer orders 0.11.62 > 0.11.61, ReadImage resolves sibling assets, snippet atomic write leaves CurrentPath untouched, & zero .inklet* sidecars
+            Assert(AutoUpdater.CurrentAppVersion == "0.11.62", "v0.11.62 AutoUpdater.CurrentAppVersion equals 0.11.62");
+            Assert(AutoUpdater.IsVersionNewer("0.11.61", "0.11.62"), "v0.11.62 IsVersionNewer orders 0.11.62 newer than 0.11.61");
+            Assert(!AutoUpdater.IsVersionNewer("0.11.62", "0.11.61"), "v0.11.62 IsVersionNewer rejects downgrade to 0.11.61");
+            Assert(AutoUpdater.IsVersionNewer("0.11.9", "0.11.62"), "v0.11.62 multi-digit minor patch semver comparison orders 0.11.62 > 0.11.9");
             object readImgPayload = revealStore.ReadImage("assets/diagram.png");
             object readImgSibling = revealStore.ReadImage("fixed%20name.png");
             Assert(readImgPayload != null, "v0.11.49 ReadImage resolves local image asset payload for InkletImageWindow");
@@ -579,6 +586,29 @@ public static class FileStoreTests {
             Assert(revealStore.CurrentPath == revealDocPath, "v0.11.37 snippet export does not mutate active FileStore.CurrentPath");
             string[] sidecarEntries = Directory.GetFileSystemEntries(revealVault, ".inklet*");
             Assert(sidecarEntries.Length == 0, "v0.11.49 user document directory contains zero .inklet* sidecar clutter");
+
+            // v0.11.61 Zero-Sidecar Legacy Migration & CLI/MCP Engine tests
+            string legacyDoc = Path.Combine(revealVault, "legacy-annotated.md");
+            File.WriteAllText(legacyDoc, "# Legacy Doc\n\nImportant sentence to review.\n");
+            File.WriteAllText(legacyDoc + ".inklet.json", "{\"version\":1,\"marks\":[{\"from\":14,\"to\":23,\"color\":\"green\",\"quote\":\"Important\",\"note\":\"Legacy note\"}]}");
+            var openedLegacy = revealStore.Open(legacyDoc);
+            Assert(openedLegacy["annotations"] != null && File.Exists(AnnotationStore.EntryPath(revealStore.History.DirectoryPath, legacyDoc)),
+                   "Opening a document with a legacy .inklet.json automatically migrates marks to centralized AnnotationStore");
+            revealStore.Save(legacyDoc, "# Legacy Doc\n\nImportant sentence to review.\n", (IDictionary<string, object>)openedLegacy["annotations"], new string[0]);
+            Assert(!File.Exists(legacyDoc + ".inklet.json"), "Saving automatically removes legacy .inklet.json sidecar after centralizing");
+
+            string cliMode;
+            Assert(CliEngine.IsHeadlessInvocation(new[] { "--mcp" }, out cliMode) && cliMode == "mcp", "CliEngine detects --mcp invocation");
+            Assert(CliEngine.IsHeadlessInvocation(new[] { "--cli", "inspect", legacyDoc }, out cliMode) && cliMode == "cli", "CliEngine detects --cli invocation");
+            var inspected = CliEngine.InspectDocument(revealStore.History.DirectoryPath, legacyDoc);
+            Assert(Convert.ToBoolean(inspected["ok"]) && Convert.ToInt32(inspected["marksCount"]) == 1 && !Convert.ToBoolean(inspected["hasLegacySidecarFile"]),
+                   "CliEngine.InspectDocument returns outline, stats, and centralized marks with zero legacy sidecar");
+            var addedMark = CliEngine.AddMark(revealStore.History.DirectoryPath, legacyDoc, "sentence", "blue", "AI review note", 1);
+            Assert(Convert.ToBoolean(addedMark["ok"]) && Convert.ToInt32(addedMark["totalMarks"]) == 2 && !Convert.ToBoolean(addedMark["sidecarCreated"]),
+                   "CliEngine.AddMark adds highlight and review note without creating sidecar file");
+            var preflight = CliEngine.PreflightCheck(revealDocPath);
+            Assert(Convert.ToBoolean(preflight["passed"]) && Convert.ToInt32(preflight["issueCount"]) == 0,
+                   "CliEngine.PreflightCheck validates existing local images cleanly");
 
             Console.WriteLine("INKLET_FILE_TESTS_OK " + checks);
             return 0;

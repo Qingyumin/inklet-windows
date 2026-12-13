@@ -226,8 +226,8 @@ test('v0.11.60 Source bundle & contract audit: release notes 0.11.55..0.11.60 (1
     readFile(new URL('../../native/AutoUpdater.cs', import.meta.url), 'utf8'),
   ]);
 
-  for (const ver of ['0.11.55', '0.11.56', '0.11.57', '0.11.58', '0.11.59', '0.11.60', '0.11.61']) {
-    const rx = new RegExp(`\\['${ver.replace(/\./g, '\\.')}',\\s*'([^']+)',\\s*'2026-12-12'\\]`);
+  for (const ver of ['0.11.55', '0.11.56', '0.11.57', '0.11.58', '0.11.59', '0.11.60', '0.11.61', '0.11.62']) {
+    const rx = new RegExp(`\\['${ver.replace(/\./g, '\\.')}',\\s*'([^']+)',\\s*'2026-12-1[23]'\\]`);
     const m = rx.exec(inkletJs);
     assert.ok(m, `${ver} release note present`);
     assert.ok(m[1].length >= 16 && m[1].length <= 26, `${ver} summary "${m[1]}" length ${m[1].length} within 16..26`);

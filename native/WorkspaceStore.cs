@@ -244,9 +244,11 @@ namespace Inklet {
                 if (String.Equals(item.Path, sourceFull, StringComparison.OrdinalIgnoreCase)) updatedPath = targetFull;
                 else if (item.Path.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase)) updatedPath = targetPrefix + item.Path.Substring(sourcePrefix.Length);
                 if (updatedPath == null) continue;
+                string oldDocPath = item.Path;
                 item.Path = updatedPath;
                 item.Name = Path.GetFileName(updatedPath);
                 if (item.Store != null) item.Store.RelocatePath(updatedPath);
+                try { AnnotationStore.Relocate(host.History.DirectoryPath, oldDocPath, updatedPath); } catch { }
                 updated.Add(item.Info());
             }
             if (updated.Count > 0) WriteIndex(documents.Values);

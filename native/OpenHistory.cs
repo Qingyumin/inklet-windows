@@ -314,4 +314,140 @@ namespace Inklet {
             };
         }
     }
+
+    public static class AnnotationStore {
+        private static readonly object Sync = new object();
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+
+        public static string EntryPath(string rootDataDir, string filePath) {
+            string normalized = Path.GetFullPath(filePath).ToLowerInvariant();
+            string key = FileStore.TextHash(normalized).Substring(0, 24);
+            return Path.Combine(rootDataDir, "annotations", key + ".json");
+        }
+
+        public static bool HasMarks(IDictionary<string, object> annotations) {
+            if (annotations == null || !annotations.ContainsKey("marks")) return false;
+            var marks = annotations["marks"] as System.Collections.IEnumerable;
+            if (marks == null || marks is string) return false;
+            foreach (object item in marks) {
+                if (item != null) return true;
+            }
+            return false;
+        }
+
+        public static object Read(string rootDataDir, string filePath) {
+            if (String.IsNullOrWhiteSpace(filePath)) return null;
+            string fullPath = Path.GetFullPath(filePath);
+            if (!String.IsNullOrWhiteSpace(rootDataDir)) {
+                string centralized = EntryPath(rootDataDir, fullPath);
+                lock (Sync) {
+                    if (File.Exists(centralized)) {
+                        try { return Json.DeserializeObject(File.ReadAllText(centralized, Utf8)); }
+                        catch { }
+                    }
+                }
+            }
+            string legacySidecar = fullPath + ".inklet.json";
+            if (File.Exists(legacySidecar)) {
+                try {
+                    var parsed = Json.DeserializeObject(File.ReadAllText(legacySidecar, Utf8));
+                    var dict = parsed as IDictionary<string, object>;
+                    if (!String.IsNullOrWhiteSpace(rootDataDir) && HasMarks(dict)) {
+                        try { Save(rootDataDir, fullPath, dict); } catch { }
+                    }
+                    return parsed;
+                } catch { }
+            }
+            return null;
+        }
+
+        public static void Save(string rootDataDir, string filePath, IDictionary<string, object> annotations) {
+            if (String.IsNullOrWhiteSpace(filePath)) return;
+            string fullPath = Path.GetFullPath(filePath);
+            bool hasMarks = HasMarks(annotations);
+            if (!String.IsNullOrWhiteSpace(rootDataDir)) {
+                string centralized = EntryPath(rootDataDir, fullPath);
+                lock (Sync) {
+                    if (hasMarks) {
+                        var payload = new Dictionary<string, object>(annotations, StringComparer.Ordinal);
+                        payload["version"] = 1;
+                        payload["path"] = fullPath;
+                        payload["updatedAt"] = DateTimeOffset.UtcNow.ToString("O");
+                        FileStore.AtomicWrite(centralized, Utf8.GetBytes(Json.Serialize(payload)), false);
+                    } else if (File.Exists(centralized)) {
+                        try { File.Delete(centralized); } catch { }
+                    }
+                }
+            }
+            string legacySidecar = fullPath + ".inklet.json";
+            if (File.Exists(legacySidecar)) {
+                try { File.Delete(legacySidecar); } catch { }
+            }
+            string legacySidecarBackup = Path.Combine(Path.GetDirectoryName(fullPath) ?? "", ".inklet-backups", Path.GetFileName(fullPath) + ".inklet.json.bak");
+            if (File.Exists(legacySidecarBackup)) {
+                try { File.Delete(legacySidecarBackup); } catch { }
+            }
+        }
+
+        public static void Relocate(string rootDataDir, string oldPath, string newPath) {
+            if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(oldPath) || String.IsNullOrWhiteSpace(newPath)) return;
+            string oldFull = Path.GetFullPath(oldPath);
+            string newFull = Path.GetFullPath(newPath);
+            if (String.Equals(oldFull, newFull, StringComparison.OrdinalIgnoreCase)) return;
+            string oldEntry = EntryPath(rootDataDir, oldFull);
+            string newEntry = EntryPath(rootDataDir, newFull);
+            lock (Sync) {
+                if (File.Exists(oldEntry)) {
+                    try {
+                        var dict = Json.DeserializeObject(File.ReadAllText(oldEntry, Utf8)) as Dictionary<string, object>;
+                        if (dict != null) {
+                            dict["path"] = newFull;
+                            dict["updatedAt"] = DateTimeOffset.UtcNow.ToString("O");
+                            FileStore.AtomicWrite(newEntry, Utf8.GetBytes(Json.Serialize(dict)), false);
+                        } else {
+                            Directory.CreateDirectory(Path.GetDirectoryName(newEntry));
+                            if (File.Exists(newEntry)) File.Delete(newEntry);
+                            File.Move(oldEntry, newEntry);
+                        }
+                        if (File.Exists(oldEntry)) File.Delete(oldEntry);
+                    } catch { }
+                }
+            }
+        }
+
+        public static void Delete(string rootDataDir, string targetPath) {
+            if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(targetPath)) return;
+            string entry = EntryPath(rootDataDir, targetPath);
+            lock (Sync) {
+                if (File.Exists(entry)) {
+                    try { File.Delete(entry); } catch { }
+                }
+            }
+        }
+
+        public static List<Dictionary<string, object>> ListAll(string rootDataDir, string folderFilter = null) {
+            var results = new List<Dictionary<string, object>>();
+            if (String.IsNullOrWhiteSpace(rootDataDir)) return results;
+            string dir = Path.Combine(rootDataDir, "annotations");
+            if (!Directory.Exists(dir)) return results;
+            string normalizedFilter = String.IsNullOrWhiteSpace(folderFilter)
+                ? null
+                : Path.GetFullPath(folderFilter).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            lock (Sync) {
+                foreach (string file in Directory.GetFiles(dir, "*.json")) {
+                    try {
+                        var dict = Json.DeserializeObject(File.ReadAllText(file, Utf8)) as Dictionary<string, object>;
+                        if (dict == null || !HasMarks(dict)) continue;
+                        string docPath = dict.ContainsKey("path") ? Convert.ToString(dict["path"]) : "";
+                        if (normalizedFilter != null && !docPath.StartsWith(normalizedFilter, StringComparison.OrdinalIgnoreCase) && !String.Equals(docPath, folderFilter, StringComparison.OrdinalIgnoreCase)) {
+                            continue;
+                        }
+                        results.Add(dict);
+                    } catch { }
+                }
+            }
+            return results;
+        }
+    }
 }

@@ -19,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("Inklet")]
 [assembly: System.Reflection.AssemblyCompany("泰安市岱岳区清云智数企业管理咨询工作室")]
 [assembly: System.Reflection.AssemblyCopyright("版权所有 © 2026 泰安市岱岳区清云智数企业管理咨询工作室。保留所有权利。")]
-[assembly: System.Reflection.AssemblyVersion("0.11.61.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.61.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.62.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.62.0")]
 
 namespace Inklet {
     public struct NativeWindowTheme {
@@ -1104,6 +1104,7 @@ namespace Inklet {
                 var renamed = await Task.Run(() => FolderExplorer.RenameEntry(mountedFolderPath, targetPath, newName));
                 string oldFull = Convert.ToString(renamed["oldPath"]);
                 string newFull = Convert.ToString(renamed["path"]);
+                try { AnnotationStore.Relocate(store.History.DirectoryPath, oldFull, newFull); } catch { }
                 var relocated = workspace.RelocatePath(oldFull, newFull);
                 Watch();
                 return new { entry = renamed, relocated = relocated };
@@ -1118,6 +1119,7 @@ namespace Inklet {
                     if (affectedIds.Contains(activeDocumentId)) activeDocumentId = null;
                 }
                 var deleted = await Task.Run(() => FolderExplorer.DeleteEntry(mountedFolderPath, checkedPath));
+                try { AnnotationStore.Delete(store.History.DirectoryPath, checkedPath); } catch { }
                 Watch();
                 return new { deleted = deleted, closedIds = affectedIds };
             }
@@ -2476,6 +2478,11 @@ namespace Inklet {
             try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
             string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Inklet");
             string defaultProfile = profile;
+            string cliMode;
+            if (CliEngine.IsHeadlessInvocation(args, out cliMode)) {
+                Environment.ExitCode = CliEngine.Run(args, defaultProfile);
+                return;
+            }
             string file = null;
             string port = null;
             bool repairAssociation = false;

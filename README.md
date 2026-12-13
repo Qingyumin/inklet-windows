@@ -6,7 +6,7 @@
 
 **一款免费、开源、本地运行的 Markdown 编辑器。** 源码与可视编辑放在同一个窗口，写笔记、读长文、检查表格，再导出一份可以交付的文档。
 
-Windows 10/11 x64 · MIT · 当前版本 **v0.11.61 体验版**
+Windows 10/11 x64 · MIT · 当前版本 **v0.11.62 体验版**
 
 [本次更新](#本次更新) · [朗读功能](#朗读功能) · [效果示例](#效果示例) · [下载安装](#下载安装) · [使用场景](#使用场景) · [功能一览](#功能一览) · [使用边界](#使用边界) · [从源码构建](#从源码构建) · [反馈与贡献](#反馈与贡献)
 
@@ -14,8 +14,10 @@ Windows 10/11 x64 · MIT · 当前版本 **v0.11.61 体验版**
 
 ## 本次更新
 
-**v0.11.61** 完成商业级深蓝与玄墨双色矢量品牌标志（Logo）全面换新及浅色/暗色主题自适应图标体系升级，并完整包含 **v0.11.55 ~ v0.11.60** 六轮批注、高亮、书签、时光机、独立网页书与跨文件笔记中心增强：
+**v0.11.62** 完成零伴生文件（Zero-Sidecar）批注中心库架构升级与原生 Headless CLI 命令行及 MCP（Model Context Protocol）协议服务开放，并完整包含 **v0.11.61** 双色品牌标志换新及 **v0.11.55 ~ v0.11.60** 六轮批注、高亮、书签、时光机、独立网页书与跨文件笔记中心增强：
 
+- **P0 零伴生文件（Zero-Sidecar）批注中心库与存量 `.inklet.json` 自动无损迁移（v0.11.62）**：新增集中式 `AnnotationStore`，将所有文档的五色荧光高亮、行内审阅批注与页内书签按规范化路径哈希统一收纳于 `%LOCALAPPDATA%\Inklet\annotations\<hash>.json`，用户文档同级目录永远保持 0 个 `.inklet.json` 伴生文件；无高亮时不落盘空文件，打开或保存历史带有 `.inklet.json` 的文档时自动迁入中心库并清理旧伴生文件。
+- **P0 原生 Headless CLI 命令行（`--cli`）与 MCP 协议服务（`--mcp`）开放（v0.11.62）**：`Inklet.exe` 原生内置无头命令行引擎（`CliEngine.cs`）与标准 JSON-RPC 2.0 `stdio` MCP Server（协议版本 `2024-11-05`），并随附 `tools/inklet-mcp.mjs` 桥接脚本，开放 `inklet_read_document`、`inklet_list_annotations`、`inklet_add_annotation`、`inklet_preflight_check`、`inklet_list_snapshots`、`inklet_format_cjk`、`inklet_export_wechat_html` 七大 AI 协同工具，支持 Claude Desktop、Cursor、VS Code 与 DeepSeek Harness 直接读取批注、添加审阅意见、执行发布前预检与一键导出内嵌 Base64 高清图的微信公众号 HTML。
 - **P0 商业级深蓝与玄墨双色矢量品牌标志及深浅主题自适应图标升级（v0.11.61）**：采用精确 Metaball 流体张力矢量几何图形，左侧双球流体连桥象征「Markdown 源码 ⇄ 阅读视图 双栏实时贯通」，右上角独立悬停圆点精准点题「墨点（Inklet）」；浅色界面采用「左深海靛蓝 `#1E3A8A` + 右纯粹玄墨点 `#12161B`」（方案 B），暗色界面自动无损切换为「左亮海蓝 `#3B82F6` + 右凝脂白墨点 `#DCE6F2`」（方案 B1），同步覆盖 Windows 桌面程序与快捷方式图标（`Inklet.ico`）、主工具栏左上角品牌标志、软件说明窗口、在线更新弹窗及官方发布页。
 
 - **P0 多文档工作区跨文件高亮与批注汇总中心（v0.11.60）**：新增跨文档高亮、审阅批注与页内书签汇总弹窗（`#workspace-marks-dialog`），聚合当前工作区所有已打开文档的高亮摘录、批注与书签，支持跨文件关键词搜索、按荧光颜色过滤、点击任意条目自动跨文档切换并精准定位到目标段落，以及一键将多文档高亮与批注按文档及章节层级汇总导出为结构化 Markdown 读书笔记（`formatWorkspaceHighlightsAsMarkdown`）。
