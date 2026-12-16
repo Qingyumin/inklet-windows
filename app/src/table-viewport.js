@@ -268,11 +268,35 @@ export class TableViewport {
     return hasAny ? overrides : null;
   }
 
+  hasColumnDomSynced(item, widths, total) {
+    const colgroup = item.tableView?.colgroup;
+    const table = item.tableView?.table;
+    if (!colgroup || !table) return false;
+    const cols = colgroup.children;
+    if (cols.length !== widths.length) return false;
+    const totalPx = total + 'px';
+    if (table.style.width !== totalPx || table.style.minWidth !== totalPx) return false;
+    for (let i = 0; i < widths.length; i++) {
+      if (cols[i].style.width !== widths[i] + 'px') return false;
+    }
+    return true;
+  }
+
   fitColumns(item, force = false, skipSticky = false) {
     const width = item.dom.clientWidth || this.editor.view?.dom?.clientWidth || 0;
-    if (!width || columnResizingPluginKey.getState(this.editor.view?.state)?.dragging) return;
+    if (!width || !item.tableView || columnResizingPluginKey.getState(this.editor.view?.state)?.dragging) return;
     const fontSize = parseFloat(getComputedStyle(item.tableView.table).fontSize) || 14;
-    if (!force && item.fittedNode === item.node && item.fittedWidth === width && item.fittedFont === fontSize) return;
+    if (
+      !force
+      && item.fittedNode === item.node
+      && item.fittedWidth === width
+      && item.fittedFont === fontSize
+      && Array.isArray(item.lastColWidths)
+      && Number.isFinite(item.lastTotalWidth)
+      && this.hasColumnDomSynced(item, item.lastColWidths, item.lastTotalWidth)
+    ) {
+      return;
+    }
     const left = item.dom.scrollLeft;
     const autoWidths = tableColumnWidths(item.node, width, fontSize);
     const nodeCustom = this.extractColWidthsFromNode(item.node);
@@ -280,15 +304,15 @@ export class TableViewport {
     const custom = this.customColWidths.get(item.node) || null;
     const widths = autoWidths.map((w, idx) => (custom && Number.isFinite(custom[idx]) && custom[idx] >= 48) ? custom[idx] : w);
     const widthSig = widths.join(',');
-    if (item.lastColWidthSig !== widthSig) {
+    const total = widths.reduce((sum, value) => sum + value, 0);
+    if (item.lastColWidthSig !== widthSig || !this.hasColumnDomSynced(item, widths, total)) {
       for (const [index, column] of [...item.tableView.colgroup.children].entries()) column.style.width = widths[index] + 'px';
-      const total = widths.reduce((sum, value) => sum + value, 0);
       item.tableView.table.style.width = total + 'px';
       item.tableView.table.style.minWidth = total + 'px';
       item.lastTotalWidth = total;
       item.lastColWidthSig = widthSig;
+      item.lastColWidths = widths;
     }
-    const total = item.lastTotalWidth ?? widths.reduce((sum, value) => sum + value, 0);
     item.dom.dataset.tableOverflow = String(total > width + 2);
     item.dom.dataset.hasCustomWidths = String(Boolean(custom && custom.some(v => Number.isFinite(v) && v > 0)));
     item.fittedNode = item.node; item.fittedWidth = width; item.fittedFont = fontSize;
@@ -599,7 +623,7 @@ export class TableViewport {
         if (sameDocNode) {
           const updatedSame = tableView.update(next);
           if (updatedSame) {
-            this.fitColumns(item, false);
+            this.fitColumns(item, true);
             this.applyViewSortOverlay(item);
           }
           return updatedSame;

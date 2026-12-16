@@ -98,6 +98,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.63', '表格点击与选区更新保持智能列宽不跳变均分', '2026-12-16'],
   ['0.11.62', '零伴生文件批注中心库与原生AI命令行及MCP协议服务', '2026-12-13'],
   ['0.11.61', '商业级深蓝与玄墨双色品牌标志及深浅主题自适应图标', '2026-12-12'],
   ['0.11.60', '多文档工作区跨文件高亮与批注汇总中心及一键笔记导出', '2026-12-12'],
