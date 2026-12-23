@@ -4,6 +4,102 @@ import { TableMap } from 'prosemirror-tables';
 const blocked = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'template', 'input', 'button', 'select', 'textarea']);
 const blockTags = new Set(['p', 'div', 'li', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const markTags = { b: 'strong', strong: 'strong', i: 'em', em: 'em', s: 'strike', del: 'strike', strike: 'strike', code: 'code' };
+export const INLINE_HTML_ALLOWED_TAGS = new Set([
+  'span', 'font', 'u', 'ins', 'mark', 'sub', 'sup', 'kbd', 'small', 'abbr', 'q', 'cite', 'dfn', 'var', 'samp',
+]);
+const SAFE_COLOR_VALUE_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\(\s*[\d.%\s,/+-]+\)|[a-z]{3,24})$/i;
+const SAFE_BORDER_VALUE_RE = /^(?:0|none|[\d.]+(?:px|pt|em|rem)\s+(?:solid|dashed|dotted|double)\s+(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\(\s*[\d.%\s,/+-]+\)|[a-z]{3,24}))$/i;
+const SAFE_BOX_SPACING_RE = /^(?:0|[\d.]+(?:px|pt|em|rem|%))(?:\s+(?:0|[\d.]+(?:px|pt|em|rem|%))){0,3}$/i;
+const SAFE_FONT_WEIGHT_RE = /^(?:normal|bold|bolder|lighter|[1-9]00)$/i;
+const SAFE_FONT_STYLE_RE = /^(?:normal|italic|oblique)$/i;
+const SAFE_FONT_SIZE_RE = /^(?:[\d.]+(?:px|pt|em|rem|%)|xx-small|x-small|small|medium|large|x-large|xx-large|smaller|larger)$/i;
+const SAFE_LINE_HEIGHT_RE = /^(?:normal|[\d.]+(?:px|pt|em|rem|%)?)$/i;
+const SAFE_TEXT_DECORATION_RE = /^(?:none|(?:underline|line-through|overline)(?:\s+(?:underline|line-through|overline|solid|dashed|dotted|double|wavy|#[0-9a-f]{3,8}|[a-z]{3,24}))*)$/i;
+const SAFE_WHITE_SPACE_RE = /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces)$/i;
+const SAFE_OVERFLOW_RE = /^(?:visible|hidden|scroll|auto|clip)$/i;
+const SAFE_FONT_FAMILY_RE = /^[a-z0-9\u4e00-\u9fa5\s,"'-]{1,120}$/i;
+const FONT_SIZE_MAP = { '1': '0.63em', '2': '0.82em', '3': '1em', '4': '1.13em', '5': '1.5em', '6': '2em', '7': '3em' };
+
+export function sanitizeCssColor(value) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed || /url\s*\(|expression\s*\(|javascript:|var\s*\(|[<>\\;{}]/i.test(trimmed)) return null;
+  return SAFE_COLOR_VALUE_RE.test(trimmed) ? trimmed : null;
+}
+
+export function sanitizeInlineHtmlStyle(styleText, { allowBlockBox = false } = {}) {
+  if (!styleText) return '';
+  const declarations = [];
+  for (const part of String(styleText).split(';')) {
+    const colon = part.indexOf(':');
+    if (colon <= 0) continue;
+    const prop = part.slice(0, colon).trim().toLowerCase();
+    const rawVal = part.slice(colon + 1).replace(/\s*!important\s*$/i, '').trim();
+    if (!prop || !rawVal) continue;
+    if (/url\s*\(|expression\s*\(|javascript:|vbscript:|data:|-moz-binding|behavior\s*:|@import|[<>\\{}]/i.test(rawVal)) continue;
+    if (prop === 'color' || prop === 'background-color' || prop === 'border-color' || prop === 'border-left-color' || prop === 'border-right-color' || prop === 'border-top-color' || prop === 'border-bottom-color' || prop === 'text-decoration-color') {
+      const safe = sanitizeCssColor(rawVal);
+      if (safe) declarations.push(`${prop}:${safe}`);
+    } else if (prop === 'background') {
+      const safe = sanitizeCssColor(rawVal);
+      if (safe) declarations.push(`background-color:${safe}`);
+    } else if (prop === 'font-weight' && SAFE_FONT_WEIGHT_RE.test(rawVal)) {
+      declarations.push(`font-weight:${rawVal.toLowerCase()}`);
+    } else if (prop === 'font-style' && SAFE_FONT_STYLE_RE.test(rawVal)) {
+      declarations.push(`font-style:${rawVal.toLowerCase()}`);
+    } else if (prop === 'font-size' && SAFE_FONT_SIZE_RE.test(rawVal)) {
+      const num = parseFloat(rawVal);
+      if (Number.isFinite(num) && (num <= 0 || num > 96)) continue;
+      declarations.push(`font-size:${rawVal.toLowerCase()}`);
+    } else if (prop === 'font-family' && SAFE_FONT_FAMILY_RE.test(rawVal)) {
+      declarations.push(`font-family:${rawVal}`);
+    } else if (prop === 'line-height' && SAFE_LINE_HEIGHT_RE.test(rawVal)) {
+      declarations.push(`line-height:${rawVal.toLowerCase()}`);
+    } else if ((prop === 'text-decoration' || prop === 'text-decoration-line') && SAFE_TEXT_DECORATION_RE.test(rawVal)) {
+      declarations.push(`${prop}:${rawVal.toLowerCase()}`);
+    } else if ((prop === 'padding' || prop === 'padding-left' || prop === 'padding-right' || prop === 'padding-top' || prop === 'padding-bottom' || prop === 'border-radius') && SAFE_BOX_SPACING_RE.test(rawVal)) {
+      declarations.push(`${prop}:${rawVal.toLowerCase()}`);
+    } else if ((prop === 'border' || prop === 'border-left' || prop === 'border-right' || prop === 'border-top' || prop === 'border-bottom') && SAFE_BORDER_VALUE_RE.test(rawVal)) {
+      declarations.push(`${prop}:${rawVal}`);
+    } else if (prop === 'white-space' && SAFE_WHITE_SPACE_RE.test(rawVal)) {
+      declarations.push(`white-space:${rawVal.toLowerCase()}`);
+    } else if (allowBlockBox && (prop === 'margin' || prop === 'margin-top' || prop === 'margin-bottom' || prop === 'margin-left' || prop === 'margin-right') && SAFE_BOX_SPACING_RE.test(rawVal)) {
+      declarations.push(`${prop}:${rawVal.toLowerCase()}`);
+    } else if (allowBlockBox && (prop === 'overflow' || prop === 'overflow-x' || prop === 'overflow-y') && SAFE_OVERFLOW_RE.test(rawVal)) {
+      declarations.push(`${prop}:${rawVal.toLowerCase()}`);
+    } else if (allowBlockBox && prop === 'text-align') {
+      const align = textAlignment(rawVal);
+      if (align) declarations.push(`text-align:${align}`);
+    }
+  }
+  return declarations.join(';');
+}
+
+export function normalizeInlineHtmlTagSpec(tagName, getAttr, rawOpen = '', rawClose = '') {
+  const lower = String(tagName || '').toLowerCase();
+  if (!INLINE_HTML_ALLOWED_TAGS.has(lower)) return null;
+  const domTag = lower === 'font' ? 'span' : lower === 'ins' ? 'u' : lower;
+  const styleParts = [];
+  if (lower === 'font') {
+    const color = sanitizeCssColor(getAttr('color'));
+    if (color) styleParts.push(`color:${color}`);
+    const face = String(getAttr('face') || '').trim();
+    if (face && SAFE_FONT_FAMILY_RE.test(face)) styleParts.push(`font-family:${face}`);
+    const size = String(getAttr('size') || '').trim();
+    if (FONT_SIZE_MAP[size]) styleParts.push(`font-size:${FONT_SIZE_MAP[size]}`);
+  }
+  const safeStyle = sanitizeInlineHtmlStyle(getAttr('style'));
+  if (safeStyle) styleParts.push(safeStyle);
+  const titleRaw = getAttr('title');
+  const title = titleRaw ? String(titleRaw).slice(0, 500) : null;
+  return {
+    tag: domTag,
+    style: styleParts.join(';') || null,
+    title,
+    rawOpen: rawOpen || null,
+    rawClose: rawClose || null,
+  };
+}
+
 const attribute = (node, name) => node.attrs?.find(item => item.name === name)?.value;
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
@@ -65,6 +161,9 @@ export function cellContent(cell, schema) {
     if (tag === 'a') {
       const href = safeLink(attribute(node, 'href'));
       if (href) nextMarks = schema.marks.link.create({ href, title: attribute(node, 'title') || null }).addToSet(marks);
+    } else if (schema.marks.html_inline && INLINE_HTML_ALLOWED_TAGS.has(tag)) {
+      const spec = normalizeInlineHtmlTagSpec(tag, name => attribute(node, name));
+      if (spec) nextMarks = schema.marks.html_inline.create(spec).addToSet(marks);
     }
     for (const child of node.childNodes || []) visit(child, nextMarks, alignment);
     if (blockTags.has(tag)) flush();
@@ -138,6 +237,11 @@ export function htmlTableSource(table) {
         if (mark.type.name === 'link') {
           const href = safeLink(mark.attrs.href);
           if (href) text = '<a href="' + escapeHtml(href) + '"' + (mark.attrs.title ? ' title="' + escapeHtml(mark.attrs.title) + '"' : '') + '>' + text + '</a>';
+        } else if (mark.type.name === 'html_inline') {
+          const tag = INLINE_HTML_ALLOWED_TAGS.has(mark.attrs.tag) ? mark.attrs.tag : 'span';
+          const safeStyle = sanitizeInlineHtmlStyle(mark.attrs.style);
+          const attrs = (safeStyle ? ' style="' + escapeHtml(safeStyle) + '"' : '') + (mark.attrs.title ? ' title="' + escapeHtml(mark.attrs.title) + '"' : '');
+          text = '<' + tag + attrs + '>' + text + '</' + tag + '>';
         } else {
           const tag = { strong: 'strong', em: 'em', strike: 's', code: 'code' }[mark.type.name];
           if (tag) text = '<' + tag + '>' + text + '</' + tag + '>';

@@ -154,15 +154,18 @@ function applyInlineStyles(container, themeKey = 'jade') {
   }
 
   for (const strong of container.querySelectorAll('strong, b')) {
-    strong.setAttribute('style', `font-weight:700;color:${pal.strong};`);
+    const coloredAncestor = strong.closest('[data-inline-html][style*="color"]');
+    strong.setAttribute('style', coloredAncestor ? 'font-weight:700;color:inherit;' : `font-weight:700;color:${pal.strong};`);
   }
   for (const em of container.querySelectorAll('em, i')) {
     em.setAttribute('style', 'font-style:italic;');
   }
   for (const del of container.querySelectorAll('del, s, strike')) {
-    del.setAttribute('style', `color:${pal.muted};text-decoration:line-through;`);
+    const coloredAncestor = del.closest('[data-inline-html][style*="color"]');
+    del.setAttribute('style', coloredAncestor ? 'color:inherit;text-decoration:line-through;' : `color:${pal.muted};text-decoration:line-through;`);
   }
   for (const mark of container.querySelectorAll('mark')) {
+    if (mark.hasAttribute('data-inline-html') && mark.getAttribute('style')) continue;
     mark.setAttribute('style', `background:${pal.markBg};color:${pal.markText};padding:1px 5px;border-radius:3px;`);
   }
   for (const sup of container.querySelectorAll('sup')) {
@@ -222,9 +225,11 @@ function applyInlineStyles(container, themeKey = 'jade') {
   }
 
   for (const pre of container.querySelectorAll('pre')) {
+    const existingPreStyle = pre.classList.contains('html-pre-block') ? (pre.getAttribute('style') || '') : '';
+    const hasCustomBg = /(?:^|;)\s*background(?:-color)?\s*:/i.test(existingPreStyle);
     pre.setAttribute(
       'style',
-      `margin:14px 0;padding:12px 14px;background:${pal.codeBg};border:1px solid ${pal.codeBorder};color:${pal.text};border-radius:8px;font-family:Consolas,'Cascadia Code',monospace;font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;`
+      `margin:14px 0;padding:12px 14px;background:${pal.codeBg};border:1px solid ${pal.codeBorder};color:${hasCustomBg ? '#1e293b' : pal.text};border-radius:8px;font-family:Consolas,'Cascadia Code',monospace;font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;${existingPreStyle ? existingPreStyle + ';' : ''}`
     );
     const code = pre.querySelector('code');
     if (code) code.setAttribute('style', 'font-family:inherit;font-size:inherit;background:transparent;padding:0;color:inherit;');
@@ -232,9 +237,10 @@ function applyInlineStyles(container, themeKey = 'jade') {
 
   for (const code of container.querySelectorAll('code')) {
     if (code.closest('pre')) continue;
+    const coloredAncestor = code.closest('[data-inline-html][style*="color"]');
     code.setAttribute(
       'style',
-      `background:${pal.inlineCodeBg};color:${pal.inlineCodeText};padding:2px 5px;border-radius:4px;font-family:Consolas,'Cascadia Code',monospace;font-size:0.9em;`
+      `background:${pal.inlineCodeBg};color:${coloredAncestor ? 'inherit' : pal.inlineCodeText};padding:2px 5px;border-radius:4px;font-family:Consolas,'Cascadia Code',monospace;font-size:0.9em;`
     );
   }
 
@@ -417,7 +423,7 @@ export async function renderRichFragmentHtml(markdownInput, {
   }
 
   // Code syntax highlighting
-  const codeElements = [...body.querySelectorAll('pre > code')];
+  const codeElements = [...body.querySelectorAll('pre:not(.html-pre-block) > code')];
   if (codeElements.length) {
     try { await prepareCodeHighlighting(); } catch {}
     let codeIdx = 0;

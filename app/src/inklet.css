@@ -2887,3 +2887,65 @@ body[data-ui-dark="true"] .inklet-table th[data-dup-cell="true"] {
   font-size: 12px;
   color: var(--ui-muted, #697970);
 }
+
+/* v0.11.64: Safe inline HTML formatting & styled HTML <pre><code> parity */
+.ProseMirror [data-inline-html][style*="color"] strong,
+.rich-pane .ProseMirror [data-inline-html][style*="color"] strong,
+.rich-pane[data-paper-mode="dark"] .ProseMirror [data-inline-html][style*="color"] strong,
+.rich-pane .ProseMirror blockquote [data-inline-html][style*="color"] strong {
+  color: inherit;
+}
+.ProseMirror [data-inline-html][style*="color"] code,
+.rich-pane .ProseMirror [data-inline-html][style*="color"] code,
+.rich-pane[data-paper-mode="dark"] .ProseMirror [data-inline-html][style*="color"] code {
+  color: inherit;
+}
+.ProseMirror pre.html-pre-block {
+  margin: 14px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--code-font, 'Cascadia Code', Consolas, 'Microsoft YaHei', monospace);
+}
+.ProseMirror pre.html-pre-block > code,
+.rich-pane .ProseMirror pre.html-pre-block > code,
+.rich-pane[data-paper-mode="dark"] .ProseMirror pre.html-pre-block > code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.ProseMirror pre.html-pre-block[style*="background"],
+.rich-pane[data-paper-mode="dark"] .ProseMirror pre.html-pre-block[style*="background"] {
+  color: #1e293b;
+}
+.ProseMirror mark[data-inline-html]:not([style*="background"]) {
+  background-color: #fef08a;
+  color: #1f2937;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+.ProseMirror kbd[data-inline-html]:not([style]) {
+  display: inline-block;
+  padding: 1px 5px;
+  font-family: var(--code-font, 'Cascadia Code', Consolas, monospace);
+  font-size: .86em;
+  line-height: 1.4;
+  color: var(--pane-ink, #27352c);
+  background: color-mix(in srgb, var(--pane-bg, #f8faf9) 82%, #cbd5e1);
+  border: 1px solid color-mix(in srgb, var(--border, #cbd5e1) 85%, #64748b);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+.ProseMirror u[data-inline-html] {
+  text-underline-offset: 3px;
+}
+.ProseMirror sub[data-inline-html],
+.ProseMirror sup[data-inline-html] {
+  font-size: .78em;
+  line-height: 0;
+}
+.ProseMirror small[data-inline-html] {
+  font-size: .86em;
+}

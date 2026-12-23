@@ -1,11 +1,74 @@
 import { parseFragment, serializeOuter } from 'parse5';
-import { cellContent, htmlAlignment, htmlTableSource, parseHtmlTable, safeLink, textAlignment } from './html-tables.js';
+import { cellContent, htmlAlignment, htmlTableSource, INLINE_HTML_ALLOWED_TAGS, normalizeInlineHtmlTagSpec, parseHtmlTable, safeLink, sanitizeInlineHtmlStyle, textAlignment } from './html-tables.js';
 
 const containers = new Set(['div', 'section', 'article', 'main', 'header', 'footer', 'nav', 'aside', 'center', 'figure', 'figcaption']);
 const blocks = new Set([...containers, 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'pre', 'hr']);
 const blocked = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'template', 'input', 'button', 'select', 'textarea', 'link', 'meta', 'base']);
+const preMarkTags = { b: 'strong', strong: 'strong', i: 'em', em: 'em', s: 'strike', del: 'strike', strike: 'strike', code: 'code' };
 const attribute = (node, name) => node.attrs?.find(item => item.name === name)?.value;
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+
+function parseRichPreElement(preElement, schema) {
+  const preStyle = sanitizeInlineHtmlStyle(attribute(preElement, 'style'), { allowBlockBox: true });
+  let hasRichChild = Boolean(preStyle);
+  let children = preElement.childNodes || [];
+  let unwrappedOuterCode = false;
+  const meaningfulChildren = children.filter(n => n.nodeName !== '#text' || n.value.trim());
+  if (meaningfulChildren.length === 1 && meaningfulChildren[0].tagName === 'code') {
+    const codeEl = meaningfulChildren[0];
+    const codeStyle = sanitizeInlineHtmlStyle(attribute(codeEl, 'style'));
+    if (!codeStyle) {
+      children = codeEl.childNodes || [];
+      unwrappedOuterCode = true;
+    } else {
+      hasRichChild = true;
+    }
+  }
+  const inline = [];
+  const visitPre = (node, marks = []) => {
+    if (node.nodeName === '#comment') {
+      if (schema.nodes.html_comment_inline) inline.push(schema.nodes.html_comment_inline.create({ raw: '<!--' + node.data + '-->' }));
+      return;
+    }
+    if (node.nodeName === '#text') {
+      if (node.value) inline.push(schema.text(node.value, marks));
+      return;
+    }
+    const tag = node.tagName;
+    if (!tag || blocked.has(tag)) return;
+    if (tag === 'br') {
+      hasRichChild = true;
+      inline.push(schema.text('\n', marks));
+      return;
+    }
+    let nextMarks = marks;
+    if (preMarkTags[tag]) {
+      if (tag !== 'code' || !unwrappedOuterCode) hasRichChild = true;
+      nextMarks = schema.marks[preMarkTags[tag]].create().addToSet(marks);
+    } else if (tag === 'a') {
+      const href = safeLink(attribute(node, 'href'));
+      if (href) {
+        hasRichChild = true;
+        nextMarks = schema.marks.link.create({ href, title: attribute(node, 'title') || null }).addToSet(marks);
+      }
+    } else if (schema.marks.html_inline && INLINE_HTML_ALLOWED_TAGS.has(tag)) {
+      const spec = normalizeInlineHtmlTagSpec(tag, name => attribute(node, name));
+      if (spec) {
+        hasRichChild = true;
+        nextMarks = schema.marks.html_inline.create(spec).addToSet(marks);
+      }
+    }
+    for (const child of node.childNodes || []) visitPre(child, nextMarks);
+  };
+  for (const child of children) visitPre(child, []);
+  if (!hasRichChild || !schema.nodes.html_pre) return null;
+  if (inline.length && inline.at(-1)?.isText && inline.at(-1).text.endsWith('\n')) {
+    const last = inline.pop();
+    const trimmed = last.text.replace(/\n$/, '');
+    if (trimmed) inline.push(schema.text(trimmed, last.marks));
+  }
+  return schema.nodes.html_pre.create({ style: preStyle || null }, inline);
+}
 
 export function htmlBlockTag(line) {
   const tag = /^<(\w+)(?:\s|>|\/)/i.exec(line)?.[1].toLowerCase();
@@ -73,9 +136,14 @@ export function parseHtmlBlock(source, schema) {
         });
         if (items.length) result.push(schema.nodes[tag === 'ul' ? 'bullet_list' : 'ordered_list'].create(tag === 'ol' ? { order: Math.max(1, Math.min(1000000000, parseInt(attribute(child, 'start'), 10) || 1)) } : null, items));
       } else if (tag === 'pre') {
-        const textOf = node => node.nodeName === '#text' ? node.value : blocked.has(node.tagName) ? '' : node.tagName === 'br' ? '\n' : (node.childNodes || []).map(textOf).join('');
-        const text = textOf(child).replace(/\n$/, '');
-        result.push(schema.nodes.code_block.create(null, text ? schema.text(text) : null));
+        const richPre = parseRichPreElement(child, schema);
+        if (richPre) {
+          result.push(richPre);
+        } else {
+          const textOf = node => node.nodeName === '#text' ? node.value : blocked.has(node.tagName) ? '' : node.tagName === 'br' ? '\n' : (node.childNodes || []).map(textOf).join('');
+          const text = textOf(child).replace(/\n$/, '');
+          result.push(schema.nodes.code_block.create(null, text ? schema.text(text) : null));
+        }
       } else if (tag === 'hr') result.push(schema.nodes.horizontal_rule.create());
       else {
         const paragraphs = cellContent(child, schema);
@@ -110,6 +178,12 @@ export function htmlBlockSource(node) {
         const tag = { strong: 'strong', em: 'em', strike: 's', code: 'code' }[mark.type.name];
         if (tag) text = '<' + tag + '>' + text + '</' + tag + '>';
         else if (mark.type.name === 'link' && safeLink(mark.attrs.href)) text = '<a href="' + escapeHtml(mark.attrs.href) + '">' + text + '</a>';
+        else if (mark.type.name === 'html_inline') {
+          const mTag = INLINE_HTML_ALLOWED_TAGS.has(mark.attrs.tag) ? mark.attrs.tag : 'span';
+          const safeStyle = sanitizeInlineHtmlStyle(mark.attrs.style);
+          const mAttrs = (safeStyle ? ' style="' + escapeHtml(safeStyle) + '"' : '') + (mark.attrs.title ? ' title="' + escapeHtml(mark.attrs.title) + '"' : '');
+          text = '<' + mTag + mAttrs + '>' + text + '</' + mTag + '>';
+        }
       }
       return text;
     }
@@ -121,6 +195,11 @@ export function htmlBlockSource(node) {
     if (kind === 'image') return '<img src="' + escapeHtml(current.attrs.src) + '" alt="' + escapeHtml(current.attrs.alt || '') + '">';
     if (kind === 'math_inline') return escapeHtml('$' + current.attrs.tex + '$');
     if (kind === 'code_block') return '<pre><code>' + escapeHtml(current.textContent) + '</code></pre>';
+    if (kind === 'html_pre') {
+      let inner = ''; current.forEach(child => { inner += render(child); });
+      const safePreStyle = sanitizeInlineHtmlStyle(current.attrs.style, { allowBlockBox: true });
+      return '<pre' + (safePreStyle ? ' style="' + escapeHtml(safePreStyle) + '"' : '') + '><code>' + inner + '</code></pre>';
+    }
     let content = ''; current.forEach(child => { content += render(child); });
     const tag = kind === 'html_block' ? containers.has(current.attrs.tag) ? current.attrs.tag : 'div' : kind === 'heading' ? 'h' + current.attrs.level : { paragraph: 'p', blockquote: 'blockquote', bullet_list: 'ul', ordered_list: 'ol', list_item: 'li' }[kind];
     if (!tag) return content;

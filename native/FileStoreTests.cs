@@ -570,11 +570,11 @@ public static class FileStoreTests {
             try { revealStore.FormatReboundImageReference(Path.Combine(revealVault, "missing-404.png")); } catch (FileNotFoundException) { blockedMissingRebind = true; }
             Assert(blockedMissingRebind, "v0.11.32 FormatReboundImageReference rejects missing files cleanly");
 
-            // v0.11.37 .. v0.11.63: AutoUpdater.CurrentAppVersion matches 0.11.63, IsVersionNewer orders 0.11.63 > 0.11.62, ReadImage resolves sibling assets, snippet atomic write leaves CurrentPath untouched, & zero .inklet* sidecars
-            Assert(AutoUpdater.CurrentAppVersion == "0.11.63", "v0.11.63 AutoUpdater.CurrentAppVersion equals 0.11.63");
-            Assert(AutoUpdater.IsVersionNewer("0.11.62", "0.11.63"), "v0.11.63 IsVersionNewer orders 0.11.63 newer than 0.11.62");
-            Assert(!AutoUpdater.IsVersionNewer("0.11.63", "0.11.62"), "v0.11.63 IsVersionNewer rejects downgrade to 0.11.62");
-            Assert(AutoUpdater.IsVersionNewer("0.11.9", "0.11.63"), "v0.11.63 multi-digit minor patch semver comparison orders 0.11.63 > 0.11.9");
+            // v0.11.37 .. v0.11.64: AutoUpdater.CurrentAppVersion matches 0.11.64, IsVersionNewer orders 0.11.64 > 0.11.63, ReadImage resolves sibling assets, snippet atomic write leaves CurrentPath untouched, & zero .inklet* sidecars
+            Assert(AutoUpdater.CurrentAppVersion == "0.11.64", "v0.11.64 AutoUpdater.CurrentAppVersion equals 0.11.64");
+            Assert(AutoUpdater.IsVersionNewer("0.11.63", "0.11.64"), "v0.11.64 IsVersionNewer orders 0.11.64 newer than 0.11.63");
+            Assert(!AutoUpdater.IsVersionNewer("0.11.64", "0.11.63"), "v0.11.64 IsVersionNewer rejects downgrade to 0.11.63");
+            Assert(AutoUpdater.IsVersionNewer("0.11.9", "0.11.64"), "v0.11.64 multi-digit minor patch semver comparison orders 0.11.64 > 0.11.9");
             object readImgPayload = revealStore.ReadImage("assets/diagram.png");
             object readImgSibling = revealStore.ReadImage("fixed%20name.png");
             Assert(readImgPayload != null, "v0.11.49 ReadImage resolves local image asset payload for InkletImageWindow");

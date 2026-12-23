@@ -78,7 +78,7 @@ export function resolveWordPageSection(pageOptions = {}) {
 
 const exportBaseCss = `*{box-sizing:border-box}body{margin:0;color:#26332b;background:white;font-family:"Noto Serif SC","SimSun",serif;font-size:17px;line-height:1.9}main{max-width:800px;margin:0 auto;padding:30px}h1,h2,h3,h4{line-height:1.5;page-break-after:avoid}h1{font-size:28px}h2{font-size:23px;margin-top:1.6em}h3{font-size:20px}p{margin:1em 0;overflow-wrap:anywhere}strong{font-weight:700}a{color:#286b91}blockquote{margin:1.3em 0;border-left:3px solid #9aaf9d;padding-left:18px;color:#566f5b}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;margin:20px 0}td,th{border:1px solid #bdcebf;padding:8px 10px;vertical-align:top}th{background:#eef3ed}td p,th p{margin:0}.front-matter-properties{table-layout:fixed;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;break-inside:avoid;border-radius:6px;overflow:hidden}.front-matter-properties .front-matter-card-caption{caption-side:top;text-align:left;background:#e7efe8;font-size:12px;font-weight:600;color:#3d5746;padding:6px 10px;border:1px solid #bdcebf;border-bottom:0;border-radius:6px 6px 0 0}.front-matter-properties .front-matter-card-bar{display:flex;align-items:center;justify-content:space-between}.front-matter-properties .front-matter-collapse-btn{display:none}.front-matter-properties .front-matter-card-count{margin-left:6px;font-weight:500;opacity:.75}.front-matter-properties .front-matter-tag-sep{font-size:0}.front-matter-properties .front-matter-tag-pill{display:inline-block;padding:1px 7px;margin:1px 4px 1px 0;border-radius:999px;background:#e4efe8;color:#285b46;font-size:12px;font-weight:500}.front-matter-properties th{width:28%;text-align:left}.front-matter-properties td{white-space:pre-wrap;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px;line-height:1.65;background:#f3f6f2;border:1px solid #d6dfd3;padding:16px;border-radius:4px;break-inside:avoid}code{font-family:Consolas,monospace}img{max-width:100%;height:auto}svg{max-width:100%;height:auto}.math-block,.diagram-block{text-align:center;margin:20px 0;break-inside:avoid}.math-inline{display:inline-block;vertical-align:middle}.math-inline img{vertical-align:middle;max-height:2.8em}.export-graphic{display:block;margin:0 auto}li p{margin:.2em 0}.export-auto-toc{margin:0 0 26px;padding:16px 20px;border:1px solid #d6dfd3;border-radius:8px;background:#f8faf7}.export-auto-toc-title{margin:0 0 10px;font-size:16px;font-weight:700;color:#26332b;letter-spacing:.02em}@media print{main{max-width:none;padding:0}body{font-size:11pt}pre{font-size:9pt}thead{display:table-header-group}a{color:inherit}}`;
 const graphicKey = (kind, value) => kind + '\0' + value;
-const navigationCss = '.document-toc-list{list-style:none;padding:0;margin:16px 0}.document-toc-list li{margin-block:5px}.document-toc-list a{text-decoration:none;overflow-wrap:anywhere}.document-pagebreak{break-after:page;page-break-after:always;height:0;margin:0;border:0}.image-placeholder{display:block;padding:18px;border:1px dashed #9aaf9d;border-radius:4px;text-align:center;overflow-wrap:anywhere}';
+const navigationCss = '.document-toc-list{list-style:none;padding:0;margin:16px 0}.document-toc-list li{margin-block:5px}.document-toc-list a{text-decoration:none;overflow-wrap:anywhere}.document-pagebreak{break-after:page;page-break-after:always;height:0;margin:0;border:0}.image-placeholder{display:block;padding:18px;border:1px dashed #9aaf9d;border-radius:4px;text-align:center;overflow-wrap:anywhere}[data-inline-html][style*="color"] strong,[data-inline-html][style*="color"] code{color:inherit}pre.html-pre-block{margin:14px 0;white-space:pre-wrap;overflow-wrap:anywhere}pre.html-pre-block>code{background:transparent;border:0;padding:0;color:inherit;font-size:inherit;line-height:inherit}pre.html-pre-block[style*="background"]{color:#1e293b}mark[data-inline-html]:not([style*="background"]){background-color:#fef08a;color:#1f2937;padding:0 3px;border-radius:3px}kbd[data-inline-html]:not([style]){display:inline-block;padding:1px 5px;font-family:Consolas,monospace;font-size:.86em;border:1px solid #cbd5e1;border-bottom-width:2px;border-radius:4px;background:#f8fafc}';
 const noteCss = 'blockquote{padding:14px 18px;border:1px solid #d3e0e6;border-left:3px solid #819eae;border-radius:6px;background:#edf4f6;color:#405766;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-size:.92em;line-height:1.85}blockquote>:first-child{margin-top:0}blockquote>:last-child{margin-bottom:0}blockquote strong{color:#29495b}blockquote blockquote{background:transparent;font-size:inherit;border-top:0;border-right:0;border-bottom:0;border-radius:0}.callout-block{padding:14px 18px;border-radius:8px;border:1px solid #dbe5f0;border-left:4px solid #3b82f6;background:#f4f8fd;color:#2c3e50}.callout-header{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px;font-size:.96em}.callout-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#ffffffb8;border:1px solid currentColor;opacity:.85}.callout-note{border-color:#cfe0f5;border-left-color:#3b82f6;background:#f2f7fd;color:#1e3a5f}.callout-tip{border-color:#cce8d6;border-left-color:#22c55e;background:#f1faf4;color:#1b4d32}.callout-important{border-color:#dfd4f7;border-left-color:#8b5cf6;background:#f6f3fd;color:#3d246c}.callout-warning{border-color:#f5e1bd;border-left-color:#f59e0b;background:#fdf8ee;color:#664211}.callout-caution{border-color:#f5cece;border-left-color:#ef4444;background:#fdf2f2;color:#691e1e}.task-list-item{list-style:none;margin-left:-1.2em}.task-list-item-checked{color:#6d7f73;text-decoration:line-through}.task-export-box{display:inline-block;margin-right:6px;font-weight:700;text-decoration:none}mark.reading-highlight{color:inherit;padding:0 1px;border-radius:2px}.export-highlight-summary{margin-top:36px;padding-top:18px;border-top:2px solid #d6e2d8;break-inside:avoid}.export-highlight-summary-title{margin:0 0 12px;font-size:19px;color:#26332b}.export-highlight-summary-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.6}.export-highlight-color-pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid #bdcebf;color:#26332b}';
 const bytesFromBase64 = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
 const fontAvailability = new Map();
@@ -568,7 +568,7 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
     element.replaceChildren(image);
     element.removeAttribute('data-math'); element.removeAttribute('data-mermaid');
   });
-  const codeElements = [...body.querySelectorAll('pre > code')];
+  const codeElements = [...body.querySelectorAll('pre:not(.html-pre-block) > code')];
   if (codeElements.length) await prepareCodeHighlighting();
   const codeBlockNodes = [];
   parsed.doc.descendants(node => {
@@ -577,7 +577,7 @@ export async function prepareExport(source, { title = '文档', colors = {}, typ
   for (let cIdx = 0; cIdx < codeBlockNodes.length; cIdx++) {
     await prepBudget.maybeYield();
     const node = codeBlockNodes[cIdx];
-    colorCode(codeElements[cIdx], node.textContent, node.attrs.params, colors);
+    if (codeElements[cIdx]) colorCode(codeElements[cIdx], node.textContent, node.attrs.params, colors);
   }
   for (let index = 0; index < jobs.length; index++) {
     signal?.throwIfAborted();
@@ -828,16 +828,71 @@ export async function createWord(snapshot, wordOptions = {}) {
     ...(index ? [new TextRun({ ...options, break: 1 })] : []),
     ...(line ? [new TextRun({ ...options, text: line })] : []),
   ]);
-  const inline = (node, maxWidth, nodeStartPos = null) => {
+  const cssColorToDocxHex = raw => {
+    const val = String(raw || '').trim().toLowerCase();
+    if (!val) return null;
+    if (/^#[0-9a-f]{6}$/i.test(val)) return val.slice(1).toUpperCase();
+    if (/^#[0-9a-f]{3}$/i.test(val)) return (val[1] + val[1] + val[2] + val[2] + val[3] + val[3]).toUpperCase();
+    const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(val);
+    if (rgb) {
+      return [rgb[1], rgb[2], rgb[3]].map(n => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+    const named = { red: 'DC2626', crimson: 'DC143C', darkred: '8B0000', green: '16A34A', darkgreen: '166534', blue: '2563EB', navy: '1E3A8A', orange: 'EA580C', purple: '7E22CE', gray: '6B7280', grey: '6B7280', black: '000000', white: 'FFFFFF', yellow: 'FEF08A' };
+    return named[val] || null;
+  };
+  const applyHtmlInlineMarkToDocxOptions = (mark, opts) => {
+    const tag = mark.attrs?.tag || 'span';
+    if (tag === 'b' || tag === 'strong') opts.bold = true;
+    else if (tag === 'i' || tag === 'em') opts.italics = true;
+    else if (tag === 's' || tag === 'del' || tag === 'strike') opts.strike = true;
+    else if (tag === 'u' || tag === 'ins') opts.underline = {};
+    else if (tag === 'sub') opts.subScript = true;
+    else if (tag === 'sup') opts.superScript = true;
+    else if (tag === 'kbd') opts.font = codeType.font;
+    else if (tag === 'mark' && !opts.shading) opts.shading = { fill: 'FEF08A' };
+    const styleStr = String(mark.attrs?.style || '');
+    for (const part of styleStr.split(';')) {
+      const colon = part.indexOf(':');
+      if (colon <= 0) continue;
+      const k = part.slice(0, colon).trim().toLowerCase();
+      const v = part.slice(colon + 1).trim();
+      if (k === 'color') {
+        const hex = cssColorToDocxHex(v);
+        if (hex) opts.color = hex;
+      } else if (k === 'background-color' || k === 'background') {
+        const hex = cssColorToDocxHex(v);
+        if (hex) opts.shading = { fill: hex };
+      } else if (k === 'font-weight' && /^(?:bold|bolder|[6-9]00)$/i.test(v)) {
+        opts.bold = true;
+      } else if (k === 'font-style' && /^(?:italic|oblique)$/i.test(v)) {
+        opts.italics = true;
+      } else if ((k === 'text-decoration' || k === 'text-decoration-line') && /underline/i.test(v)) {
+        opts.underline = {};
+      } else if ((k === 'text-decoration' || k === 'text-decoration-line') && /line-through/i.test(v)) {
+        opts.strike = true;
+      }
+    }
+  };
+  const inline = (node, maxWidth, nodeStartPos = null, defaultRunOptions = null) => {
     const runs = [];
+    const emitTextWithNewlines = (opts, str) => {
+      if (!str.includes('\n')) return [new TextRun({ ...opts, text: str })];
+      const out = [];
+      str.split('\n').forEach((line, idx) => {
+        if (idx > 0) out.push(new TextRun({ ...opts, break: 1 }));
+        if (line) out.push(new TextRun({ ...opts, text: line }));
+      });
+      return out;
+    };
     node.forEach((child, childOffset) => {
       if (child.isText) {
-        const baseOptions = {};
+        const baseOptions = defaultRunOptions ? { ...defaultRunOptions } : {};
         for (const mark of child.marks) {
           if (mark.type.name === 'strong') baseOptions.bold = true;
           if (mark.type.name === 'em') baseOptions.italics = true;
           if (mark.type.name === 'strike') baseOptions.strike = true;
           if (mark.type.name === 'code') { baseOptions.font = codeType.font; }
+          if (mark.type.name === 'html_inline') applyHtmlInlineMarkToDocxOptions(mark, baseOptions);
         }
         const textVal = child.text || '';
         const absStart = Number.isInteger(nodeStartPos) ? nodeStartPos + 1 + childOffset : -1;
@@ -848,23 +903,22 @@ export async function createWord(snapshot, wordOptions = {}) {
           : [];
         const textRuns = [];
         if (!overlapping.length) {
-          textRuns.push(new TextRun({ ...baseOptions, text: textVal }));
+          textRuns.push(...emitTextWithNewlines(baseOptions, textVal));
         } else {
           let cursor = 0;
           for (const hl of overlapping) {
             const relFrom = Math.max(cursor, hl.proseFrom - absStart);
             const relTo = Math.min(textVal.length, hl.proseTo - absStart);
-            if (relFrom > cursor) textRuns.push(new TextRun({ ...baseOptions, text: textVal.slice(cursor, relFrom) }));
+            if (relFrom > cursor) textRuns.push(...emitTextWithNewlines(baseOptions, textVal.slice(cursor, relFrom)));
             if (relTo > relFrom) {
-              textRuns.push(new TextRun({
+              textRuns.push(...emitTextWithNewlines({
                 ...baseOptions,
-                text: textVal.slice(relFrom, relTo),
                 shading: { fill: highlightFillHex(hl.color, hl.opacity) },
-              }));
+              }, textVal.slice(relFrom, relTo)));
               cursor = relTo;
             }
           }
-          if (cursor < textVal.length) textRuns.push(new TextRun({ ...baseOptions, text: textVal.slice(cursor) }));
+          if (cursor < textVal.length) textRuns.push(...emitTextWithNewlines(baseOptions, textVal.slice(cursor)));
         }
         const link = child.marks.find(mark => mark.type.name === 'link');
         let anchor;
@@ -946,6 +1000,30 @@ export async function createWord(snapshot, wordOptions = {}) {
         }
         add(node.textContent.slice(offset));
         output.push(new Paragraph({ children: runs, shading: { fill: 'F3F6F2' }, ...wordStyle(codeType).paragraph }));
+      } else if (kind === 'html_pre') {
+        await wordBudget.maybeYield();
+        let fillHex = 'F8FAFC';
+        let leftBorderColor = null;
+        for (const part of String(node.attrs.style || '').split(';')) {
+          const colon = part.indexOf(':');
+          if (colon <= 0) continue;
+          const k = part.slice(0, colon).trim().toLowerCase();
+          const v = part.slice(colon + 1).trim();
+          if (k === 'background-color' || k === 'background') {
+            const hex = cssColorToDocxHex(v);
+            if (hex) fillHex = hex;
+          } else if (k === 'border-left') {
+            const colorMatch = /(#[0-9a-f]{3,6}|rgba?\([^)]+\)|[a-z]+)\s*$/i.exec(v);
+            if (colorMatch) leftBorderColor = cssColorToDocxHex(colorMatch[1]);
+          }
+        }
+        const preRuns = inline(node, context.width || 9866 / 15, nodePos, { font: codeType.font, size: Math.round(codeType.fontSize * 1.5), color: '1E293B' });
+        output.push(new Paragraph({
+          children: preRuns,
+          shading: { fill: fillHex },
+          ...(leftBorderColor ? { border: { left: { style: BorderStyle.SINGLE, size: 18, space: 8, color: leftBorderColor } } } : {}),
+          ...wordStyle(codeType).paragraph,
+        }));
       } else if (kind === 'math_block' || kind === 'mermaid') {
         output.push(new Paragraph({ children: [imageRun(snapshot.graphics.get(graphicKey(kind, kind === 'mermaid' ? node.attrs.code : node.attrs.tex)), context.width)], alignment: AlignmentType.CENTER, spacing: { before: 200, after: 200 } }));
       } else if (kind === 'front_matter') {

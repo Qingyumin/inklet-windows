@@ -6,7 +6,7 @@ import { schema as baseSchema, MarkdownParser, MarkdownSerializer, defaultMarkdo
 import { tableNodes } from 'prosemirror-tables';
 import { isMap, parseDocument as parseYamlDocument, stringify as stringifyYaml } from 'yaml';
 import { minimalChange, replaceText } from '../../core/document.mjs';
-import { parseHtmlTable, htmlTableSource, textAlignment } from './html-tables.js';
+import { INLINE_HTML_ALLOWED_TAGS, normalizeInlineHtmlTagSpec, parseHtmlTable, htmlTableSource, safeLink, sanitizeInlineHtmlStyle, textAlignment } from './html-tables.js';
 import { htmlBlockTag, parseHtmlBlock, htmlBlockSource, parseHtmlAnchor } from './html-blocks.js';
 
 function frontMatterValue(value) {
@@ -109,6 +109,15 @@ export const schema = new Schema({
       toDOM: node => ['div', { class: 'html-block', 'data-html-block': '', ...(textAlignment(node.attrs.textAlign) ? { style: 'text-align:' + node.attrs.textAlign } : {}), ...(node.attrs.pageBreakBefore ? { 'data-html-break-before': '' } : {}), ...(node.attrs.pageBreakAfter ? { 'data-html-break-after': '' } : {}) }, 0],
       parseDOM: [{ tag: 'div[data-html-block]', getAttrs: element => ({ textAlign: textAlignment(element.style.textAlign), pageBreakBefore: element.hasAttribute('data-html-break-before'), pageBreakAfter: element.hasAttribute('data-html-break-after') }) }],
     },
+    html_pre: {
+      group: 'block', content: 'inline*', code: true, defining: true,
+      attrs: { style: { default: null } },
+      toDOM: node => {
+        const safePreStyle = sanitizeInlineHtmlStyle(node.attrs.style, { allowBlockBox: true });
+        return ['pre', { class: 'html-pre-block', 'data-html-pre': '', ...(safePreStyle ? { style: safePreStyle } : {}) }, ['code', 0]];
+      },
+      parseDOM: [{ tag: 'pre[data-html-pre]', preserveWhitespace: 'full', getAttrs: element => ({ style: sanitizeInlineHtmlStyle(element.getAttribute('style'), { allowBlockBox: true }) || null }) }],
+    },
     html_anchor: anchorSpec(false),
     html_anchor_inline: anchorSpec(true),
     html_comment: {
@@ -158,9 +167,47 @@ export const schema = new Schema({
       parseDOM: [{ tag: 'div[data-mermaid]', getAttrs: element => ({ code: element.getAttribute('data-mermaid') }) }],
     },
   }),
-  marks: baseSchema.spec.marks.append({
+  marks: {
+    html_inline: {
+      attrs: {
+        tag: { default: 'span' },
+        style: { default: null },
+        title: { default: null },
+        rawOpen: { default: null },
+        rawClose: { default: null },
+      },
+      excludes: '',
+      toDOM: mark => {
+        const rawTag = mark.attrs.tag;
+        let tag = 'span';
+        if (rawTag === 'b' || rawTag === 'strong') tag = 'strong';
+        else if (rawTag === 'i' || rawTag === 'em') tag = 'em';
+        else if (rawTag === 's' || rawTag === 'del' || rawTag === 'strike') tag = 's';
+        else if (rawTag === 'ins') tag = 'u';
+        else if (INLINE_HTML_ALLOWED_TAGS.has(rawTag) && rawTag !== 'font') tag = rawTag;
+        const safeStyle = sanitizeInlineHtmlStyle(mark.attrs.style);
+        const domAttrs = { 'data-inline-html': '' };
+        if (safeStyle) domAttrs.style = safeStyle;
+        if (mark.attrs.title) domAttrs.title = String(mark.attrs.title).slice(0, 500);
+        return [tag, domAttrs, 0];
+      },
+      parseDOM: [...INLINE_HTML_ALLOWED_TAGS, 'strong', 'em', 's'].filter((t, i, arr) => t !== 'font' && t !== 'ins' && arr.indexOf(t) === i).map(tag => ({
+        tag: `${tag}[data-inline-html]`,
+        getAttrs: element => ({
+          tag,
+          style: sanitizeInlineHtmlStyle(element.getAttribute('style')) || null,
+          title: element.getAttribute('title') || null,
+          rawOpen: null,
+          rawClose: null,
+        }),
+      })),
+    },
+    link: baseSchema.spec.marks.get('link'),
+    em: baseSchema.spec.marks.get('em'),
+    strong: baseSchema.spec.marks.get('strong'),
     strike: { toDOM: () => ['s', 0], parseDOM: [{ tag: 's' }, { tag: 'del' }] },
-  }),
+    code: { ...baseSchema.spec.marks.get('code'), excludes: 'code' },
+  },
 });
 
 const tokenizer = new MarkdownIt({ html: false, breaks: false, linkify: false });
@@ -345,6 +392,233 @@ tokenizer.block.ruler.before('html_block', 'inklet_html_table', (state, start, e
   return false;
 }, { alt: ['paragraph', 'reference', 'blockquote'] });
 
+const INLINE_HTML_MARK_MAP = {
+  b: 'strong', strong: 'strong',
+  i: 'em', em: 'em',
+  s: 'strike', del: 'strike', strike: 'strike',
+};
+const INLINE_HTML_RECOGNIZED_TAGS = new Set([
+  ...Object.keys(INLINE_HTML_MARK_MAP),
+  ...INLINE_HTML_ALLOWED_TAGS,
+  'code', 'a',
+]);
+
+function parseRawHtmlAttrs(attrText) {
+  const attrs = new Map();
+  if (!attrText) return attrs;
+  const re = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let match;
+  while ((match = re.exec(attrText)) !== null) {
+    const key = match[1].toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs.set(key, val);
+  }
+  return attrs;
+}
+
+function escapeInlineHtmlAttr(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+}
+
+function buildSafeInlineHtmlOpenClose(tag, attrsMap) {
+  const lower = tag.toLowerCase();
+  if (INLINE_HTML_MARK_MAP[lower] || lower === 'code') {
+    const safeStyle = sanitizeInlineHtmlStyle(attrsMap.get('style') || '');
+    const title = attrsMap.get('title') ? String(attrsMap.get('title')).slice(0, 500) : '';
+    const extra = (safeStyle ? ` style="${escapeInlineHtmlAttr(safeStyle)}"` : '') + (title ? ` title="${escapeInlineHtmlAttr(title)}"` : '');
+    return { rawOpen: `<${lower}${extra}>`, rawClose: `</${lower}>` };
+  }
+  if (lower === 'font') {
+    const parts = [];
+    const color = sanitizeInlineHtmlStyle(attrsMap.get('color') ? `color:${attrsMap.get('color')}` : '');
+    if (color && attrsMap.get('color')) parts.push(`color="${escapeInlineHtmlAttr(attrsMap.get('color').trim())}"`);
+    const face = (attrsMap.get('face') || '').trim();
+    if (face && /^[a-z0-9\u4e00-\u9fa5\s,"'-]{1,120}$/i.test(face)) parts.push(`face="${escapeInlineHtmlAttr(face)}"`);
+    const size = (attrsMap.get('size') || '').trim();
+    if (/^[1-7]$/.test(size)) parts.push(`size="${size}"`);
+    const safeStyle = sanitizeInlineHtmlStyle(attrsMap.get('style') || '');
+    if (safeStyle) parts.push(`style="${escapeInlineHtmlAttr(safeStyle)}"`);
+    return { rawOpen: `<font${parts.length ? ' ' + parts.join(' ') : ''}>`, rawClose: '</font>' };
+  }
+  const safeStyle = sanitizeInlineHtmlStyle(attrsMap.get('style') || '');
+  const title = attrsMap.get('title') ? String(attrsMap.get('title')).slice(0, 500) : '';
+  const extra = (safeStyle ? ` style="${escapeInlineHtmlAttr(safeStyle)}"` : '') + (title ? ` title="${escapeInlineHtmlAttr(title)}"` : '');
+  return { rawOpen: `<${lower}${extra}>`, rawClose: `</${lower}>` };
+}
+
+function transformInlineHtmlTokens(children, TokenCtor) {
+  if (!Array.isArray(children) || !children.length) return children;
+  const hasAngle = children.some(t => t.type === 'text' && t.content.includes('<'));
+  if (!hasAngle) return children;
+  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
+  const fine = [];
+  for (const tok of children) {
+    if (tok.type !== 'text' || !tok.content.includes('<')) {
+      fine.push(tok);
+      continue;
+    }
+    let lastIdx = 0;
+    tagRe.lastIndex = 0;
+    let m;
+    while ((m = tagRe.exec(tok.content)) !== null) {
+      const full = m[0];
+      const isClose = m[1] === '/';
+      const tag = m[2].toLowerCase();
+      const attrStr = m[3] || '';
+      const selfClosing = !isClose && /\/\s*$/.test(attrStr);
+      if (!INLINE_HTML_RECOGNIZED_TAGS.has(tag) || selfClosing || (isClose && attrStr.trim())) continue;
+      if (m.index > lastIdx) {
+        const txt = new TokenCtor('text', '', 0);
+        txt.content = tok.content.slice(lastIdx, m.index);
+        fine.push(txt);
+      }
+      fine.push({ __inlineHtmlCandidate: true, isClose, tag, attrStr, raw: full });
+      lastIdx = m.index + full.length;
+    }
+    if (lastIdx === 0) {
+      fine.push(tok);
+    } else if (lastIdx < tok.content.length) {
+      const txt = new TokenCtor('text', '', 0);
+      txt.content = tok.content.slice(lastIdx);
+      fine.push(txt);
+    }
+  }
+  const openStack = [];
+  const matchedPairs = new Map();
+  let markdownNesting = 0;
+  for (let i = 0; i < fine.length; i++) {
+    const item = fine[i];
+    if (!item.__inlineHtmlCandidate) {
+      if (item.nesting === 1) markdownNesting++;
+      else if (item.nesting === -1 && markdownNesting > 0) markdownNesting--;
+      continue;
+    }
+    if (!item.isClose) {
+      openStack.push({ index: i, tag: item.tag, depth: markdownNesting, item });
+    } else {
+      for (let s = openStack.length - 1; s >= 0; s--) {
+        if (openStack[s].tag === item.tag && openStack[s].depth === markdownNesting) {
+          const openEntry = openStack[s];
+          openStack.length = s;
+          matchedPairs.set(openEntry.index, { closeIndex: i, openItem: openEntry.item, closeItem: item });
+          matchedPairs.set(i, { openIndex: openEntry.index });
+          break;
+        }
+      }
+    }
+  }
+  if (!matchedPairs.size) return children;
+  const result = [];
+  const pushText = str => {
+    if (!str) return;
+    const prev = result[result.length - 1];
+    if (prev && prev.type === 'text') {
+      prev.content += str;
+    } else {
+      const t = new TokenCtor('text', '', 0);
+      t.content = str;
+      result.push(t);
+    }
+  };
+  for (let i = 0; i < fine.length; i++) {
+    const item = fine[i];
+    if (!item.__inlineHtmlCandidate) {
+      if (item.type === 'text') pushText(item.content);
+      else result.push(item);
+      continue;
+    }
+    const pair = matchedPairs.get(i);
+    if (!pair) {
+      pushText(item.raw);
+      continue;
+    }
+    if (item.isClose) {
+      if (Array.isArray(pair.closeTokens)) {
+        for (const closeTok of pair.closeTokens) result.push(closeTok);
+      }
+      continue;
+    }
+    const closeIdx = pair.closeIndex;
+    const tag = item.tag;
+    const attrsMap = parseRawHtmlAttrs(item.attrStr);
+    if (tag === 'code') {
+      let codeContent = '';
+      let plainOnly = true;
+      for (let k = i + 1; k < closeIdx; k++) {
+        const inner = fine[k];
+        if (inner.__inlineHtmlCandidate) codeContent += inner.raw;
+        else if (inner.type === 'text') codeContent += inner.content;
+        else { plainOnly = false; break; }
+      }
+      if (plainOnly) {
+        const safeStyle = sanitizeInlineHtmlStyle(attrsMap.get('style') || '');
+        if (safeStyle) {
+          const { rawOpen, rawClose } = buildSafeInlineHtmlOpenClose('span', attrsMap);
+          const openTok = new TokenCtor('inklet_html_inline_open', 'span', 1);
+          openTok.meta = { tag: 'span', style: safeStyle, title: attrsMap.get('title') || null, rawOpen, rawClose };
+          result.push(openTok);
+        }
+        const codeTok = new TokenCtor('code_inline', 'code', 0);
+        codeTok.content = codeContent;
+        result.push(codeTok);
+        if (safeStyle) {
+          result.push(new TokenCtor('inklet_html_inline_close', 'span', -1));
+        }
+        i = closeIdx;
+        continue;
+      }
+    }
+    if (tag === 'a') {
+      const href = safeLink(attrsMap.get('href') || '');
+      if (href) {
+        const openTok = new TokenCtor('link_open', 'a', 1);
+        openTok.attrs = [['href', href]];
+        if (attrsMap.get('title')) openTok.attrs.push(['title', attrsMap.get('title')]);
+        result.push(openTok);
+        pair.emitCloseToken = new TokenCtor('link_close', 'a', -1);
+      } else {
+        const safeStyle = sanitizeInlineHtmlStyle(attrsMap.get('style') || '');
+        if (safeStyle) {
+          const openTok = new TokenCtor('inklet_html_inline_open', 'span', 1);
+          openTok.meta = { tag: 'span', style: safeStyle, title: attrsMap.get('title') || null, rawOpen: `<span style="${escapeInlineHtmlAttr(safeStyle)}">`, rawClose: '</span>' };
+          result.push(openTok);
+          pair.emitCloseToken = new TokenCtor('inklet_html_inline_close', 'span', -1);
+        }
+      }
+      matchedPairs.get(closeIdx).closeTokens = pair.emitCloseToken ? [pair.emitCloseToken] : [];
+      continue;
+    }
+    if (INLINE_HTML_MARK_MAP[tag]) {
+      const safeStyle = sanitizeInlineHtmlStyle(attrsMap.get('style') || '');
+      const { rawOpen, rawClose } = buildSafeInlineHtmlOpenClose(tag, attrsMap);
+      const openMarkTok = new TokenCtor('inklet_html_inline_open', tag, 1);
+      openMarkTok.meta = {
+        tag,
+        style: safeStyle || null,
+        title: attrsMap.get('title') ? String(attrsMap.get('title')).slice(0, 500) : null,
+        rawOpen,
+        rawClose,
+      };
+      result.push(openMarkTok);
+      matchedPairs.get(closeIdx).closeTokens = [new TokenCtor('inklet_html_inline_close', tag, -1)];
+      continue;
+    }
+    if (INLINE_HTML_ALLOWED_TAGS.has(tag)) {
+      const { rawOpen, rawClose } = buildSafeInlineHtmlOpenClose(tag, attrsMap);
+      const spec = normalizeInlineHtmlTagSpec(tag, name => attrsMap.get(name) || '', rawOpen, rawClose);
+      if (spec) {
+        const openTok = new TokenCtor('inklet_html_inline_open', spec.tag, 1);
+        openTok.meta = spec;
+        result.push(openTok);
+        matchedPairs.get(closeIdx).closeTokens = [new TokenCtor('inklet_html_inline_close', spec.tag, -1)];
+      } else {
+        matchedPairs.get(closeIdx).closeTokens = [];
+      }
+    }
+  }
+  return result;
+}
+
 function tokenTextAlignment(token) {
   const styleAttr = token?.attrGet?.('style') || '';
   const alignAttr = token?.attrGet?.('align') || '';
@@ -369,6 +643,7 @@ const tokenRules = {
   th: { block: 'table_header', getAttrs: token => ({ textAlign: tokenTextAlignment(token) }) },
   td: { block: 'table_cell', getAttrs: token => ({ textAlign: tokenTextAlignment(token) }) },
   s: { mark: 'strike' },
+  inklet_html_inline: { mark: 'html_inline', getAttrs: token => token.meta },
   html_comment: { node: 'html_comment', getAttrs: token => ({ raw: token.content }) },
   html_comment_inline: { node: 'html_comment_inline', getAttrs: token => ({ raw: token.content }) },
   html_anchor: { node: 'html_anchor', getAttrs: token => token.meta },
@@ -391,6 +666,7 @@ export const serializer = new MarkdownSerializer({
   html_anchor(state, node) { state.write(node.attrs.raw); state.closeBlock(node); },
   html_anchor_inline(state, node) { state.write(node.attrs.raw); },
   html_block(state, node) { state.write(htmlBlockSource(node).replace(/\n$/, '')); state.closeBlock(node); },
+  html_pre(state, node) { state.write(htmlBlockSource(node).replace(/\n$/, '')); state.closeBlock(node); },
   hard_break(state, node, parent, index) {
     if (node.attrs.soft) state.write('\n');
     else defaultMarkdownSerializer.nodes.hard_break(state, node, parent, index);
@@ -436,6 +712,22 @@ export const serializer = new MarkdownSerializer({
 }, {
   ...defaultMarkdownSerializer.marks,
   strike: { open: '~~', close: '~~', mixable: true, expelEnclosingWhitespace: true },
+  html_inline: {
+    open(_state, mark) {
+      if (mark.attrs.rawOpen) return mark.attrs.rawOpen;
+      const tag = INLINE_HTML_ALLOWED_TAGS.has(mark.attrs.tag) ? mark.attrs.tag : 'span';
+      const safeStyle = sanitizeInlineHtmlStyle(mark.attrs.style);
+      const attrs = (safeStyle ? ` style="${escapeInlineHtmlAttr(safeStyle)}"` : '') + (mark.attrs.title ? ` title="${escapeInlineHtmlAttr(mark.attrs.title)}"` : '');
+      return `<${tag}${attrs}>`;
+    },
+    close(_state, mark) {
+      if (mark.attrs.rawClose) return mark.attrs.rawClose;
+      const tag = INLINE_HTML_ALLOWED_TAGS.has(mark.attrs.tag) ? mark.attrs.tag : 'span';
+      return `</${tag}>`;
+    },
+    mixable: true,
+    expelEnclosingWhitespace: false,
+  },
 });
 const rawMarkdownSerialize = serializer.serialize.bind(serializer);
 serializer.serialize = (content, options) => rawMarkdownSerialize(content, options)
@@ -452,6 +744,39 @@ function lineOffsets(source) {
   return offsets;
 }
 
+function collectHtmlTagSpansInRange(source, from, to) {
+  if (from >= to || source.indexOf('<', from) < 0 || source.indexOf('<', from) >= to) return null;
+  const slice = source.slice(from, to);
+  const re = /<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9-]*\b(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+  const spans = [];
+  let m;
+  while ((m = re.exec(slice)) !== null) {
+    spans.push({ from: from + m.index, to: from + m.index + m[0].length });
+  }
+  return spans.length ? spans : null;
+}
+
+function indexOfOutsideHtmlTags(source, needle, cursor, limit, tagSpans) {
+  if (!tagSpans || needle.includes('<')) {
+    const idx = source.indexOf(needle, cursor);
+    return idx >= 0 && idx + needle.length <= limit ? idx : -1;
+  }
+  let searchPos = cursor;
+  let spanIdx = 0;
+  while (searchPos < limit) {
+    const idx = source.indexOf(needle, searchPos);
+    if (idx < 0 || idx + needle.length > limit) return -1;
+    while (spanIdx < tagSpans.length && tagSpans[spanIdx].to <= idx) spanIdx++;
+    const end = idx + needle.length;
+    if (spanIdx < tagSpans.length && tagSpans[spanIdx].from < end && tagSpans[spanIdx].to > idx) {
+      searchPos = tagSpans[spanIdx].to;
+      continue;
+    }
+    return idx;
+  }
+  return -1;
+}
+
 export function parseDocument(source) {
   const originalTokens = tokenizer.parse(source, {});
   const offsets = lineOffsets(source);
@@ -459,6 +784,9 @@ export function parseDocument(source) {
   const tokens = [];
   for (const token of originalTokens) {
     if (token.type === 'fence' && token.info.trim() === 'mermaid') token.type = 'mermaid_block';
+    if (token.type === 'inline' && Array.isArray(token.children) && token.children.length) {
+      token.children = transformInlineHtmlTokens(token.children, token.constructor);
+    }
     if (token.type === 'th_close' || token.type === 'td_close') tokens.push(new token.constructor('paragraph_close', 'p', -1));
     tokens.push(token);
     if (token.type === 'th_open' || token.type === 'td_open') tokens.push(new token.constructor('paragraph_open', 'p', 1));
@@ -480,11 +808,13 @@ export function parseDocument(source) {
   const atoms = [];
   for (const range of ranges) {
     let cursor = range.from;
+    const isPlainCodeBlock = range.node.type.name === 'code_block' || range.node.type.name === 'mermaid' || range.node.type.name === 'math_block' || range.node.type.name === 'front_matter';
+    const tagSpans = isPlainCodeBlock ? null : collectHtmlTagSpansInRange(source, range.from, range.to);
     range.node.descendants((node, position) => {
       const basePos = range.position + 1 + position;
       if (node.type.name === 'math_inline' && node.attrs.tex) {
         const raw = '$' + node.attrs.tex + '$';
-        const offset = source.indexOf(raw, cursor);
+        const offset = indexOfOutsideHtmlTags(source, raw, cursor, range.to, tagSpans);
         if (offset >= 0 && offset + raw.length <= range.to) {
           atoms.push({ from: offset, to: offset + raw.length, position: basePos, end: basePos + node.nodeSize, node });
           cursor = offset + raw.length;
@@ -492,7 +822,7 @@ export function parseDocument(source) {
         return;
       }
       if (!node.isText) return;
-      const offset = source.indexOf(node.text, cursor);
+      const offset = indexOfOutsideHtmlTags(source, node.text, cursor, range.to, tagSpans);
       if (offset >= 0 && offset + node.text.length <= range.to) {
         runs.push({ from: offset, to: offset + node.text.length, position: basePos, text: node.text });
         cursor = offset + node.text.length;
@@ -503,7 +833,7 @@ export function parseDocument(source) {
           const left = node.text.slice(0, split);
           const right = node.text.slice(split);
           const combined = left + delimiter + right;
-          const found = source.indexOf(combined, cursor);
+          const found = indexOfOutsideHtmlTags(source, combined, cursor, range.to, tagSpans);
           if (found >= 0 && found + combined.length <= range.to) {
             runs.push({ from: found, to: found + left.length, position: basePos, text: left });
             const rightStart = found + left.length + delimiter.length;
@@ -2794,7 +3124,7 @@ export function extractSourceHighlightSubranges(parsed, from, to) {
     const prev = merged[merged.length - 1];
     if (prev) {
       const gapText = src.slice(prev.to, seg.from);
-      const isInlineGap = !/[\r\n|]/.test(gapText) && /^[ \t*_~`\\]*$/.test(gapText);
+      const isInlineGap = !/[\r\n|]/.test(gapText) && /^(?:[ \t*_~`\\]|<\/?[a-zA-Z][a-zA-Z0-9-]*\b(?:[^<>"']|"[^"]*"|'[^']*')*>)*$/.test(gapText);
       if (isInlineGap && seg.proseFrom === prev.proseTo) {
         prev.to = seg.to;
         prev.proseTo = seg.proseTo;
