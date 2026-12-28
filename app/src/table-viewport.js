@@ -3,6 +3,20 @@ import { tableColumnWidths, tableLayoutStats } from './table-layout.js';
 
 const viewSortCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
+function fastTableColumnCount(node) {
+  if (!node) return 0;
+  if (node.attrs?.format === 'html') {
+    try { return TableMap.get(node).width; } catch { return 0; }
+  }
+  const firstRow = node.firstChild;
+  if (!firstRow) return 0;
+  let cols = 0;
+  for (let i = 0; i < firstRow.childCount; i++) {
+    cols += firstRow.child(i).attrs?.colspan || 1;
+  }
+  return cols;
+}
+
 export class TableViewport {
   constructor(editor) {
     this.editor = editor;
@@ -34,11 +48,12 @@ export class TableViewport {
     const flushResizeItems = () => {
       this.resizeFrame = null;
       this.resizeTimer = null;
-      const items = [...this.resizeItems]; this.resizeItems.clear();
+      const items = [...this.resizeItems].filter(it => it?.dom?.isConnected && it.tableView);
+      this.resizeItems.clear();
       if (!items.length) return;
       const changing = new Set(items);
       this.preserveScroll(() => {
-        for (const item of items) if (item.dom.isConnected) this.fitColumns(item, false, true);
+        this.fitColumnsBatch(items, false);
       }, changing);
       this.syncStickyHeaders();
     };
@@ -90,14 +105,11 @@ export class TableViewport {
     if (!pane) return;
     const paneRect = pane.getBoundingClientRect();
     if (!paneRect.height) return;
+    const pendingWrites = [];
     for (const item of this.entries.values()) {
       if (!item.active || !item.tableView?.table || !item.dom?.isConnected) continue;
       if (item.dom.dataset.tableOverflow !== 'true') {
-        if (item.stickyOffset) {
-          item.stickyOffset = 0;
-          item.dom.style.removeProperty('--table-sticky-y');
-          item.dom.classList.remove('table-header-stuck');
-        }
+        if (item.stickyOffset) pendingWrites.push({ item, offset: 0 });
         continue;
       }
       const rect = item.dom.getBoundingClientRect();
@@ -107,13 +119,17 @@ export class TableViewport {
       const effectivePaneTop = paneRect.top + clearance;
       if (rect.top < effectivePaneTop && rect.bottom > effectivePaneTop + headHeight + 24) {
         const offset = Math.min(Math.max(0, Math.round(effectivePaneTop - rect.top)), Math.max(0, Math.round(rect.height - headHeight - 8)));
-        if (item.stickyOffset !== offset) {
-          item.stickyOffset = offset;
-          item.dom.style.setProperty('--table-sticky-y', `${offset}px`);
-          item.dom.classList.add('table-header-stuck');
-        }
+        if (item.stickyOffset !== offset) pendingWrites.push({ item, offset });
       } else if (item.stickyOffset) {
-        item.stickyOffset = 0;
+        pendingWrites.push({ item, offset: 0 });
+      }
+    }
+    for (const { item, offset } of pendingWrites) {
+      item.stickyOffset = offset;
+      if (offset > 0) {
+        item.dom.style.setProperty('--table-sticky-y', `${offset}px`);
+        item.dom.classList.add('table-header-stuck');
+      } else {
         item.dom.style.removeProperty('--table-sticky-y');
         item.dom.classList.remove('table-header-stuck');
       }
@@ -183,12 +199,15 @@ export class TableViewport {
     if (this.editor.view?.isDestroyed) return;
     this.markChangedTables();
     this.preserveScroll(() => {
-      this.editor.refresh();
+      if (typeof this.editor.refreshTables === 'function') this.editor.refreshTables();
+      else this.editor.refresh();
+      const toFit = [];
       for (const item of this.entries.values()) {
         if (item.active && item.tableView && item.dom.isConnected && item.fittedNode !== item.node) {
-          this.fitColumns(item, true, true);
+          toFit.push(item);
         }
       }
+      if (toFit.length) this.fitColumnsBatch(toFit, true);
     });
     this.syncStickyHeaders();
   }
@@ -245,12 +264,20 @@ export class TableViewport {
   }
 
   extractColWidthsFromNode(node) {
-    let map;
-    try { map = TableMap.get(node); } catch { return null; }
-    const overrides = new Array(map.width).fill(null);
-    let hasAny = false;
-    const firstRow = node.firstChild;
+    const firstRow = node?.firstChild;
     if (!firstRow) return null;
+    let anyAttr = false;
+    for (let i = 0; i < firstRow.childCount; i++) {
+      if (Array.isArray(firstRow.child(i).attrs?.colwidth)) {
+        anyAttr = true;
+        break;
+      }
+    }
+    if (!anyAttr) return null;
+    const totalCols = fastTableColumnCount(node);
+    if (!totalCols) return null;
+    const overrides = new Array(totalCols).fill(null);
+    let hasAny = false;
     let colOffset = 0;
     for (let i = 0; i < firstRow.childCount; i++) {
       const cell = firstRow.child(i);
@@ -258,7 +285,7 @@ export class TableViewport {
       const cw = Array.isArray(cell.attrs.colwidth) ? cell.attrs.colwidth : null;
       for (let k = 0; k < colspan; k++) {
         const val = cw && Number.isFinite(cw[k]) && cw[k] > 0 ? Math.round(cw[k]) : null;
-        if (val && colOffset + k < map.width) {
+        if (val && colOffset + k < totalCols) {
           overrides[colOffset + k] = val;
           hasAny = true;
         }
@@ -282,43 +309,87 @@ export class TableViewport {
     return true;
   }
 
+  preseedTopTables(doc) {
+    this.visible = new WeakSet();
+    if (!doc || doc.content.size < 200000) return;
+    let pos = 0;
+    let seeded = 0;
+    for (let i = 0; i < doc.childCount && pos < 16000 && seeded < 3; i++) {
+      const child = doc.child(i);
+      if (child.type.name === 'table') {
+        this.visible.add(child);
+        seeded++;
+      }
+      pos += child.nodeSize;
+    }
+  }
+
+  fitColumnsBatch(items, force = false, options = null) {
+    if (!items?.length || columnResizingPluginKey.getState(this.editor.view?.state)?.dragging) return;
+    const fallbackWidth = this.editor.view?.dom?.clientWidth || 0;
+    const defaultFontSize = this.editor.view?.dom ? (parseFloat(getComputedStyle(this.editor.view.dom).fontSize) || 14) : 14;
+    const tasks = [];
+    for (const item of items) {
+      this.mountItems.delete(item);
+      if (!item?.tableView || !item.dom?.isConnected) continue;
+      const parentEl = item.dom.parentElement;
+      const width = (parentEl === this.editor.view?.dom && fallbackWidth > 0)
+        ? fallbackWidth
+        : (item.dom.clientWidth || fallbackWidth);
+      if (!width) continue;
+      const fontSize = item.fittedFont || parseFloat(getComputedStyle(item.tableView.table).fontSize) || defaultFontSize;
+      if (
+        !force
+        && item.fittedNode === item.node
+        && item.fittedWidth === width
+        && item.fittedFont === fontSize
+        && Array.isArray(item.lastColWidths)
+        && Number.isFinite(item.lastTotalWidth)
+        && this.hasColumnDomSynced(item, item.lastColWidths, item.lastTotalWidth)
+      ) {
+        continue;
+      }
+      const scrollLeft = options?.getSavedScroll ? options.getSavedScroll(item) : (this.scrolls.get(item.node) || 0);
+      tasks.push({ item, width, fontSize, scrollLeft });
+    }
+    if (!tasks.length) return;
+
+    for (const task of tasks) {
+      const { item, width, fontSize } = task;
+      const autoWidths = tableColumnWidths(item.node, width, fontSize);
+      const nodeCustom = this.extractColWidthsFromNode(item.node);
+      if (nodeCustom) this.customColWidths.set(item.node, nodeCustom);
+      const custom = this.customColWidths.get(item.node) || null;
+      const widths = autoWidths.map((w, idx) => (custom && Number.isFinite(custom[idx]) && custom[idx] >= 48) ? custom[idx] : w);
+      const widthSig = widths.join(',');
+      const total = widths.reduce((sum, value) => sum + value, 0);
+      if (item.lastColWidthSig !== widthSig || !this.hasColumnDomSynced(item, widths, total)) {
+        const cols = item.tableView.colgroup.children;
+        for (let index = 0; index < cols.length; index++) cols[index].style.width = widths[index] + 'px';
+        item.tableView.table.style.width = total + 'px';
+        item.tableView.table.style.minWidth = total + 'px';
+        item.lastTotalWidth = total;
+        item.lastColWidthSig = widthSig;
+        item.lastColWidths = widths;
+      }
+      item.dom.dataset.tableOverflow = String(total > width + 2);
+      item.dom.dataset.hasCustomWidths = String(Boolean(custom && custom.some(v => Number.isFinite(v) && v > 0)));
+      item.fittedNode = item.node;
+      item.fittedWidth = width;
+      item.fittedFont = fontSize;
+      options?.afterWrite?.(item);
+    }
+
+    for (const { item, scrollLeft } of tasks) {
+      if (!item.dom.isConnected) continue;
+      if (scrollLeft > 0) {
+        item.dom.scrollLeft = Math.min(scrollLeft, Math.max(0, item.dom.scrollWidth - item.dom.clientWidth));
+      }
+    }
+  }
+
   fitColumns(item, force = false, skipSticky = false) {
-    const width = item.dom.clientWidth || this.editor.view?.dom?.clientWidth || 0;
-    if (!width || !item.tableView || columnResizingPluginKey.getState(this.editor.view?.state)?.dragging) return;
-    const fontSize = parseFloat(getComputedStyle(item.tableView.table).fontSize) || 14;
-    if (
-      !force
-      && item.fittedNode === item.node
-      && item.fittedWidth === width
-      && item.fittedFont === fontSize
-      && Array.isArray(item.lastColWidths)
-      && Number.isFinite(item.lastTotalWidth)
-      && this.hasColumnDomSynced(item, item.lastColWidths, item.lastTotalWidth)
-    ) {
-      return;
-    }
-    const left = item.dom.scrollLeft;
-    const autoWidths = tableColumnWidths(item.node, width, fontSize);
-    const nodeCustom = this.extractColWidthsFromNode(item.node);
-    if (nodeCustom) this.customColWidths.set(item.node, nodeCustom);
-    const custom = this.customColWidths.get(item.node) || null;
-    const widths = autoWidths.map((w, idx) => (custom && Number.isFinite(custom[idx]) && custom[idx] >= 48) ? custom[idx] : w);
-    const widthSig = widths.join(',');
-    const total = widths.reduce((sum, value) => sum + value, 0);
-    if (item.lastColWidthSig !== widthSig || !this.hasColumnDomSynced(item, widths, total)) {
-      for (const [index, column] of [...item.tableView.colgroup.children].entries()) column.style.width = widths[index] + 'px';
-      item.tableView.table.style.width = total + 'px';
-      item.tableView.table.style.minWidth = total + 'px';
-      item.lastTotalWidth = total;
-      item.lastColWidthSig = widthSig;
-      item.lastColWidths = widths;
-    }
-    item.dom.dataset.tableOverflow = String(total > width + 2);
-    item.dom.dataset.hasCustomWidths = String(Boolean(custom && custom.some(v => Number.isFinite(v) && v > 0)));
-    item.fittedNode = item.node; item.fittedWidth = width; item.fittedFont = fontSize;
-    item.dom.scrollLeft = Math.min(left, Math.max(0, item.dom.scrollWidth - item.dom.clientWidth));
-    const height = item.dom.getBoundingClientRect().height;
-    if (height > 0) this.heights.set(item.node, height);
+    this.fitColumnsBatch([item], force);
     if (!skipSticky) this.syncStickyHeaders();
   }
 
@@ -523,12 +594,10 @@ export class TableViewport {
       this.stats.mountedTables += batch.length;
       const changing = new Set(batch);
       this.preserveScroll(() => {
-        for (const it of batch) {
-          const saved = this.scrolls.get(it.node) || 0;
-          this.fitColumns(it, true, true);
-          this.applyViewSortOverlay(it);
-          it.dom.scrollLeft = Math.min(saved, Math.max(0, it.dom.scrollWidth - it.dom.clientWidth));
-        }
+        this.fitColumnsBatch(batch, true, {
+          getSavedScroll: it => this.scrolls.get(it.node) || 0,
+          afterWrite: it => this.applyViewSortOverlay(it),
+        });
       }, changing);
       this.syncStickyHeaders();
     });
@@ -564,7 +633,7 @@ export class TableViewport {
       dom.style.height = Math.max(100, this.heights.get(node) || node.childCount * 66) + 'px';
       const label = document.createElement('button');
       label.type = 'button'; label.className = 'table-load-button';
-      label.textContent = `${node.childCount.toLocaleString()} 行 · ${TableMap.get(node).width} 列`;
+      label.textContent = `${node.childCount.toLocaleString()} 行 · ${fastTableColumnCount(node)} 列`;
       label.title = '显示表格';
       const activate = event => {
         event.preventDefault();
@@ -621,6 +690,14 @@ export class TableViewport {
         if (this.active(item) !== item.active) return false;
         if (!tableView) return true;
         if (sameDocNode) {
+          if (
+            item.fittedNode === next
+            && Array.isArray(item.lastColWidths)
+            && Number.isFinite(item.lastTotalWidth)
+            && this.hasColumnDomSynced(item, item.lastColWidths, item.lastTotalWidth)
+          ) {
+            return true;
+          }
           const updatedSame = tableView.update(next);
           if (updatedSame) {
             this.fitColumns(item, true);

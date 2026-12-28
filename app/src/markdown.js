@@ -277,7 +277,10 @@ tokenizer.block.ruler.before('hr', 'inklet_front_matter', (state, start, end, si
 });
 tokenizer.block.ruler.before('paragraph', 'inklet_document_marker', (state, start, end, silent) => {
   if (state.sCount[start] - state.blkIndent >= 4) return false;
-  const marker = state.src.slice(state.bMarks[start] + state.tShift[start], state.eMarks[start]).trim();
+  const begin = state.bMarks[start] + state.tShift[start];
+  const first = state.src.charCodeAt(begin);
+  if (first !== 0x5B /* [ */ && first !== 0x3C /* < */) return false;
+  const marker = state.src.slice(begin, state.eMarks[start]).trim();
   const kind = /^\[toc\]$/i.test(marker) ? 'toc_marker' : /^<!--\s*pagebreak\s*-->$/i.test(marker) ? 'page_break_marker' : null;
   if (!kind) return false;
   if (silent) return true;
@@ -291,7 +294,7 @@ let htmlCacheSize = 0;
 tokenizer.block.ruler.before('html_block', 'inklet_html_comment', (state, start, end, silent) => {
   if (state.sCount[start] - state.blkIndent >= 4) return false;
   const begin = state.bMarks[start] + state.tShift[start];
-  if (!state.src.startsWith('<!--', begin)) return false;
+  if (state.src.charCodeAt(begin) !== 0x3C /* < */ || !state.src.startsWith('<!--', begin)) return false;
   const closing = state.src.indexOf('-->', begin + 4);
   if (closing < 0) return false;
   let last = start;
@@ -306,7 +309,7 @@ tokenizer.block.ruler.before('html_block', 'inklet_html_comment', (state, start,
   return true;
 }, { alt: ['paragraph', 'reference', 'blockquote'] });
 tokenizer.inline.ruler.before('html_inline', 'inklet_inline_comment', (state, silent) => {
-  if (!state.src.startsWith('<!--', state.pos)) return false;
+  if (state.src.charCodeAt(state.pos) !== 0x3C /* < */ || !state.src.startsWith('<!--', state.pos)) return false;
   const closing = state.src.indexOf('-->', state.pos + 4);
   if (closing < 0) return false;
   if (!silent) {
@@ -318,7 +321,11 @@ tokenizer.inline.ruler.before('html_inline', 'inklet_inline_comment', (state, si
 });
 tokenizer.block.ruler.before('html_block', 'inklet_html_anchor', (state, start, end, silent) => {
   if (state.sCount[start] - state.blkIndent >= 4) return false;
-  const line = state.src.slice(state.bMarks[start] + state.tShift[start], state.eMarks[start]);
+  const begin = state.bMarks[start] + state.tShift[start];
+  if (state.src.charCodeAt(begin) !== 0x3C /* < */) return false;
+  const c1 = state.src.charCodeAt(begin + 1);
+  if (c1 !== 0x61 && c1 !== 0x41 /* a/A */) return false;
+  const line = state.src.slice(begin, state.eMarks[start]);
   if (!/^<a\b/i.test(line)) return false;
   const anchor = parseHtmlAnchor(line);
   if (!anchor) return false;
@@ -328,14 +335,28 @@ tokenizer.block.ruler.before('html_block', 'inklet_html_anchor', (state, start, 
   return true;
 }, { alt: ['paragraph', 'reference', 'blockquote'] });
 tokenizer.inline.ruler.before('html_inline', 'inklet_html_break', (state, silent) => {
-  const match = /^<br\s*\/?\s*>/i.exec(state.src.slice(state.pos));
+  const pos = state.pos;
+  if (state.src.charCodeAt(pos) !== 0x3C /* < */) return false;
+  const c1 = state.src.charCodeAt(pos + 1);
+  if (c1 !== 0x62 && c1 !== 0x42 /* b/B */) return false;
+  const c2 = state.src.charCodeAt(pos + 2);
+  if (c2 !== 0x72 && c2 !== 0x52 /* r/R */) return false;
+  const match = /^<br\s*\/?\s*>/i.exec(state.src.slice(pos, Math.min(state.posMax, pos + 32)));
   if (!match) return false;
   if (!silent) state.push('hardbreak', 'br', 0);
   state.pos += match[0].length;
   return true;
 });
 tokenizer.inline.ruler.before('html_inline', 'inklet_inline_anchor', (state, silent) => {
-  const match = /^<a\b[^<>]*>\s*<\/a\s*>/i.exec(state.src.slice(state.pos));
+  const pos = state.pos;
+  if (state.src.charCodeAt(pos) !== 0x3C /* < */) return false;
+  const c1 = state.src.charCodeAt(pos + 1);
+  if (c1 !== 0x61 && c1 !== 0x41 /* a/A */) return false;
+  const closeOpenTag = state.src.indexOf('>', pos + 2);
+  if (closeOpenTag < 0 || closeOpenTag >= state.posMax) return false;
+  const closeAnchor = state.src.indexOf('>', closeOpenTag + 1);
+  if (closeAnchor < 0 || closeAnchor >= state.posMax) return false;
+  const match = /^<a\b[^<>]*>\s*<\/a\s*>/i.exec(state.src.slice(pos, closeAnchor + 1));
   if (!match) return false;
   const anchor = parseHtmlAnchor(match[0]);
   if (!anchor) return false;
@@ -346,6 +367,7 @@ tokenizer.inline.ruler.before('html_inline', 'inklet_inline_anchor', (state, sil
 tokenizer.block.ruler.before('html_block', 'inklet_safe_html_block', (state, start, end, silent) => {
   if (state.sCount[start] - state.blkIndent >= 4) return false;
   const begin = state.bMarks[start] + state.tShift[start];
+  if (state.src.charCodeAt(begin) !== 0x3C /* < */) return false;
   const tag = htmlBlockTag(state.src.slice(begin, state.eMarks[start]));
   if (!tag) return false;
   const closing = new RegExp('</' + tag + '\\s*>', 'i');
@@ -365,6 +387,7 @@ tokenizer.block.ruler.before('html_block', 'inklet_safe_html_block', (state, sta
 tokenizer.block.ruler.before('html_block', 'inklet_html_table', (state, start, end, silent) => {
   if (state.sCount[start] - state.blkIndent >= 4) return false;
   const begin = state.bMarks[start] + state.tShift[start];
+  if (state.src.charCodeAt(begin) !== 0x3C /* < */) return false;
   if (!/^<table(?:\s|>|$)/i.test(state.src.slice(begin, state.eMarks[start]))) return false;
   if (silent) return true;
   for (let line = start; line < end; line++) {
@@ -739,33 +762,56 @@ serializer.serialize = (content, options) => rawMarkdownSerialize(content, optio
 
 function lineOffsets(source) {
   const offsets = [0];
-  for (let position = 0; position < source.length; position++) if (source[position] === '\n') offsets.push(position + 1);
+  let idx = source.indexOf('\n');
+  while (idx >= 0) {
+    offsets.push(idx + 1);
+    idx = source.indexOf('\n', idx + 1);
+  }
   offsets.push(source.length);
   return offsets;
 }
 
-function collectHtmlTagSpansInRange(source, from, to) {
-  if (from >= to || source.indexOf('<', from) < 0 || source.indexOf('<', from) >= to) return null;
-  const slice = source.slice(from, to);
-  const re = /<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9-]*\b(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+const RE_INLINE_HTML_TAG_SPAN = /<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9-]*\b(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+
+function collectLocalHtmlTagSpans(blockSrc) {
+  if (!blockSrc || blockSrc.indexOf('<') < 0) return null;
+  RE_INLINE_HTML_TAG_SPAN.lastIndex = 0;
   const spans = [];
   let m;
-  while ((m = re.exec(slice)) !== null) {
-    spans.push({ from: from + m.index, to: from + m.index + m[0].length });
+  while ((m = RE_INLINE_HTML_TAG_SPAN.exec(blockSrc)) !== null) {
+    spans.push({ from: m.index, to: m.index + m[0].length });
   }
   return spans.length ? spans : null;
 }
 
-function indexOfOutsideHtmlTags(source, needle, cursor, limit, tagSpans) {
-  if (!tagSpans || needle.includes('<')) {
-    const idx = source.indexOf(needle, cursor);
-    return idx >= 0 && idx + needle.length <= limit ? idx : -1;
+function sliceLocalTagSpans(tagSpans, subFrom, subTo, ptrRef) {
+  if (!tagSpans || subFrom >= subTo) return null;
+  let i = ptrRef.index;
+  while (i < tagSpans.length && tagSpans[i].to <= subFrom) i++;
+  ptrRef.index = i;
+  let sub = null;
+  for (let k = i; k < tagSpans.length && tagSpans[k].from < subTo; k++) {
+    const f = Math.max(0, tagSpans[k].from - subFrom);
+    const t = Math.min(subTo - subFrom, tagSpans[k].to - subFrom);
+    if (f < t) {
+      if (!sub) sub = [];
+      sub.push({ from: f, to: t });
+    }
+  }
+  return sub;
+}
+
+function indexOfOutsideLocalHtmlTags(srcSlice, needle, cursor, tagSpans) {
+  const limit = srcSlice.length;
+  if (cursor + needle.length > limit) return -1;
+  if (!tagSpans || needle.indexOf('<') >= 0) {
+    return srcSlice.indexOf(needle, cursor);
   }
   let searchPos = cursor;
   let spanIdx = 0;
-  while (searchPos < limit) {
-    const idx = source.indexOf(needle, searchPos);
-    if (idx < 0 || idx + needle.length > limit) return -1;
+  while (searchPos + needle.length <= limit) {
+    const idx = srcSlice.indexOf(needle, searchPos);
+    if (idx < 0) return -1;
     while (spanIdx < tagSpans.length && tagSpans[spanIdx].to <= idx) spanIdx++;
     const end = idx + needle.length;
     if (spanIdx < tagSpans.length && tagSpans[spanIdx].from < end && tagSpans[spanIdx].to > idx) {
@@ -773,6 +819,147 @@ function indexOfOutsideHtmlTags(source, needle, cursor, limit, tagSpans) {
       continue;
     }
     return idx;
+  }
+  return -1;
+}
+
+const NAMED_HTML_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00A0',
+  copy: '©', reg: '®', trade: '™', mdash: '—', ndash: '–', hellip: '…',
+  lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·',
+  rarr: '→', larr: '←', harr: '↔', times: '×', divide: '÷', plusmn: '±',
+  le: '≤', ge: '≥', ne: '≠', asymp: '≈', deg: '°', yen: '¥', euro: '€',
+};
+
+function decodeHtmlEntityAt(src, pos, limit) {
+  const maxSemi = Math.min(limit, pos + 14);
+  let semi = -1;
+  for (let i = pos + 2; i < maxSemi; i++) {
+    const c = src.charCodeAt(i);
+    if (c === 0x3B /* ; */) { semi = i; break; }
+    if (c === 0x26 /* & */ || c <= 0x20) return null;
+  }
+  if (semi < 0) return null;
+  const body = src.slice(pos + 1, semi);
+  if (!body) return null;
+  if (body.charCodeAt(0) === 0x23 /* # */) {
+    const isHex = body.charCodeAt(1) === 0x78 || body.charCodeAt(1) === 0x58;
+    const digits = isHex ? body.slice(2) : body.slice(1);
+    if (!digits || ! (isHex ? /^[0-9a-fA-F]{1,6}$/.test(digits) : /^[0-9]{1,7}$/.test(digits))) return null;
+    const cp = parseInt(digits, isHex ? 16 : 10);
+    if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10FFFF) return null;
+    return { rawLen: semi - pos + 1, decoded: String.fromCodePoint(cp) };
+  }
+  const decoded = NAMED_HTML_ENTITIES[body] ?? NAMED_HTML_ENTITIES[body.toLowerCase()];
+  return decoded ? { rawLen: semi - pos + 1, decoded } : null;
+}
+
+function isSkippableInlineSyntaxCode(code) {
+  return code === 0x2A /* * */ || code === 0x5F /* _ */ || code === 0x7E /* ~ */ || code === 0x5C /* \ */ || code === 0x60 /* ` */;
+}
+
+function matchFragmentedTextRuns(srcSlice, baseFrom, txt, basePos, startOffset, tagSpans, outRuns) {
+  const limit = srcSlice.length;
+  const txtLen = txt.length;
+  if (!txtLen || startOffset >= limit) return -1;
+  const firstChar = txt[0];
+  const firstCode = txt.charCodeAt(0);
+  const hasAmp = srcSlice.indexOf('&', startOffset) >= 0;
+  let scan = startOffset;
+  let outerSpanIdx = 0;
+
+  while (scan < limit) {
+    if (!hasAmp) {
+      scan = srcSlice.indexOf(firstChar, scan);
+      if (scan < 0) return -1;
+    } else if (srcSlice.charCodeAt(scan) !== firstCode && srcSlice.charCodeAt(scan) !== 0x26 /* & */) {
+      const nextFirst = srcSlice.indexOf(firstChar, scan + 1);
+      const nextAmp = srcSlice.indexOf('&', scan + 1);
+      if (nextFirst < 0 && nextAmp < 0) return -1;
+      scan = nextFirst < 0 ? nextAmp : nextAmp < 0 ? nextFirst : Math.min(nextFirst, nextAmp);
+    }
+    if (tagSpans) {
+      while (outerSpanIdx < tagSpans.length && tagSpans[outerSpanIdx].to <= scan) outerSpanIdx++;
+      if (outerSpanIdx < tagSpans.length && tagSpans[outerSpanIdx].from <= scan) {
+        scan = tagSpans[outerSpanIdx].to;
+        continue;
+      }
+    }
+
+    let srcIdx = scan;
+    let txtIdx = 0;
+    let segStartSrc = scan;
+    let segStartTxt = 0;
+    let innerSpanIdx = outerSpanIdx;
+    const subRuns = [];
+
+    while (txtIdx < txtLen && srcIdx < limit) {
+      if (tagSpans) {
+        while (innerSpanIdx < tagSpans.length && tagSpans[innerSpanIdx].to <= srcIdx) innerSpanIdx++;
+        if (innerSpanIdx < tagSpans.length && tagSpans[innerSpanIdx].from <= srcIdx) {
+          if (txtIdx > segStartTxt) {
+            subRuns.push({ from: baseFrom + segStartSrc, to: baseFrom + srcIdx, position: basePos + segStartTxt, text: txt.slice(segStartTxt, txtIdx) });
+          }
+          srcIdx = tagSpans[innerSpanIdx].to;
+          innerSpanIdx++;
+          segStartSrc = srcIdx;
+          segStartTxt = txtIdx;
+          continue;
+        }
+      }
+      const sCode = srcSlice.charCodeAt(srcIdx);
+      const tCode = txt.charCodeAt(txtIdx);
+      if (sCode === tCode) {
+        srcIdx++;
+        txtIdx++;
+      } else if (sCode === 0x26 /* & */) {
+        const ent = decodeHtmlEntityAt(srcSlice, srcIdx, limit);
+        if (ent && txt.startsWith(ent.decoded, txtIdx)) {
+          if (txtIdx > segStartTxt) {
+            subRuns.push({ from: baseFrom + segStartSrc, to: baseFrom + srcIdx, position: basePos + segStartTxt, text: txt.slice(segStartTxt, txtIdx) });
+          }
+          srcIdx += ent.rawLen;
+          txtIdx += ent.decoded.length;
+          segStartSrc = srcIdx;
+          segStartTxt = txtIdx;
+        } else {
+          break;
+        }
+      } else if (txtIdx > 0 && isSkippableInlineSyntaxCode(sCode)) {
+        if (txtIdx > segStartTxt) {
+          subRuns.push({ from: baseFrom + segStartSrc, to: baseFrom + srcIdx, position: basePos + segStartTxt, text: txt.slice(segStartTxt, txtIdx) });
+        }
+        while (srcIdx < limit && isSkippableInlineSyntaxCode(srcSlice.charCodeAt(srcIdx)) && srcSlice.charCodeAt(srcIdx) !== tCode) {
+          srcIdx++;
+        }
+        segStartSrc = srcIdx;
+        segStartTxt = txtIdx;
+      } else if (txtIdx > 0 && tCode === 0x20 /* ' ' */ && sCode === 0x0A /* '\n' */) {
+        if (txtIdx > segStartTxt) {
+          subRuns.push({ from: baseFrom + segStartSrc, to: baseFrom + srcIdx, position: basePos + segStartTxt, text: txt.slice(segStartTxt, txtIdx) });
+        }
+        srcIdx++;
+        while (srcIdx < limit) {
+          const lc = srcSlice.charCodeAt(srcIdx);
+          if (lc === 0x20 || lc === 0x09 || lc === 0x3E /* > */) srcIdx++;
+          else break;
+        }
+        txtIdx++;
+        segStartSrc = srcIdx;
+        segStartTxt = txtIdx;
+      } else {
+        break;
+      }
+    }
+
+    if (txtIdx === txtLen) {
+      if (txtIdx > segStartTxt) {
+        subRuns.push({ from: baseFrom + segStartSrc, to: baseFrom + srcIdx, position: basePos + segStartTxt, text: txt.slice(segStartTxt, txtIdx) });
+      }
+      for (let i = 0; i < subRuns.length; i++) outRuns.push(subRuns[i]);
+      return srcIdx;
+    }
+    scan++;
   }
   return -1;
 }
@@ -802,71 +989,71 @@ export function parseDocument(source) {
       from: block ? offsets[block.map[0]] : source.length,
       to: block ? (offsets[block.map[1]] ?? source.length) : source.length,
       position, end: position + node.nodeSize, node,
+      _startLine: block ? block.map[0] : -1,
+      _endLine: block ? block.map[1] : -1,
     });
   });
   const runs = [];
   const atoms = [];
-  for (const range of ranges) {
-    let cursor = range.from;
+  for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
+    const range = ranges[rangeIndex];
+    const startLine = range._startLine;
+    const endLine = range._endLine;
+    delete range._startLine;
+    delete range._endLine;
+    if (range.from >= range.to) continue;
+
+    const blockSrc = source.slice(range.from, range.to);
     const isPlainCodeBlock = range.node.type.name === 'code_block' || range.node.type.name === 'mermaid' || range.node.type.name === 'math_block' || range.node.type.name === 'front_matter';
-    const tagSpans = isPlainCodeBlock ? null : collectHtmlTagSpansInRange(source, range.from, range.to);
+    const blockTagSpans = isPlainCodeBlock ? null : collectLocalHtmlTagSpans(blockSrc);
+
+    const hasExactTableRows =
+      range.node.type.name === 'table'
+      && range.node.attrs.format !== 'html'
+      && startLine >= 0
+      && endLine - startLine === range.node.childCount + 1;
+
+    let activeSrc = blockSrc;
+    let activeBaseFrom = range.from;
+    let activeTagSpans = blockTagSpans;
+    let activeCursor = 0;
+    let tableRowIdx = -1;
+    const tagSpanPtr = { index: 0 };
+
     range.node.descendants((node, position) => {
+      if (hasExactTableRows && node.type.name === 'table_row') {
+        tableRowIdx++;
+        const srcLine = tableRowIdx === 0 ? startLine : startLine + 1 + tableRowIdx;
+        const relStart = Math.max(0, (offsets[srcLine] ?? range.from) - range.from);
+        const relEnd = Math.min(blockSrc.length, (offsets[srcLine + 1] ?? range.to) - range.from);
+        activeSrc = blockSrc.slice(relStart, relEnd);
+        activeBaseFrom = range.from + relStart;
+        activeTagSpans = blockTagSpans ? sliceLocalTagSpans(blockTagSpans, relStart, relEnd, tagSpanPtr) : null;
+        activeCursor = 0;
+        return;
+      }
       const basePos = range.position + 1 + position;
       if (node.type.name === 'math_inline' && node.attrs.tex) {
         const raw = '$' + node.attrs.tex + '$';
-        const offset = indexOfOutsideHtmlTags(source, raw, cursor, range.to, tagSpans);
-        if (offset >= 0 && offset + raw.length <= range.to) {
-          atoms.push({ from: offset, to: offset + raw.length, position: basePos, end: basePos + node.nodeSize, node });
-          cursor = offset + raw.length;
+        const offset = indexOfOutsideLocalHtmlTags(activeSrc, raw, activeCursor, activeTagSpans);
+        if (offset >= 0) {
+          const absFrom = activeBaseFrom + offset;
+          atoms.push({ from: absFrom, to: absFrom + raw.length, position: basePos, end: basePos + node.nodeSize, node });
+          activeCursor = offset + raw.length;
         }
         return;
       }
       if (!node.isText) return;
-      const offset = indexOfOutsideHtmlTags(source, node.text, cursor, range.to, tagSpans);
-      if (offset >= 0 && offset + node.text.length <= range.to) {
-        runs.push({ from: offset, to: offset + node.text.length, position: basePos, text: node.text });
-        cursor = offset + node.text.length;
+      const offset = indexOfOutsideLocalHtmlTags(activeSrc, node.text, activeCursor, activeTagSpans);
+      if (offset >= 0) {
+        const absFrom = activeBaseFrom + offset;
+        runs.push({ from: absFrom, to: absFrom + node.text.length, position: basePos, text: node.text });
+        activeCursor = offset + node.text.length;
         return;
       }
-      for (const delimiter of ['**', '__', '~~', '*', '_']) {
-        for (let split = 1; split < node.text.length; split++) {
-          const left = node.text.slice(0, split);
-          const right = node.text.slice(split);
-          const combined = left + delimiter + right;
-          const found = indexOfOutsideHtmlTags(source, combined, cursor, range.to, tagSpans);
-          if (found >= 0 && found + combined.length <= range.to) {
-            runs.push({ from: found, to: found + left.length, position: basePos, text: left });
-            const rightStart = found + left.length + delimiter.length;
-            runs.push({ from: rightStart, to: rightStart + right.length, position: basePos + left.length, text: right });
-            cursor = rightStart + right.length;
-            return;
-          }
-        }
-      }
-      const firstChar = node.text[0];
-      let scan = source.indexOf(firstChar, cursor);
-      while (scan >= 0 && scan < range.to) {
-        let srcIdx = scan;
-        let txtIdx = 0;
-        let segStartSrc = scan;
-        let segStartTxt = 0;
-        const subRuns = [];
-        while (txtIdx < node.text.length && srcIdx < range.to) {
-          if (source[srcIdx] === node.text[txtIdx]) {
-            srcIdx++; txtIdx++;
-          } else if ('*_~\\`'.includes(source[srcIdx])) {
-            if (txtIdx > segStartTxt) subRuns.push({ from: segStartSrc, to: srcIdx, position: basePos + segStartTxt, text: node.text.slice(segStartTxt, txtIdx) });
-            while (srcIdx < range.to && '*_~\\`'.includes(source[srcIdx]) && source[srcIdx] !== node.text[txtIdx]) srcIdx++;
-            segStartSrc = srcIdx; segStartTxt = txtIdx;
-          } else break;
-        }
-        if (txtIdx === node.text.length) {
-          if (txtIdx > segStartTxt) subRuns.push({ from: segStartSrc, to: srcIdx, position: basePos + segStartTxt, text: node.text.slice(segStartTxt, txtIdx) });
-          runs.push(...subRuns);
-          cursor = srcIdx;
-          return;
-        }
-        scan = source.indexOf(firstChar, scan + 1);
+      const nextCursor = matchFragmentedTextRuns(activeSrc, activeBaseFrom, node.text, basePos, activeCursor, activeTagSpans, runs);
+      if (nextCursor >= 0) {
+        activeCursor = nextCursor;
       }
     });
   }
@@ -1879,33 +2066,89 @@ const blockWordStatsCache = new WeakMap();
 const detailedDocCache = new WeakMap();
 const blockDetailStatsCache = new WeakMap();
 
-const RE_ALNUM_CHAR = /[\p{L}\p{N}]/gu;
+const RE_SINGLE_ALNUM = /^[\p{L}\p{N}]$/u;
 const RE_HAN_CHAR = /\p{Script=Han}/u;
 const RE_NUM_CHAR = /\p{N}/u;
-const RE_ENGLISH_WORD = /[A-Za-z]+(?:['’-][A-Za-z]+)*/g;
+const RE_NON_WS = /\S/;
+
+function isCommonNonAlnumPunct(code) {
+  return (
+    code === 0x3001 || code === 0x3002 || code === 0x300A || code === 0x300B ||
+    code === 0x300C || code === 0x300D || code === 0x3010 || code === 0x3011 ||
+    code === 0xFF01 || code === 0xFF08 || code === 0xFF09 || code === 0xFF0C ||
+    code === 0xFF1A || code === 0xFF1B || code === 0xFF1F || code === 0x2014 ||
+    code === 0x2018 || code === 0x2019 || code === 0x201C || code === 0x201D ||
+    code === 0x2026 || code === 0x00B7 || code === 0x2192 || code === 0x3000 ||
+    code === 0x00A0
+  );
+}
 
 function countTextChunk(text, out) {
   if (!text) return;
-  RE_ALNUM_CHAR.lastIndex = 0;
-  let m;
-  while ((m = RE_ALNUM_CHAR.exec(text)) !== null) {
-    const ch = m[0];
-    const code = ch.charCodeAt(0);
-    if (code >= 48 && code <= 57) {
-      out.numbers++;
-    } else if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
-      out.letters++;
-    } else if (code >= 0x4E00 && code <= 0x9FFF) {
-      out.han++;
-    } else if (RE_HAN_CHAR.test(ch)) {
-      out.han++;
-    } else if (RE_NUM_CHAR.test(ch)) {
-      out.numbers++;
-    } else {
-      out.letters++;
+  const len = text.length;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      if (code >= 48 && code <= 57) {
+        out.numbers++;
+        out.total++;
+      } else if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+        out.letters++;
+        out.total++;
+      }
+      continue;
     }
+    if (code >= 0x4E00 && code <= 0x9FFF) {
+      out.han++;
+      out.total++;
+      continue;
+    }
+    if (isCommonNonAlnumPunct(code)) continue;
+    const cp = text.codePointAt(i);
+    if (cp > 0xFFFF) i++;
+    const ch = String.fromCodePoint(cp);
+    if (!RE_SINGLE_ALNUM.test(ch)) continue;
+    if (RE_HAN_CHAR.test(ch)) out.han++;
+    else if (RE_NUM_CHAR.test(ch)) out.numbers++;
+    else out.letters++;
     out.total++;
   }
+}
+
+function isAsciiAlphaCode(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function countEnglishWordsInText(text) {
+  if (!text) return 0;
+  const len = text.length;
+  let words = 0;
+  for (let i = 0; i < len; i++) {
+    if (!isAsciiAlphaCode(text.charCodeAt(i))) continue;
+    words++;
+    i++;
+    while (i < len) {
+      while (i < len && isAsciiAlphaCode(text.charCodeAt(i))) i++;
+      if (i + 1 < len) {
+        const sep = text.charCodeAt(i);
+        if ((sep === 39 /* ' */ || sep === 45 /* - */ || sep === 0x2019 /* ’ */) && isAsciiAlphaCode(text.charCodeAt(i + 1))) {
+          i += 2;
+          continue;
+        }
+      }
+      break;
+    }
+  }
+  return words;
+}
+
+function nodeHasNonWhitespace(node) {
+  if (!node) return false;
+  if (node.isText) return RE_NON_WS.test(node.text);
+  for (let i = 0; i < node.childCount; i++) {
+    if (nodeHasNonWhitespace(node.child(i))) return true;
+  }
+  return false;
 }
 
 function blockWordStats(block) {
@@ -1931,14 +2174,15 @@ function blockDetailedStats(block) {
   if (!block) return cached;
   const inspectNode = node => {
     if (node.isText) {
-      RE_ENGLISH_WORD.lastIndex = 0;
-      while (RE_ENGLISH_WORD.exec(node.text) !== null) cached.englishWords++;
+      cached.englishWords += countEnglishWordsInText(node.text);
       return;
     }
-    if (node.type.name === 'paragraph' && node.textContent.trim().length > 0) cached.paragraphs++;
-    else if (node.type.name === 'heading') cached.headings++;
-    else if (node.type.name === 'code_block' || node.type.name === 'mermaid') cached.codeBlocks++;
-    else if (node.type.name === 'table') cached.tables++;
+    const typeName = node.type.name;
+    if (typeName === 'paragraph') {
+      if (nodeHasNonWhitespace(node)) cached.paragraphs++;
+    } else if (typeName === 'heading') cached.headings++;
+    else if (typeName === 'code_block' || typeName === 'mermaid') cached.codeBlocks++;
+    else if (typeName === 'table') cached.tables++;
   };
   inspectNode(block);
   if (!block.isText) block.descendants(inspectNode);
@@ -1970,7 +2214,8 @@ export function wordStatistics(doc) {
 }
 
 export function detailedDocumentStatistics(source = '', doc = null, selectionRange = null) {
-  const normalized = String(source || '').replace(/\r\n/g, '\n');
+  const rawStr = String(source || '');
+  const normalized = rawStr.indexOf('\r') >= 0 ? rawStr.replace(/\r\n/g, '\n') : rawStr;
   const parsedDoc = doc || parseDocument(normalized).doc;
   let docSummary = parsedDoc && typeof parsedDoc === 'object' ? detailedDocCache.get(parsedDoc) : null;
   if (!docSummary || docSummary.sourceLen !== normalized.length) {
@@ -1992,11 +2237,10 @@ export function detailedDocumentStatistics(source = '', doc = null, selectionRan
     } else if (parsedDoc) {
       parsedDoc.descendants(node => {
         if (node.isText) {
-          RE_ENGLISH_WORD.lastIndex = 0;
-          while (RE_ENGLISH_WORD.exec(node.text) !== null) englishWords++;
+          englishWords += countEnglishWordsInText(node.text);
           return;
         }
-        if (node.type.name === 'paragraph' && node.textContent.trim().length > 0) paragraphs++;
+        if (node.type.name === 'paragraph' && nodeHasNonWhitespace(node)) paragraphs++;
         else if (node.type.name === 'heading') headings++;
         else if (node.type.name === 'code_block' || node.type.name === 'mermaid') codeBlocks++;
         else if (node.type.name === 'table') tablesCount++;
@@ -2046,9 +2290,7 @@ export function detailedDocumentStatistics(source = '', doc = null, selectionRan
     if (slice.length > 0) {
       const selCounts = { han: 0, letters: 0, numbers: 0, total: 0 };
       countTextChunk(slice, selCounts);
-      let selWords = 0;
-      RE_ENGLISH_WORD.lastIndex = 0;
-      while (RE_ENGLISH_WORD.exec(slice) !== null) selWords++;
+      const selWords = countEnglishWordsInText(slice);
       let selCharsWithSpaces = 0;
       let selCharsWithoutSpaces = 0;
       let selLines = 1;

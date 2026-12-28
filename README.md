@@ -6,7 +6,7 @@
 
 **一款免费、开源、本地运行的 Markdown 编辑器。** 源码与可视编辑放在同一个窗口，写笔记、读长文、检查表格，再导出一份可以交付的文档。
 
-Windows 10/11 x64 · MIT · 当前版本 **v0.11.64 体验版**
+Windows 10/11 x64 · MIT · 当前版本 **v0.11.65 体验版**
 
 [本次更新](#本次更新) · [朗读功能](#朗读功能) · [效果示例](#效果示例) · [下载安装](#下载安装) · [使用场景](#使用场景) · [功能一览](#功能一览) · [使用边界](#使用边界) · [从源码构建](#从源码构建) · [反馈与贡献](#反馈与贡献)
 
@@ -14,8 +14,9 @@ Windows 10/11 x64 · MIT · 当前版本 **v0.11.64 体验版**
 
 ## 本次更新
 
-**v0.11.64** 全面支持安全内联 HTML 样式标签（`<span style>`、`<font color>`、`<b>`、`<mark>`、`<kbd>`、`<u>`、`<sub>`、`<sup>` 等）与带边框背景及内部彩色高亮的 HTML `<pre style="..."><code>...</code></pre>` 富文本代码块，并完整包含 **v0.11.63** 表格点击与选区装饰刷新保持智能列宽零跳变、**v0.11.62** 零伴生文件（Zero-Sidecar）批注中心库与原生 Headless CLI / MCP 协议服务、**v0.11.61** 双色品牌标志换新及 **v0.11.55 ~ v0.11.60** 六轮批注、高亮、书签、时光机、独立网页书与跨文件笔记中心增强：
+**v0.11.65** 针对 50 ~ 100 万字多表格大型 Markdown 文档完成全链路性能攻坚，将百万字百表文档解析与源码偏移映射从数十秒压缩至百毫秒级、冷启动页面就绪提速近 29 倍，并完整包含 **v0.11.64** 安全内联 HTML 样式标签与富文本代码块、**v0.11.63** 表格点击与选区装饰刷新保持智能列宽零跳变、**v0.11.62** 零伴生文件（Zero-Sidecar）批注中心库与原生 Headless CLI / MCP 协议服务、**v0.11.61** 双色品牌标志换新及 **v0.11.55 ~ v0.11.60** 六轮批注、高亮、书签、时光机、独立网页书与跨文件笔记中心增强：
 
+- **P0 百万字百表大型文档百毫秒级解析与零回流分表虚拟滚动（v0.11.65）**：将 `parseDocument` 的源码双向偏移映射（`runs` 与 `atoms`）从全文无界搜索重构为按顶层块与 GFM 表格逐行切片的 $O(N)$ 算法，原生线性处理含枚举转义竖线（`\|`）、HTML 实体与内联 HTML 标签的复杂表格单元格，95 万字 130 张表规格书解析耗时从 47 秒降至 ~130ms；拆分静态块装饰缓存（`staticDecorationCache`）与表格动态可见性装饰（`buildTableDecorations`），首屏前 3 张表格一次直出挂载、其余离屏占位表格免构建 `TableMap`，消除滚屏与点击选区时的强制同步二次排版（Layout Thrashing），并用位段快路径加速目录与字数统计、以 `CompressionLevel.Fastest` 加速初始快照写入。
 - **P0 安全内联 HTML 样式标签与富文本 `<pre><code>` 代码块原生渲染（v0.11.64）**：在 Markdown 段落、列表项、GFM 表格单元格、HTML 块与 HTML 表格中支持嵌套 `<span style="...">`、`<font color="..." face="..." size="...">`、`<b>/<strong>`、`<i>/<em>`、`<u>/<ins>`、`<s>/<del>`、`<mark>`、`<code>`、`<sub>`、`<sup>`、`<kbd>`、`<small>` 及嵌套反引号代码片段；支持带自定义边框、背景与内部局部标红加粗的 `<pre style="..."><code>...</code></pre>` 富文本代码块（`html_pre`），严格白名单净化 CSS 属性阻断 XSS 注入，同步对齐源码偏移映射（`runs`）与 HTML / PDF / Word（`.docx`）及富文本长图导出。
 - **P0 表格点击与选区装饰刷新保持智能列宽零跳变（v0.11.63）**：修复点击阅读/双栏区 Markdown 表格任意位置触发 `data-active` 节点装饰或列宽手柄装饰刷新时，`prosemirror-tables` 底层 `TableView.update()` 清空 `<colgroup>` 内联宽度而 `TableViewport.fitColumns()` 因缓存提前返回导致列宽突变为等分宽度的问题；新增 `hasColumnDomSynced` 真实 DOM 列宽同步校验并在同节点视图刷新后立即恢复内容感知列宽，点击前后列宽与行高纹丝不动。
 - **P0 零伴生文件（Zero-Sidecar）批注中心库与存量 `.inklet.json` 自动无损迁移（v0.11.62）**：新增集中式 `AnnotationStore`，将所有文档的五色荧光高亮、行内审阅批注与页内书签按规范化路径哈希统一收纳于 `%LOCALAPPDATA%\Inklet\annotations\<hash>.json`，用户文档同级目录永远保持 0 个 `.inklet.json` 伴生文件；无高亮时不落盘空文件，打开或保存历史带有 `.inklet.json` 的文档时自动迁入中心库并清理旧伴生文件。
@@ -183,11 +184,11 @@ description: >-
 
 ### 直接使用，不需要开发环境
 
-1. 打开 [v0.11.20 发布页](https://github.com/Qingyumin/inklet-windows/releases/tag/v0.11.20) 或 [官方独立发布主页](https://qingyumin.github.io/inklet/)，下载 `Inklet-0.11.20-Windows-x64.zip`。普通版约 **4.8 MB**，不含系统运行时或本地语音模型。
+1. 打开 [v0.11.65 发布页](https://github.com/Qingyumin/inklet-windows/releases/tag/v0.11.65) 或 [官方独立发布主页](https://qingyumin.github.io/inklet/)，下载 `Inklet-0.11.65-Windows-x64.zip`。普通版约 **4.6 MB**，不含系统运行时或本地语音模型。
 2. 完整解压 ZIP，保留目录中的所有文件，再运行 `Inklet.exe`。不要只复制 EXE，也不要直接在压缩包里运行。
 3. 打开自己的 Markdown 文件，或先用演示文档试用。顶部提供保存、另存为和导出，源码区与可视区均可编辑。
 
-[直接下载 Windows x64 ZIP](https://github.com/Qingyumin/inklet-windows/releases/download/v0.11.20/Inklet-0.11.20-Windows-x64.zip) · [官方独立发布主页](https://qingyumin.github.io/inklet/) · [所有版本](https://github.com/Qingyumin/inklet-windows/releases) · [简明使用说明](QUICKSTART.md)
+[直接下载 Windows x64 ZIP](https://github.com/Qingyumin/inklet-windows/releases/download/v0.11.65/Inklet-0.11.65-Windows-x64.zip) · [官方独立发布主页](https://qingyumin.github.io/inklet/) · [所有版本](https://github.com/Qingyumin/inklet-windows/releases) · [简明使用说明](QUICKSTART.md)
 
 | 环境 | 要求 |
 | --- | --- |
@@ -206,7 +207,7 @@ WebView2 Runtime 和普通 Edge 浏览器不是同一个安装项。缺少运行
 同时下载发布页中的 `SHA256SUMS.txt`，在下载目录运行：
 
 ```powershell
-Get-FileHash .\Inklet-0.11.20-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Inklet-0.11.65-Windows-x64.zip -Algorithm SHA256
 ```
 
 将输出与该发布版本的校验文件比较。校验值用于确认文件一致性，不等于代码签名，也不代表没有缺陷。

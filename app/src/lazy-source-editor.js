@@ -11,8 +11,10 @@ class LightweightDoc {
   _ensureLines() {
     if (this._lineStarts) return this._lineStarts;
     const starts = [0];
-    for (let i = 0; i < this.text.length; i++) {
-      if (this.text.charCodeAt(i) === 10) starts.push(i + 1);
+    let idx = this.text.indexOf('\n');
+    while (idx >= 0) {
+      starts.push(idx + 1);
+      idx = this.text.indexOf('\n', idx + 1);
     }
     this._lineStarts = starts;
     return starts;

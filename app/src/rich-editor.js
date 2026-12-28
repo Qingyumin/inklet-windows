@@ -2045,11 +2045,32 @@ export class RichEditor {
     });
   }
 
+  overlapsSortedRanges(ranges, from, to) {
+    if (!ranges || !ranges.length) return false;
+    let lo = 0;
+    let hi = ranges.length - 1;
+    let idx = ranges.length;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ranges[mid].to > from) {
+        idx = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return idx < ranges.length && ranges[idx].from < to && ranges[idx].to > from;
+  }
+
   decorations(state) {
     if (!this.canAlignLiveDoc(state.doc)) return DecorationSet.empty;
     const marks = this.options.marks();
     const cached = this.decorationCache;
-    const newlySelectedUnloaded = cached?.unloadedTables?.some(table => [state.selection.anchor, state.selection.head].some(value => value > table.from && value < table.to));
+    const selAnchor = state.selection.anchor;
+    const selHead = state.selection.head;
+    const newlySelectedUnloaded = cached?.unloadedTables?.some(
+      table => (selAnchor > table.from && selAnchor < table.to) || (selHead > table.from && selHead < table.to),
+    );
     if (!cached || cached.doc !== state.doc || cached.parsed !== this.parsed || cached.marks !== marks || newlySelectedUnloaded) {
       this.decorationCache = { doc: state.doc, parsed: this.parsed, marks, ...this.documentDecorations(state, marks) };
     }
@@ -2117,14 +2138,14 @@ export class RichEditor {
       const from = this.resolveLiveProsePos(state.doc, match.from);
       const to = this.resolveLiveProsePos(state.doc, match.to);
       const className = match.current ? 'search-match search-match-current' : 'search-match';
-      if (from < to && !unloaded.some(table => from < table.to && to > table.from)) {
+      if (from < to && !this.overlapsSortedRanges(unloaded, from, to)) {
         matches.push(Decoration.inline(from, to, { class: className }));
       } else {
         const atom = atomRangeAt(this.parsed, match.from, match.to);
         if (atom) {
           const atomFrom = this.parsedPosToLivePos(state.doc, atom.from);
           const atomTo = this.parsedPosToLivePos(state.doc, atom.to);
-          if (atomFrom < atomTo && !unloaded.some(table => atomFrom < table.to && atomTo > table.from)) {
+          if (atomFrom < atomTo && !this.overlapsSortedRanges(unloaded, atomFrom, atomTo)) {
             matches.push(Decoration.node(atomFrom, atomTo, { class: className }));
           }
         }
@@ -2137,9 +2158,61 @@ export class RichEditor {
     return matches.length ? this.decorationCache.decorations.add(state.doc, matches) : this.decorationCache.decorations;
   }
 
-  documentDecorations(state, marks) {
-    const output = [];
+  buildTableDecorations(state, tableEntries) {
+    const tableDecos = [];
     const unloadedTables = [];
+    const eagerAll = state.doc.content.size < 200000;
+    const selAnchor = state.selection.anchor;
+    const selHead = state.selection.head;
+    for (let i = 0; i < tableEntries.length; i++) {
+      const { node: tableNode, pos: tablePos } = tableEntries[i];
+      const end = tablePos + tableNode.nodeSize;
+      const selected = (selAnchor > tablePos && selAnchor < end) || (selHead > tablePos && selHead < end);
+      if (selected) this.tables.visible.add(tableNode);
+      const loaded = eagerAll || this.tables.visible.has(tableNode) || selected;
+      if (!loaded) unloadedTables.push({ from: tablePos, to: end });
+      tableDecos.push(Decoration.node(tablePos, end, { 'data-table-active': String(loaded) }));
+      if (!loaded) continue;
+      const dupCol = this.tables.duplicateCheckCols.get(tableNode);
+      if (!Number.isInteger(dupCol) || dupCol < 0) continue;
+      const structure = inspectTableStructure(tableNode);
+      if (structure && dupCol < structure.colCount && structure.rowCount > 1) {
+        const colEntry = structure.columns[dupCol];
+        if (colEntry?.headerCell) {
+          tableDecos.push(Decoration.node(
+            tablePos + colEntry.headerCell.relFrom,
+            tablePos + colEntry.headerCell.relTo,
+            { 'data-dup-col-head': 'true' },
+          ));
+        }
+        for (const dupCell of colEntry?.duplicateCells || []) {
+          tableDecos.push(Decoration.node(
+            tablePos + dupCell.relFrom,
+            tablePos + dupCell.relTo,
+            { 'data-dup-cell': 'true' },
+          ));
+        }
+      }
+    }
+    return { tableDecos, unloadedTables };
+  }
+
+  documentDecorations(state, marks) {
+    let staticCache = this.staticDecorationCache;
+    if (!staticCache || staticCache.doc !== state.doc || staticCache.parsed !== this.parsed || staticCache.marks !== marks) {
+      staticCache = this.staticDocumentDecorations(state, marks);
+      this.staticDecorationCache = staticCache;
+    }
+    const { tableDecos, unloadedTables } = this.buildTableDecorations(state, staticCache.tableEntries);
+    const decorations = tableDecos.length
+      ? staticCache.baseDecorations.add(state.doc, tableDecos)
+      : staticCache.baseDecorations;
+    return { decorations, unloadedTables };
+  }
+
+  staticDocumentDecorations(state, marks) {
+    const output = [];
+    const tableEntries = [];
     const topBlocks = [];
     state.doc.forEach((child, offset) => {
       topBlocks.push({ node: child, pos: offset, end: offset + child.nodeSize });
@@ -2210,35 +2283,6 @@ export class RichEditor {
         output.push(Decoration.node(blk.pos, blk.end, { class: 'folded-section-hidden', 'data-folded-hidden': 'true' }));
       }
     }
-
-    const emitTableDecorations = (tableNode, tablePos) => {
-      const end = tablePos + tableNode.nodeSize;
-      const selected = [state.selection.anchor, state.selection.head].some(value => value > tablePos && value < end);
-      if (selected) this.tables.visible.add(tableNode);
-      const loaded = state.doc.content.size < 200000 || this.tables.visible.has(tableNode) || selected;
-      if (!loaded) unloadedTables.push({ from: tablePos, to: end });
-      output.push(Decoration.node(tablePos, end, { 'data-table-active': String(loaded) }));
-      if (!loaded) return;
-      const structure = inspectTableStructure(tableNode);
-      const dupCol = this.tables.duplicateCheckCols.get(tableNode);
-      if (structure && Number.isInteger(dupCol) && dupCol >= 0 && dupCol < structure.colCount && structure.rowCount > 1) {
-        const colEntry = structure.columns[dupCol];
-        if (colEntry?.headerCell) {
-          output.push(Decoration.node(
-            tablePos + colEntry.headerCell.relFrom,
-            tablePos + colEntry.headerCell.relTo,
-            { 'data-dup-col-head': 'true' },
-          ));
-        }
-        for (const dupCell of colEntry?.duplicateCells || []) {
-          output.push(Decoration.node(
-            tablePos + dupCell.relFrom,
-            tablePos + dupCell.relTo,
-            { 'data-dup-cell': 'true' },
-          ));
-        }
-      }
-    };
 
     const emitCodeBlockDecorations = (cbNode, cbPos) => {
       const { language, spans } = inspectCodeBlockDecorations(cbNode);
@@ -2335,7 +2379,7 @@ export class RichEditor {
 
     state.doc.descendants((node, position) => {
       if (node.type.name === 'table') {
-        emitTableDecorations(node, position);
+        tableEntries.push({ node, pos: position });
         return false;
       }
       if (node.type.name === 'blockquote') {
@@ -2347,7 +2391,7 @@ export class RichEditor {
         }
         const bqHidden = rootCollapsed || hiddenBlockPositions.has(position);
         for (const tEntry of bqSubtree.tables) {
-          emitTableDecorations(tEntry.node, position + tEntry.relPos);
+          tableEntries.push({ node: tEntry.node, pos: position + tEntry.relPos });
         }
         for (const lEntry of bqSubtree.lists) {
           emitListSubtreeDecorations(lEntry.node, position + lEntry.relPos, bqHidden);
@@ -2466,7 +2510,13 @@ export class RichEditor {
         output.push(Decoration.inline(from, to, attrs));
       }
     }
-    return { decorations: DecorationSet.create(state.doc, output), unloadedTables };
+    return {
+      doc: state.doc,
+      parsed: this.parsed,
+      marks,
+      baseDecorations: DecorationSet.create(state.doc, output),
+      tableEntries,
+    };
   }
 
   dispatch(transaction) {
@@ -2567,6 +2617,7 @@ export class RichEditor {
     const oldPosition = this.view ? this.resolveLiveSourcePos(this.view.state.doc, this.view.state.selection.from) : 0;
     this.parsed = cached?.source === source ? cached : parseDocument(source);
     if (this.view) {
+      this.tables.preseedTopTables(this.parsed.doc);
       const position = prosePosition(this.parsed, Math.min(oldPosition, source.length));
       const selection = TextSelection.near(this.parsed.doc.resolve(Math.min(position, this.parsed.doc.content.size)));
       this.view.updateState(EditorState.create({ doc: this.parsed.doc, selection, plugins: this.plugins }));
@@ -2594,7 +2645,16 @@ export class RichEditor {
     }
     return null;
   }
+  refreshTables() {
+    this.decorationCache = null;
+    this.view.updateState(this.view.state);
+    if (this.speakingPosition !== null) {
+      const dom = this.view.nodeDOM(this.speakingPosition);
+      if (dom?.setAttribute) { dom.setAttribute('data-speaking', 'true'); this.speakingElement = dom; }
+    }
+  }
   refresh() {
+    this.staticDecorationCache = null;
     this.decorationCache = null;
     this.view.updateState(this.view.state);
     if (this.speakingPosition !== null) {

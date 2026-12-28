@@ -98,6 +98,7 @@ const fontPresets = {
   manuscript: { label: '温润手稿', readingFont: 'kai', headingFont: 'display', tableFont: 'sans', quoteFont: 'fangsong', codeFont: 'sansMono' },
 };
 const releaseNotes = [
+  ['0.11.65', '百万字多表文档毫秒级解析与分表虚拟滚动加速', '2026-12-28'],
   ['0.11.64', '支持安全内联HTML样式标签与富文本代码块对标渲染', '2026-12-23'],
   ['0.11.63', '表格点击与选区更新保持智能列宽不跳变均分', '2026-12-16'],
   ['0.11.62', '零伴生文件批注中心库与原生AI命令行及MCP协议服务', '2026-12-13'],
@@ -3427,7 +3428,9 @@ async function switchDocument(id, internal = false) {
     if (find('#replace-input')) find('#replace-input').value = entry.state.search?.replacement || '';
     searchWorker?.postMessage({ type: 'document', source: documentSession.source, revision: documentSession.revision });
     sourceEditor.view.dispatch({ selection: { anchor: Math.min(selection.from, documentSession.source.length), head: Math.min(selection.to, documentSession.source.length) } });
-    richEditor.reveal(selection.from, selection.to, true, false);
+    if (selection.from > 0 || selection.to > 0) {
+      richEditor.reveal(selection.from, selection.to, true, false);
+    }
     const view = entry.state.view;
     sourceEditor.view.scrollDOM.scrollTop = view?.sourceTop || 0;
     find('#rich-editor').scrollTop = view?.richTop || 0;
@@ -9817,7 +9820,9 @@ Promise.resolve(startupState).then(async response => {
     selection = { from: restoredSelection.from, to: restoredSelection.to };
     activePane = startupSession.view?.activePane || 'rich';
     sourceEditor.view.dispatch({ selection: { anchor: Math.min(selection.from, documentSession.source.length), head: Math.min(selection.to, documentSession.source.length) } });
-    richEditor.reveal(selection.from, selection.to, true, false);
+    if (selection.from > 0 || selection.to > 0) {
+      richEditor.reveal(selection.from, selection.to, true, false);
+    }
     scrollSync.reset();
     sourceEditor.view.scrollDOM.scrollTop = startupSession.view?.sourceTop || 0;
     find('#rich-editor').scrollTop = startupSession.view?.richTop || 0;

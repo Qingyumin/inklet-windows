@@ -236,11 +236,27 @@ namespace Inklet {
             }
         }
 
-        public static SnapshotSummary Record(string rootDataDir, string filePath, string text, string label = "本地保存") {
+        public static bool HasAnySnapshot(string rootDataDir, string filePath) {
+            if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(filePath)) return false;
+            string bucketDir = BucketDirectory(rootDataDir, filePath);
+            lock (Sync) {
+                if (!Directory.Exists(bucketDir)) return false;
+                var entries = ReadIndexUnsafe(bucketDir);
+                for (int i = 0; i < entries.Count; i++) {
+                    var item = entries[i];
+                    if (item != null && !String.IsNullOrWhiteSpace(item.Id) && File.Exists(Path.Combine(bucketDir, item.Id + ".gz"))) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        public static SnapshotSummary Record(string rootDataDir, string filePath, string text, string label = "本地保存", string precomputedHash = null, bool alreadyNormalizedLf = false) {
             if (String.IsNullOrWhiteSpace(rootDataDir) || String.IsNullOrWhiteSpace(filePath) || text == null) return null;
             if (text.Length > 8 * 1024 * 1024) return null; // Protect AppData disk space on huge files
-            string normalizedText = text.Replace("\r\n", "\n");
-            string hash = FileStore.TextHash(normalizedText);
+            string normalizedText = alreadyNormalizedLf || text.IndexOf("\r\n", StringComparison.Ordinal) < 0 ? text : text.Replace("\r\n", "\n");
+            string hash = !String.IsNullOrEmpty(precomputedHash) ? precomputedHash : FileStore.TextHash(normalizedText);
             string bucketDir = BucketDirectory(rootDataDir, filePath);
             lock (Sync) {
                 Directory.CreateDirectory(bucketDir);
@@ -258,7 +274,7 @@ namespace Inklet {
                 string gzPath = Path.Combine(bucketDir, id + ".gz");
                 using (var ms = new MemoryStream()) {
                     byte[] raw = Utf8.GetBytes(normalizedText);
-                    using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Compress, true)) {
+                    using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, true)) {
                         gzip.Write(raw, 0, raw.Length);
                     }
                     FileStore.AtomicWrite(gzPath, ms.ToArray());

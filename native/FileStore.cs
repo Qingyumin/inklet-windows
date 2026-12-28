@@ -133,8 +133,8 @@ namespace Inklet {
             catch (IOException) { historyWarning = "文件已打开，但历史记录保存失败。"; }
             catch (UnauthorizedAccessException) { historyWarning = "文件已打开，但历史记录没有写入权限。"; }
             try {
-                if (SnapshotHistory.List(History.DirectoryPath, snapshot.Path).Count == 0) {
-                    SnapshotHistory.Record(History.DirectoryPath, snapshot.Path, snapshot.Text, "打开时基线");
+                if (!SnapshotHistory.HasAnySnapshot(History.DirectoryPath, snapshot.Path)) {
+                    SnapshotHistory.Record(History.DirectoryPath, snapshot.Path, snapshot.Text, "打开时基线", snapshot.TextHashValue, true);
                 }
             } catch { }
             return new Dictionary<string, object> {
